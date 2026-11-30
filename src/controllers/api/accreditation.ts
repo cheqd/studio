@@ -19,6 +19,7 @@ import { body, query } from '../validator/index.js';
 import { validate } from '../validator/decorator.js';
 import { constructDidUrl, parseDidFromDidUrl } from '../../helpers/helpers.js';
 import { CheqdNetwork } from '@cheqd/sdk';
+import { ACCREDITATION_LIST_MAX_LIMIT } from '../../services/api/accreditation-list.js';
 import { engineErrorResponse } from '../../helpers/engine-errors.js';
 
 export class AccreditationController {
@@ -140,6 +141,14 @@ export class AccreditationController {
 			.withMessage('Invalid network')
 			.bail(),
 		query('did').optional().isDID().bail(),
+		// U-102: an account with many accreditations was listed in one request, one resolver call each; paged now
+		query('page').optional().isInt({ min: 1 }).withMessage('page must be a whole number from 1').toInt().bail(),
+		query('limit')
+			.optional()
+			.isInt({ min: 1, max: ACCREDITATION_LIST_MAX_LIMIT })
+			.withMessage(`limit must be a whole number from 1 to ${ACCREDITATION_LIST_MAX_LIMIT}`)
+			.toInt()
+			.bail(),
 	];
 
 	/**
@@ -849,10 +858,11 @@ export class AccreditationController {
 	 *         required: false
 	 *       - in: query
 	 *         name: limit
-	 *         description: Number of items per page.
+	 *         description: Number of items per page, at most 100.
 	 *         schema:
 	 *           type: number
-	 *           default: 10
+	 *           default: 50
+	 *           maximum: 100
 	 *         required: false
 	 *     responses:
 	 *       200:

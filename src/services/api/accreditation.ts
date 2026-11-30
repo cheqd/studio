@@ -22,6 +22,7 @@ import type { CredentialRequest } from '../../types/credential.js';
 import { Credentials } from './credentials.js';
 import { BitstringUpdateResult, RevocationResult } from '@cheqd/did-provider-cheqd';
 import { StatusListType } from '../../types/credential-status.js';
+import { accreditationPage, withResolveTimeout } from './accreditation-list.js';
 import { isEngineError } from '../../helpers/engine-errors.js';
 
 const ACCREDITATION_RESOLVE_CONCURRENCY = 8;
@@ -463,7 +464,7 @@ export class AccreditationService {
 		did?: string,
 		page?: number,
 		limit?: number
-	): Promise<SafeAPIResponse<{ total: number; accreditations: any[] }>> {
+	): Promise<SafeAPIResponse<{ total: number; accreditations: any[]; unresolved: number }>> {
 		const identityServiceStrategySetup = new IdentityServiceStrategySetup(customer.customerId);
 
 		let resourceType: string;
@@ -485,6 +486,7 @@ export class AccreditationService {
 				};
 		}
 
+		const paging = accreditationPage(page, limit);
 		try {
 			// Fetch resources of accreditation resourceType associated with the account
 			// Same family as listing resources: the table is Studio's, and the DID filter names an existing artifact
@@ -492,13 +494,13 @@ export class AccreditationService {
 				'resource',
 				did ? { kind: 'did', id: did } : undefined
 			);
-			const { resources } = await engine.findLatestResourcesVersionsByType(
+			const { resources, total } = await engine.findLatestResourcesVersionsByType(
 				resourceType,
 				customer,
 				network,
 				did,
-				page,
-				limit
+				paging.page,
+				paging.limit
 			);
 
 			// Build resource URLs for resolution
@@ -510,8 +512,9 @@ export class AccreditationService {
 					success: true,
 					status: StatusCodes.OK,
 					data: {
-						total: 0,
+						total,
 						accreditations: [],
+						unresolved: 0,
 					},
 				};
 			}
@@ -535,8 +538,11 @@ export class AccreditationService {
 				let content: { resourceId: string; credential: unknown } | null;
 				try {
 					content = await accreditationContentCache.get(url, async () => {
-						const res = await engine.resolve(url, true);
-						const credential = await res.json();
+						// A slow resolver answer costs this row, not the request (U-102); a timeout is not cached
+						const credential = await withResolveTimeout(
+							engine.resolve(url, true).then((res) => res.json()),
+							url
+						);
 						// Skip if the credential doesn't have contentStream
 						if (!credential?.contentStream) return null;
 						return {
@@ -600,8 +606,11 @@ export class AccreditationService {
 				success: true,
 				status: StatusCodes.OK,
 				data: {
-					total: accreditations.length,
+					// Every accreditation of this type in the account, not only this page
+					total,
 					accreditations: accreditations,
+					// On this page, accreditations the resolver did not return in time (or at all)
+					unresolved: resourceUrls.length - accreditations.length,
 				},
 			};
 		} catch (error) {

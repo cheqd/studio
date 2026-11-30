@@ -17,6 +17,11 @@ const resources = Array.from({ length: 20 }, (_, i) => ({
 }));
 let resolverCalls = 0;
 const statuses = new Map<string, string>();
+// Resource ids whose resolver call never answers (U-102)
+const hanging = new Set<string>();
+// The page and size the engine was asked for, and the total the table reports
+let lastPaging: { page?: number; limit?: number } = {};
+let tableTotal: number | undefined;
 
 jest.unstable_mockModule('../../../src/database/connection/connection.js', () => ({
 	Connection: { instance: { dbConnection: { getRepository: () => ({}) } } },
@@ -25,11 +30,20 @@ jest.unstable_mockModule('../../../src/services/identity/index.js', () => ({
 	IdentityServiceStrategySetup: class {
 		async engine() {
 			return {
-				async findLatestResourcesVersionsByType() {
-					return { total: resources.length, resources };
+				async findLatestResourcesVersionsByType(
+					_type: string,
+					_customer: unknown,
+					_network?: string,
+					_did?: string,
+					page?: number,
+					limit?: number
+				) {
+					lastPaging = { page, limit };
+					return { total: tableTotal ?? resources.length, resources };
 				},
 				async resolve(url: string) {
 					resolverCalls++;
+					if (hanging.has(url.split('/resources/')[1])) return new Promise<Response>(() => undefined);
 					await new Promise((resolve) => setTimeout(resolve, RESOLVER_DELAY_MS));
 					const resourceId = url.split('/resources/')[1];
 					return new Response(
@@ -43,6 +57,8 @@ jest.unstable_mockModule('../../../src/services/identity/index.js', () => ({
 
 const { AccreditationService } = await import('../../../src/services/api/accreditation.js');
 const { Credentials } = await import('../../../src/services/api/credentials.js');
+const { accreditationResolveLimits, accreditationPage, withResolveTimeout } =
+	await import('../../../src/services/api/accreditation-list.js');
 const { accreditationContentCache, setCachedAccreditation } =
 	await import('../../../src/services/identity/engine/accreditation-cache.js');
 
@@ -64,7 +80,7 @@ const customer = { customerId: 'c-1' } as never;
 const list = () =>
 	AccreditationService.instance.list_accreditations(customer, 'authorize' as never, 'testnet') as Promise<{
 		success: boolean;
-		data: { total: number; accreditations: { id: string; metadata?: { status: string } }[] };
+		data: { total: number; unresolved: number; accreditations: { id: string; metadata?: { status: string } }[] };
 	}>;
 
 async function burst(size: number) {
@@ -76,6 +92,10 @@ async function burst(size: number) {
 beforeEach(() => {
 	resolverCalls = 0;
 	statuses.clear();
+	hanging.clear();
+	lastPaging = {};
+	tableTotal = undefined;
+	accreditationResolveLimits.timeoutMs = 5_000;
 	accreditationContentCache.clear();
 });
 
@@ -108,5 +128,47 @@ describe('accreditation list', () => {
 		const after = await list();
 		expect(after.data.accreditations[0].metadata?.status).toBe('revoked');
 		expect(resolverCalls).toBe(resources.length);
+	});
+});
+
+describe('accreditation list paging and slow resolver answers (U-102)', () => {
+	it('reads one page of 50 by default, and reports the total across every page', async () => {
+		tableTotal = 240;
+		const result = await list();
+		expect(lastPaging).toEqual({ page: 1, limit: 50 });
+		expect(result.data.total).toBe(240);
+		expect(result.data.unresolved).toBe(0);
+	});
+
+	it('caps the page size at 100', () => {
+		expect(accreditationPage('3', '500')).toEqual({ page: 3, limit: 100 });
+		expect(accreditationPage(undefined, undefined)).toEqual({ page: 1, limit: 50 });
+		expect(accreditationPage(0, -1)).toEqual({ page: 1, limit: 50 });
+		expect(accreditationPage(2, 10)).toEqual({ page: 2, limit: 10 });
+	});
+
+	it('leaves out a row whose resolver call does not answer in time, counts it, and does not cache it', async () => {
+		// Above the 100 ms the other resources take, well below the 5 s default
+		accreditationResolveLimits.timeoutMs = 300;
+		hanging.add(resources[3].resourceId);
+		const started = performance.now();
+		const result = await list();
+		expect(performance.now() - started).toBeLessThan(2000);
+		expect(result.success).toBe(true);
+		expect(result.data.accreditations).toHaveLength(resources.length - 1);
+		expect(result.data.unresolved).toBe(1);
+
+		// Once the resolver answers again, the row comes back on the next request
+		hanging.clear();
+		const again = await list();
+		expect(again.data.accreditations).toHaveLength(resources.length);
+		expect(again.data.unresolved).toBe(0);
+	});
+
+	it('withResolveTimeout passes an answer through, and rejects after the limit', async () => {
+		await expect(withResolveTimeout(Promise.resolve(7), 'x', 50)).resolves.toBe(7);
+		await expect(withResolveTimeout(new Promise(() => undefined), 'did:x/resources/y', 20)).rejects.toThrow(
+			'took longer than 20 ms'
+		);
 	});
 });
