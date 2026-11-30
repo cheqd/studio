@@ -90,6 +90,7 @@ import {
 	VC_REMOVE_ORIGINAL_FIELDS,
 } from '../../../../types/constants.js';
 import { toCoin, toDefaultDkg, toMinimalDenom } from '../../../../helpers/helpers.js';
+import { LdStatusContexts } from '../../../../helpers/ld-status-contexts.js';
 import { withNormalisedBitstringStatusPurpose } from './bitstring-status-purpose.js';
 import { jwtDecode } from 'jwt-decode';
 import type {
@@ -180,7 +181,8 @@ export class Veramo {
 			plugins.push(
 				new CredentialPlugin(),
 				new CredentialIssuerLD({
-					contextMaps: [LdDefaultContexts],
+					// Veramo reads contexts only from these maps; status-list contexts are not in its defaults (U-50)
+					contextMaps: [LdDefaultContexts, LdStatusContexts],
 					suites: [
 						new VeramoJsonWebSignature2020(),
 						new VeramoEd25519Signature2018(),
