@@ -14,8 +14,18 @@ const ISSUABLE_PURPOSES: Record<string, readonly string[]> = {
 export function unsupportedIssuanceStatus(credentialStatus: unknown): string | undefined {
 	if (credentialStatus === undefined || credentialStatus === null) return undefined;
 	if (typeof credentialStatus !== 'object') return 'credentialStatus must be an object';
-	const { statusListType, statusPurpose } = credentialStatus as { statusListType?: unknown; statusPurpose?: unknown };
-	if (typeof statusListType !== 'string' || !(statusListType in ISSUABLE_PURPOSES)) return undefined;
+	const { statusListType, statusPurpose, statusListName } = credentialStatus as {
+		statusListType?: unknown;
+		statusPurpose?: unknown;
+		statusListName?: unknown;
+	};
+	// Without both, the list cannot be found and issuing failed later with a 500 ("Status Registry Not Found", U-50)
+	if (typeof statusListName !== 'string' || !statusListName.trim()) {
+		return 'credentialStatus.statusListName is required: the name of a status list the issuer DID already has';
+	}
+	if (typeof statusListType !== 'string' || !(statusListType in ISSUABLE_PURPOSES)) {
+		return `credentialStatus.statusListType is required: use one of ${Object.keys(ISSUABLE_PURPOSES).join(', ')}, the type the list was created with`;
+	}
 	const allowed = ISSUABLE_PURPOSES[statusListType];
 	if (typeof statusPurpose === 'string' && allowed.includes(statusPurpose)) return undefined;
 	return `credentialStatus: statusPurpose '${String(statusPurpose)}' is not supported for statusListType ${statusListType} at issuance; use one of ${allowed.join(', ')}`;
