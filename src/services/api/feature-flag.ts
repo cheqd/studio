@@ -89,6 +89,20 @@ export function resolveFlags(rows: readonly FlagRow[], customerId: string | unde
 	};
 }
 
+/**
+ * U-71: the engine an operation that creates nothing and names no artefact goes to (verify, list, read), per route.
+ * That is the router's legacy choice: the customer's engine flag, else Veramo. It is not the engine for new
+ * artefacts (`resolveFlags`), which is Credo unless the temporary override is on, so the admin view reports both.
+ */
+export function resolveEnginesWithoutArtefact(
+	rows: readonly FlagRow[],
+	customerId: string | undefined
+): { default: EngineName; routes: Record<EngineRoute, EngineName> } {
+	const routes = {} as Record<EngineRoute, EngineName>;
+	for (const route of ENGINE_ROUTES) routes[route] = pickEngine(rows, customerId, route) ?? 'veramo';
+	return { default: pickEngine(rows, customerId, null) ?? 'veramo', routes };
+}
+
 export interface FlagWrite {
 	flagKey: FlagKey;
 	customerId: string | null;

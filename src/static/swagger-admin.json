@@ -2151,7 +2151,7 @@
     "/admin/customers/{id}/flags": {
       "get": {
         "summary": "Read the feature flags that apply to one customer (staff only).",
-        "description": "The flags this customer gets now (the engine for NEW artefacts on each route, and the UI), the stored rows behind them (global and this customer's own), and whether the temporary Veramo override is on for the instance that answered. A stored `veramo` engine row has no effect while the override is off, so `effective` can say `credo` while a row says `veramo`. Existing artefacts always use the engine recorded on them.",
+        "description": "The flags this customer gets now (the engine for NEW artefacts on each route, and the UI), the stored rows behind them (global and this customer's own), and whether the temporary Veramo override is on for the instance that answered. A stored `veramo` engine row has no effect while the override is off, so `effective` can say `credo` while a row says `veramo`. Existing artefacts always use the engine recorded on them. `withoutArtefact` is the engine for operations that create nothing and name no artefact (verify, list, read), which is the customer's engine flag, else `veramo`, whatever the override (U-71).",
         "tags": [
           "Admin"
         ],

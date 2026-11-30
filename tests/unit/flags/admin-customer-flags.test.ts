@@ -61,6 +61,8 @@ describe('GET /admin/customers/{id}/flags', () => {
 		const res = await call({ id: customerId }, staffLocals());
 		expect(res.statusCode).toBe(200);
 		expect(res.body).toMatchObject({ customerId, rows: [], effective: { engine: { default: 'credo' } } });
+		// U-71: verify, list and read name no artefact, and go to Veramo without a flag
+		expect(res.body).toMatchObject({ withoutArtefact: { default: 'veramo', routes: { verify: 'veramo' } } });
 		expect(readRows).toHaveBeenCalledWith(customerId);
 	});
 

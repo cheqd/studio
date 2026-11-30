@@ -332,6 +332,49 @@ describe('authority grants', () => {
 		return { organisation, agent };
 	}
 
+	describe('issuer created before the switch to Credo (U-82)', () => {
+		const withRecorded = (recorded: unknown) =>
+			new AgentService({
+				store,
+				engineFor,
+				kyaOsDelegationsEnabled: () => kyaOs,
+				statusListSize: 4,
+				issuerEngine: async () => recorded,
+			});
+
+		it.each([
+			['veramo', 'veramo'],
+			['a row from before engines were recorded', null],
+		])(
+			'refuses an issuer recorded as %s with 409, before using a key or a status-list index',
+			async (_label, recorded) => {
+				const { agent } = await setup();
+				const listsBefore = world.lists.size;
+				let error: AgentServiceError | undefined;
+				try {
+					await withRecorded(recorded).grantAuthority(customerA, agent.agentId, { grantType: 'acts-for' });
+				} catch (e) {
+					error = e as AgentServiceError;
+				}
+				expect(error?.status).toBe(409);
+				expect(error?.code).toBe('issuer_engine_unsupported');
+				expect(error?.message).toContain('before Studio moved to Credo');
+				expect(world.lists.size).toBe(listsBefore);
+			}
+		);
+
+		it.each([
+			['credo', 'credo'],
+			['not recorded', undefined],
+		])('issues as before for an issuer recorded as %s', async (_label, recorded) => {
+			const { agent } = await setup();
+			const { grant } = await withRecorded(recorded).grantAuthority(customerA, agent.agentId, {
+				grantType: 'acts-for',
+			});
+			expect(grant.grantType).toBe('acts-for');
+		});
+	});
+
 	it('issues an acts-for SD-JWT VC signed by the organisation key, with a Token Status List entry', async () => {
 		const { organisation, agent } = await setup();
 		const { grant, credential } = await service.grantAuthority(customerA, agent.agentId, { grantType: 'acts-for' });

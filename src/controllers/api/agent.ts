@@ -584,6 +584,7 @@ export class AgentController {
 			.bail(),
 		body('publish').optional().isBoolean().withMessage('publish must be a boolean').bail(),
 		body('alg').optional().isIn(['ES256', 'EdDSA']).withMessage('alg must be ES256 or EdDSA').bail(),
+		body('showActsFor').optional().isBoolean().withMessage('showActsFor must be a boolean').bail(),
 	];
 
 	public static getCardValidator = [
@@ -991,6 +992,10 @@ export class AgentController {
 	 *                 type: string
 	 *                 enum: [ES256, EdDSA]
 	 *                 default: ES256
+	 *               showActsFor:
+	 *                 type: boolean
+	 *                 default: false
+	 *                 description: Opt-in. Adds who the agent acts for to the card's cheqd trust extension (`capabilities.extensions[uri=https://cheqd.io/a2a/ext/trust/v1].params.actsFor`) - the organisation DID, the live acts-for credential (a compact SD-JWT VC signed by the organisation) and its status list - so a partner who finds the card can check the organisation from the public resolver alone. Needs a live acts-for grant (409 `acts_for_missing` otherwise). A published card version stays on the ledger, so this makes the relationship public for good. The card signature (`signatures[0]`, a JWS) verifies over the A2A SDK canonical form of the card without `signatures` (`canonicalizeAgentCard` in `@a2a-js/sdk`), not over plain RFC 8785 JSON.
 	 *     responses:
 	 *       201:
 	 *         description: The card was created.
@@ -1042,7 +1047,7 @@ export class AgentController {
 	 */
 	public createCard = async (request: Request, response: Response) => {
 		return this.handleIdempotent(request, response, async () => {
-			const { card, publish, alg } = request.body;
+			const { card, publish, alg, showActsFor } = request.body;
 			const created = await (
 				await this.services()
 			).agents.createCard(
@@ -1052,6 +1057,7 @@ export class AgentController {
 					card,
 					publish: publish === true || publish === 'true',
 					alg,
+					showActsFor: showActsFor === true || showActsFor === 'true',
 				},
 				callContext(response)
 			);
@@ -1250,9 +1256,37 @@ export class AgentController {
 	 *                     enum: [payment, checkout]
 	 *                   constraints:
 	 *                     type: array
-	 *                     description: AP2 constraints, for example payment.amount_range, payment.allowed_payees, payment.budget, payment.agent_recurrence, payment.execution_date, checkout.allowed_merchants, checkout.line_items.
+	 *                     description: |
+	 *                       AP2 constraints, at least one. Each is an object with `type` and only the fields below; any other field is refused with 400.
+	 *                       Payment mandates (`type: payment`):
+	 *                       - `payment.amount_range`: `currency` (ISO 4217, for example `USD`), `max` and optional `min`, whole numbers in MINOR units (cents): `max: 5000` is 50.00 USD. Limits each payment.
+	 *                       - `payment.budget`: `currency` and `max` in MAJOR units (`max: 200` is 200.00 USD). The total across payments.
+	 *                       - `payment.allowed_payees`: `allowed`, a list of merchants, each `{ "name": "Example Shop" }`.
+	 *                       - `payment.agent_recurrence`: `frequency`, one of ON_DEMAND, DAILY, WEEKLY, BIWEEKLY, MONTHLY, QUARTERLY, ANNUALLY, and optional `max_occurrences` (a whole number). The merchant, not Studio, tracks spend per period.
+	 *                       - `payment.execution_date`: `not_before` and/or `not_after`, ISO 8601 dates.
+	 *                       - `payment.allowed_payment_instruments`: `allowed`, a list of `{ "id", "type" }`.
+	 *                       - `payment.allowed_pisps`: `allowed`, a list of `{ "legal_name", "brand_name", "domain_name" }`.
+	 *                       - `payment.reference`: `conditional_transaction_id`.
+	 *                       Checkout mandates (`type: checkout`):
+	 *                       - `checkout.allowed_merchants`: `allowed`, a list of `{ "name" }`.
+	 *                       - `checkout.line_items`: `items`, a list of `{ "id", "quantity", "acceptable_items": [{ "id", "title" }] }`.
 	 *                     items:
 	 *                       type: object
+	 *                       required: [type]
+	 *                       properties:
+	 *                         type:
+	 *                           type: string
+	 *                           enum: [payment.amount_range, payment.budget, payment.allowed_payees, payment.agent_recurrence, payment.execution_date, payment.allowed_payment_instruments, payment.allowed_pisps, payment.reference, checkout.allowed_merchants, checkout.line_items]
+	 *                       additionalProperties: true
+	 *                     example:
+	 *                       - type: payment.amount_range
+	 *                         currency: USD
+	 *                         max: 5000
+	 *                       - type: payment.allowed_payees
+	 *                         allowed:
+	 *                           - name: Example Shop
+	 *                       - type: payment.agent_recurrence
+	 *                         frequency: WEEKLY
 	 *     responses:
 	 *       201:
 	 *         description: The authority was granted.
@@ -1283,7 +1317,7 @@ export class AgentController {
 	 *       404:
 	 *         description: No such agent in your account, or issuerDid is not a DID in your account.
 	 *       409:
-	 *         description: The agent is not active, or the issuer DID is deactivated.
+	 *         description: The agent is not active, the issuer DID is deactivated, or the issuer DID was created before Studio moved to Credo and cannot sign agent credentials (code `issuer_engine_unsupported`).
 	 *       501:
 	 *         description: The identity engine for this account cannot serve the agent endpoints yet. They need the Credo engine.
 	 * /agents/{agentId}/authority/{grantId}:

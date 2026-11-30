@@ -35,9 +35,26 @@ export interface AgentCardInput {
 	defaultOutputModes?: string[];
 }
 
+/**
+ * U-101, opt-in (`showActsFor`): who the agent acts for, published in the card's cheqd trust extension so a partner
+ * who finds the card also finds the organisation behind it. The acts-for credential is the proof: it is signed by
+ * the organisation, names the agent's DID as subject, and carries its Token Status List entry, so a verifier checks
+ * it from the public resolver alone (and sees it revoked once it is). It is embedded because the stored copy is only
+ * downloadable by the account that owns the agent. Off by default: a published card version stays on the ledger.
+ */
+export interface AgentCardActsFor {
+	/** The organisation identifier the agent acts for. */
+	did: string;
+	/** The acts-for credential, a compact SD-JWT VC issued by `did` about the agent. */
+	credential: string;
+	/** Where the credential's Token Status List is, for a revocation check. */
+	statusList?: string | null;
+}
+
 export function buildAgentCard(
 	agent: { did: string; name: string; description?: string | null },
-	input: AgentCardInput
+	input: AgentCardInput,
+	actsFor?: AgentCardActsFor
 ) {
 	const card = {
 		name: agent.name,
@@ -59,7 +76,18 @@ export function buildAgentCard(
 					uri: CHEQD_TRUST_EXTENSION_URI,
 					description: 'The did:cheqd identifier that anchors this agent card',
 					required: false,
-					params: { anchoredDid: agent.did },
+					params: {
+						anchoredDid: agent.did,
+						...(actsFor
+							? {
+									actsFor: {
+										did: actsFor.did,
+										credential: actsFor.credential,
+										...(actsFor.statusList ? { statusList: actsFor.statusList } : {}),
+									},
+								}
+							: {}),
+					},
 				},
 			],
 		},

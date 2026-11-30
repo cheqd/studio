@@ -28,15 +28,17 @@ import { viewKeys } from './agent-key-view.js';
 import type { AgentKeyView, KeyHistory } from './agent-key-view.js';
 import { summariseGrant } from './grant-summary.js';
 import { AGENT_CARD_RESOURCE_TYPE, buildAgentCard, signAgentCard } from './agent-card.js';
-import type { AgentCardInput } from './agent-card.js';
+import type { AgentCardActsFor, AgentCardInput } from './agent-card.js';
 import { assertionKeys, didSigner, engineMethod, requireCapabilities, resolveDidKeys } from './agent-engine.js';
 import type { AgentEngineProvider } from './agent-engine.js';
 import {
 	actsForExists,
+	actsForMissing,
 	actsForIsAgent,
 	AgentServiceError,
 	badRequest,
 	conflict,
+	issuerNotOnAgentEngine,
 	credentialNotStored,
 	featureDisabled,
 	notFound,
@@ -101,6 +103,12 @@ export interface IssuedPaymentAddressBinding {
 export interface AgentServiceOptions {
 	store: AgentStore;
 	engineFor: AgentEngineProvider;
+	/**
+	 * The engine an identifier was created on, as recorded in Studio (`'credo'`, `'veramo'`, `null` for a row from
+	 * before engines were recorded, `undefined` when unknown). Used to refuse an issuer the agent engine cannot sign
+	 * with (U-82). Without it no check is made.
+	 */
+	issuerEngine?: (did: string) => Promise<unknown>;
 	/** KYA-OS delegations are off unless this is true (env `ENABLE_KYA_OS_DELEGATIONS`). */
 	kyaOsDelegationsEnabled?: () => boolean;
 	now?: () => Date;
@@ -207,6 +215,7 @@ const requireCustomer = (customer: CustomerEntity | undefined): CustomerEntity =
 export class AgentService {
 	private readonly store: AgentStore;
 	private readonly engineFor: AgentEngineProvider;
+	private readonly issuerEngine?: (did: string) => Promise<unknown>;
 	private readonly kyaOsEnabled: () => boolean;
 	private readonly now: () => Date;
 	private readonly newId: () => string;
@@ -222,6 +231,7 @@ export class AgentService {
 	constructor(options: AgentServiceOptions) {
 		this.store = options.store;
 		this.engineFor = options.engineFor;
+		this.issuerEngine = options.issuerEngine;
 		this.kyaOsEnabled = options.kyaOsDelegationsEnabled ?? (() => process.env.ENABLE_KYA_OS_DELEGATIONS === 'true');
 		this.now = options.now ?? (() => new Date());
 		this.newId = options.newId ?? uuidv4;
@@ -571,12 +581,14 @@ export class AgentService {
 	async createCard(
 		customerIn: CustomerEntity | undefined,
 		agentId: string,
-		input: { card: AgentCardInput; publish?: boolean; alg?: 'ES256' | 'EdDSA' },
+		input: { card: AgentCardInput; publish?: boolean; alg?: 'ES256' | 'EdDSA'; showActsFor?: boolean },
 		ctx: CallContext = {}
 	): Promise<AgentCardRecord> {
 		const customer = requireCustomer(customerIn);
 		const agent = await this.owned(customer, agentId);
 		if (agent.status !== 'active') throw conflict(`The agent is ${agent.status}`);
+		// Read before any key is used, so a card that cannot show who the agent acts for costs nothing (U-101)
+		const actsFor = input.showActsFor ? await this.actsForForCard(customer.customerId, agent) : undefined;
 		const engine = await this.engineFor(customer);
 		requireCapabilities(engine, 'signWithDidKey');
 
@@ -586,7 +598,7 @@ export class AgentService {
 		const key = resolved.keys.find((candidate) => candidate.alg === alg);
 		if (!key) throw upstreamFailure(`The agent DID has no ${alg} key`);
 
-		const card = buildAgentCard(agent, input.card);
+		const card = buildAgentCard(agent, input.card, actsFor);
 		const signed = await signAgentCard(card, didSigner(engine, customer, agent.did, key), async (did) =>
 			did === agent.did ? resolved.document : (await engine.resolveDid(did)).didDocument
 		);
@@ -711,6 +723,7 @@ export class AgentService {
 		const issuerDid = input.issuerDid ?? agent.actsForDid ?? undefined;
 		if (!issuerDid) throw badRequest('issuerDid is required when the agent has no actsForDid');
 		await this.requireOwnedDid(customer, issuerDid);
+		await this.requireIssuerOnAgentEngine(issuerDid);
 
 		const expiresAt = input.expiresAt ? new Date(input.expiresAt) : undefined;
 		if (expiresAt && (Number.isNaN(expiresAt.getTime()) || expiresAt <= this.now())) {
@@ -1316,6 +1329,23 @@ export class AgentService {
 	}
 
 	/** An acts-for grant that is active or suspended: not revoked and not expired. */
+	/** The organisation and live acts-for credential a card can show (U-101), or a 409 saying what is missing. */
+	private async actsForForCard(
+		customerId: string,
+		agent: { agentId: string; actsForDid?: string | null }
+	): Promise<AgentCardActsFor> {
+		const now = this.now();
+		const grant = (await this.store.listLiveGrants(customerId, agent.agentId)).find(
+			(candidate) => candidate.grantType === 'acts-for' && (!candidate.expiresAt || candidate.expiresAt > now)
+		);
+		const did = grant?.issuerDid ?? agent.actsForDid;
+		if (!grant || !did) throw actsForMissing();
+		const stored = await this.store.getStoredCredential(customerId, agent.agentId, { grantId: grant.id });
+		const value = stored?.credential.value;
+		if (typeof value !== 'string') throw credentialNotStored();
+		return { did, credential: value, statusList: grant.statusListUri };
+	}
+
 	private async hasLiveActsFor(customerId: string, agentId: string): Promise<boolean> {
 		const now = this.now();
 		const live = await this.store.listLiveGrants(customerId, agentId);
@@ -1400,6 +1430,13 @@ export class AgentService {
 	private async requireActsForDid(customer: CustomerEntity, did: string): Promise<void> {
 		await this.requireOwnedDid(customer, did);
 		if (await this.store.isAgentDid(customer.customerId, did)) throw actsForIsAgent(did);
+	}
+
+	/** Agent credentials are signed on Credo; an identifier recorded on Veramo, or before engines were recorded, cannot sign. */
+	private async requireIssuerOnAgentEngine(did: string): Promise<void> {
+		if (!this.issuerEngine) return;
+		const recorded = await this.issuerEngine(did);
+		if (recorded === 'veramo' || recorded === null) throw issuerNotOnAgentEngine(did);
 	}
 
 	private async requireOwnedDid(customer: CustomerEntity, did: string): Promise<void> {

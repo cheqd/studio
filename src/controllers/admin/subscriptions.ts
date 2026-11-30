@@ -29,6 +29,11 @@ import { stripeService } from '../../services/admin/stripe.js';
 import type { UnsuccessfulResponseBody } from '../../types/shared.js';
 import { validate } from '../validator/decorator.js';
 import { MaxAllowedTrialPeriodDays } from '../../types/constants.js';
+import {
+	NO_STRIPE_CUSTOMER,
+	isMissingStripeCustomer,
+	lacksStripeCustomer,
+} from '../../services/admin/stripe-customer-link.js';
 
 dotenv.config();
 
@@ -224,6 +229,11 @@ export class SubscriptionController {
 			body.trialPeriodDays = MaxAllowedTrialPeriodDays;
 		}
 
+		if (lacksStripeCustomer(response.locals.customer)) {
+			return response
+				.status(StatusCodes.CONFLICT)
+				.json({ ...NO_STRIPE_CUSTOMER } satisfies SubscriptionCreateUnsuccessfulResponseBody);
+		}
 		try {
 			if (body.trialMode) {
 				return await this.startTrialForPlan(response, body);
@@ -231,6 +241,11 @@ export class SubscriptionController {
 				return await this.createCheckoutSession(response, body);
 			}
 		} catch (error) {
+			if (isMissingStripeCustomer(error)) {
+				return response
+					.status(StatusCodes.CONFLICT)
+					.json({ ...NO_STRIPE_CUSTOMER } satisfies SubscriptionCreateUnsuccessfulResponseBody);
+			}
 			return response.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
 				error: `Internal error: ${(error as Error)?.message || error}`,
 			} satisfies SubscriptionCreateUnsuccessfulResponseBody);
@@ -337,6 +352,11 @@ export class SubscriptionController {
 	async update(request: Request, response: Response) {
 		const stripe = response.locals.stripe as Stripe;
 		const { returnURL, isManagePlan, priceId } = request.body satisfies SubscriptionUpdateRequestBody;
+		if (lacksStripeCustomer(response.locals.customer)) {
+			return response
+				.status(StatusCodes.CONFLICT)
+				.json({ ...NO_STRIPE_CUSTOMER } satisfies SubscriptionUpdateUnsuccessfulResponseBody);
+		}
 		try {
 			// Get the subscription object from the DB
 			const subscription = await SubscriptionService.instance.findCurrent(response.locals.customer);
@@ -389,6 +409,11 @@ export class SubscriptionController {
 				sessionURL: session.url,
 			} satisfies SubscriptionUpdateResponseBody);
 		} catch (error) {
+			if (isMissingStripeCustomer(error)) {
+				return response
+					.status(StatusCodes.CONFLICT)
+					.json({ ...NO_STRIPE_CUSTOMER } satisfies SubscriptionUpdateUnsuccessfulResponseBody);
+			}
 			return response.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
 				error: `Internal error: ${(error as Error)?.message || error}`,
 			} satisfies SubscriptionUpdateUnsuccessfulResponseBody);

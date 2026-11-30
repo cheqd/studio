@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it } from '@jest/globals';
-import { pickEngine, resolveFlags, validateFlagWrite } from '../../../src/services/api/feature-flag.js';
+import {
+	pickEngine,
+	resolveEnginesWithoutArtefact,
+	resolveFlags,
+	validateFlagWrite,
+} from '../../../src/services/api/feature-flag.js';
 import type { FlagRow } from '../../../src/services/api/feature-flag.js';
 
 const A = '11111111-1111-4111-8111-111111111111';
@@ -96,5 +101,23 @@ describe('flag write validation', () => {
 		['an array value', { ...ok, value: [] }],
 	])('rejects %s', (_name, body) => {
 		expect(validateFlagWrite(body).ok).toBe(false);
+	});
+});
+
+describe('resolveEnginesWithoutArtefact (U-71)', () => {
+	it('says veramo for every route when nothing is stored, unlike the engine for new artefacts', () => {
+		const engines = resolveEnginesWithoutArtefact([], A);
+		expect(engines.default).toBe('veramo');
+		expect(engines.routes.verify).toBe('veramo');
+		expect(engines.routes.credential).toBe('veramo');
+		expect(resolveFlags([], A).engine.routes.verify).toBe('credo');
+	});
+
+	it('follows a stored engine row whatever the override, as the router does', () => {
+		delete process.env.VERAMO_NEW_ARTEFACT_OVERRIDE;
+		const rows = [row('engine', { engine: 'credo' }, A, 'verify')];
+		const engines = resolveEnginesWithoutArtefact(rows, A);
+		expect(engines.routes.verify).toBe('credo');
+		expect(engines.routes.did).toBe('veramo');
 	});
 });

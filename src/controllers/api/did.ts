@@ -52,6 +52,7 @@ import { unfundedPayerFailure } from '../../helpers/ledger-errors.js';
 import { ledgerErrorCode, recordFailedLedgerWrite } from '../../helpers/ledger-write-failure.js';
 import { engineErrorResponse } from '../../helpers/engine-errors.js';
 import { respondWithEncryptedExport } from '../../helpers/key-export.js';
+import { ALREADY_DEACTIVATED, isOwnDidAlreadyDeactivated } from '../../helpers/did-deactivation.js';
 
 export class DIDController {
 	public static createDIDValidator = [
@@ -772,6 +773,8 @@ export class DIDController {
 	 *           application/json:
 	 *             schema:
 	 *               $ref: '#/components/schemas/NotFoundError'
+	 *       409:
+	 *         description: Nothing was changed; the DID is already deactivated (code `already_deactivated`).
 	 *       413:
 	 *         description: The JSON body is over the size limit.
 	 *         content:
@@ -817,6 +820,19 @@ export class DIDController {
 
 		// Get strategy e.g. postgres or local
 		const identityServiceStrategySetup = new IdentityServiceStrategySetup(response.locals.customer.customerId);
+
+		// Already deactivated: say so with 409 instead of writing nothing and answering 200 (U-72)
+		if (
+			await isOwnDidAlreadyDeactivated({
+				isOwned: async () => Boolean(await IdentifierService.instance.get(did, response.locals.customer)),
+				resolve: () => identityServiceStrategySetup.agent.resolveDid(did),
+			})
+		) {
+			return response.status(StatusCodes.CONFLICT).json({
+				error: ALREADY_DEACTIVATED.error(did),
+				code: ALREADY_DEACTIVATED.code,
+			} satisfies UnsuccessfulDeactivateDidResponseBody);
+		}
 
 		try {
 			// Deactivate DID

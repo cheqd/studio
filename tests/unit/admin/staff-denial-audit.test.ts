@@ -103,7 +103,11 @@ describe('staff.access.denied from the staff policy check in the admin controlle
 
 describe('staff.access.denied from the auth guard (a caller without the admin scopes)', () => {
 	function guardFor(validScopes: boolean) {
-		const rule = { isAllowedUnauthorized: () => false, areValidScopes: () => validScopes };
+		const rule = {
+			isAllowedUnauthorized: () => false,
+			areValidScopes: () => validScopes,
+			getScope: () => 'admin:analytics:read',
+		};
 		const guard = new APIGuard({ match: () => rule } as never, {} as never);
 		jest.spyOn(
 			guard as unknown as { chooseUserFetcherStrategy: () => string },

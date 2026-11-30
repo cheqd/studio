@@ -43,6 +43,7 @@ jest.unstable_mockModule('../../../src/services/api/feature-flag.js', () => ({
 		},
 	},
 	resolveFlags: () => ({}),
+	resolveEnginesWithoutArtefact: () => ({}),
 	credentialScreensMode: () => 'auto',
 	validateFlagWrite: () => ({
 		ok: true,
