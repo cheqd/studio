@@ -1,3 +1,4 @@
+import { requireJsonBody } from '../../middleware/body-parsers.js';
 import type { Request, Response } from 'express';
 import type { CustomerEntity } from '../../database/entities/customer.entity.js';
 import type { PaymentAccountEntity } from '../../database/entities/payment.account.entity.js';
@@ -97,6 +98,7 @@ export class AccountController {
 	];
 
 	public static faucetValidator = [
+		requireJsonBody,
 		check('source')
 			.optional()
 			.custom((value: unknown) => isValidSource(value))
@@ -618,7 +620,7 @@ export class AccountController {
 	 *   post:
 	 *     tags: [Account]
 	 *     summary: Request cheqd testnet CHEQ tokens for a Studio payment account.
-	 *     description: Funds a cheqd testnet address, by default the customer's own payment account, or any valid cheqd address supplied. An address can hold at most FAUCET_ADDRESS_CAP_CHEQ, and a customer can request at most FAUCET_MONTHLY_LIMIT_CHEQ per calendar month (UTC) across all their addresses; both default to 100,000 CHEQ. Without an amount, FAUCET_DEFAULT_REQUEST_CHEQ (default 10,000 CHEQ) is sent, or less if the room under the address cap or the quota left is lower. Authentication is by a Studio user session (bearer token), an API key (`x-api-key`) or a machine-to-machine token (bearer token plus a `customer-id` header); whichever is used, the credential must carry the `request:faucet:testnet` scope. The response includes the remaining quota.
+	 *     description: Funds a cheqd testnet address, by default the customer's own payment account, or any valid cheqd address supplied. An address can hold at most FAUCET_ADDRESS_CAP_CHEQ, and a customer can request at most FAUCET_MONTHLY_LIMIT_CHEQ per calendar month (UTC) across all their addresses; both default to 100,000 CHEQ. Without an amount, FAUCET_DEFAULT_REQUEST_CHEQ (default 10,000 CHEQ) is sent, or less if the room under the address cap or the quota left is lower. Authentication is by a Studio user session (bearer token), an API key (`x-api-key`) or a machine-to-machine token (bearer token plus a `customer-id` header); whichever is used, the credential must carry the `request:faucet:testnet` scope. The response includes the remaining quota. The body must be JSON (`Content-Type` `application/json`), even when empty; any other request is refused with 400.
 	 *     requestBody:
 	 *       content:
 	 *         application/json:
@@ -674,8 +676,9 @@ export class AccountController {
 
 		const customer = response.locals.customer as CustomerEntity;
 		const stripe = response.locals.stripe as Stripe;
-		const requestedAddress = request.body.address as string | undefined;
-		const requestedAmountCheq = request.body.amount !== undefined ? Number(request.body.amount) : undefined;
+		const body = (request.body ?? {}) as { address?: string; amount?: unknown };
+		const requestedAddress = body.address;
+		const requestedAmountCheq = body.amount !== undefined ? Number(body.amount) : undefined;
 
 		try {
 			// Cheap check first, so a tight loop of requests does not reach Stripe, the RPC node or the faucet
