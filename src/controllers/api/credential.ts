@@ -260,7 +260,7 @@ export class CredentialController {
 	 *   post:
 	 *     tags: [ Verifiable Credentials ]
 	 *     summary: Verify a Verifiable Credential.
-	 *     description: This endpoint verifies a Verifiable Credential passed to it. As input, it can take the VC-JWT as a string or the entire credential itself. Revocation and suspension are only checked when `verifyStatus=true`. Without it, a revoked or suspended credential can still return `verified true`; the response then includes a `warnings` entry saying the status was not checked.
+	 *     description: This endpoint verifies a Verifiable Credential passed to it. As input, it can take the VC-JWT as a string or the entire credential itself. Revocation and suspension are only checked when `verifyStatus=true`. Without it, a revoked or suspended credential can still return `verified true`; the response then includes a `warnings` entry saying the status was not checked. With `verifyStatus=true` the answer for a revoked or suspended credential depends on where its issuer DID was created. Issuer created on the Credo engine (identifiers created after the switch to Credo) returns 400 with `verified false`, and `revoked` or `suspended` set to `true`. Issuer created earlier, or not created in Studio, returns 200 with `verified true` and `revoked` (or `suspended`) set to `true` for a StatusList2021 credential, or `valid` set to `false` with the entry's `message` (for example `revoked`) for a Bitstring credential. Always read `revoked`, `suspended` or `valid`, not only `verified`.
 	 *     operationId: verify
 	 *     parameters:
 	 *       - in: query

@@ -72,6 +72,41 @@ describe('EngineRouter decision table', () => {
 		});
 	});
 
+	describe('credoWhenRecorded: credential verify uses Credo only for an issuer recorded on Credo (U-87)', () => {
+		const ctx = { route: 'credential', customerId: 'c1', artifact: did, credoWhenRecorded: true } as const;
+
+		it('an issuer DID recorded on Credo is verified by Credo, whatever the flag', async () => {
+			const { subject, flags } = router('credo', 'veramo');
+			expect(await subject.decide(ctx)).toEqual({ engine: 'credo', reason: 'artifact' });
+			expect(flags.flaggedEngine).not.toHaveBeenCalled();
+		});
+
+		it.each<[string, unknown, unknown, EngineName, string]>([
+			['recorded on Veramo, no flag', 'veramo', null, 'veramo', 'default'],
+			['a legacy row (empty engine), no flag', null, null, 'veramo', 'default'],
+			['not recorded (an outside issuer), no flag', undefined, null, 'veramo', 'default'],
+			['recorded on Veramo, flagged Credo', 'veramo', 'credo', 'credo', 'flag'],
+			['not recorded, flagged Credo', undefined, 'credo', 'credo', 'flag'],
+		])('%s keeps the legacy choice', async (_name, recorded, flagged, engine, reason) => {
+			expect(await router(recorded, flagged).subject.decide(ctx)).toEqual({ engine, reason });
+		});
+
+		it('without an issuer DID it is the legacy choice', async () => {
+			const { subject, artifacts } = router('credo');
+			expect(await subject.decide({ ...ctx, artifact: undefined })).toEqual({
+				engine: 'veramo',
+				reason: 'default',
+			});
+			expect(artifacts.recordedEngine).not.toHaveBeenCalled();
+		});
+
+		it('a failed lookup is refused rather than answered by Veramo', async () => {
+			await expect(router(new Error('db down')).subject.decide(ctx)).rejects.toBeInstanceOf(
+				EngineRoutingUnavailableError
+			);
+		});
+	});
+
 	describe('flagWhenUnrecorded: an artefact Studio has no record of is routed like a new one', () => {
 		const ctx = { route: 'credential', customerId: 'c1', artifact: did, flagWhenUnrecorded: true } as const;
 

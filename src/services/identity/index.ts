@@ -283,7 +283,13 @@ export class IdentityServiceStrategySetup {
 	public async engine(
 		route: EngineRoute,
 		artifact?: ArtifactRef,
-		hints?: { keyType?: string; encryptedStatusList?: boolean; flagWhenUnrecorded?: boolean; creates?: boolean }
+		hints?: {
+			keyType?: string;
+			encryptedStatusList?: boolean;
+			flagWhenUnrecorded?: boolean;
+			creates?: boolean;
+			credoWhenRecorded?: boolean;
+		}
 	): Promise<IdentityEngine> {
 		return engineRouter.engineFor(
 			{
@@ -294,6 +300,7 @@ export class IdentityServiceStrategySetup {
 				encryptedStatusList: hints?.encryptedStatusList,
 				flagWhenUnrecorded: hints?.flagWhenUnrecorded,
 				creates: hints?.creates,
+				credoWhenRecorded: hints?.credoWhenRecorded,
 			},
 			this.agent
 		);
@@ -306,7 +313,13 @@ export class IdentityServiceStrategySetup {
 	public async routed(
 		route: EngineRoute,
 		artifact?: ArtifactRef,
-		hints?: { keyType?: string; encryptedStatusList?: boolean; flagWhenUnrecorded?: boolean; creates?: boolean }
+		hints?: {
+			keyType?: string;
+			encryptedStatusList?: boolean;
+			flagWhenUnrecorded?: boolean;
+			creates?: boolean;
+			credoWhenRecorded?: boolean;
+		}
 	): Promise<RoutedService> {
 		return (await this.engine(route, artifact, hints)) as unknown as RoutedService;
 	}

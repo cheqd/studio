@@ -92,6 +92,16 @@ export function statusListReference(
 	return undefined;
 }
 
+/** The issuer DID of a credential object or compact JWT, or `undefined` when it cannot be read. */
+export function credentialIssuerDid(credential: CredentialLike): string | undefined {
+	const decoded = typeof credential === 'string' ? decodeJwtPayload(credential) : asRecord(credential);
+	if (!decoded) return undefined;
+	const body = asRecord(decoded.vc) ?? decoded;
+	const issuer = body.issuer ?? decoded.iss;
+	const id = typeof issuer === 'string' ? issuer : asRecord(issuer)?.id;
+	return typeof id === 'string' && id.startsWith('did:') ? id : undefined;
+}
+
 /** The status list a credential points at, as `statusRegistry.registryId`. */
 export async function statusListArtifactFromCredential(
 	credential: CredentialLike | CredentialLike[],

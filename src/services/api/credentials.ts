@@ -11,7 +11,7 @@ import {
 } from '../../types/credential.js';
 import { IdentityServiceStrategySetup } from '../identity/index.js';
 import type { RoutedService } from '../identity/index.js';
-import { credentialArtifact, didArtifact } from '../identity/engine/artifact-refs.js';
+import { credentialArtifact, credentialIssuerDid, didArtifact } from '../identity/engine/artifact-refs.js';
 import { DbArtifactEngineLookup } from '../identity/engine/db-lookups.js';
 import { CredoNotSupportedError } from '../identity/engine/credo/errors.js';
 import { v4 } from 'uuid';
@@ -1157,8 +1157,13 @@ export class Credentials {
 		let verificationResult: IVerifyResult;
 
 		const studioService = new IdentityServiceStrategySetup(customer.customerId);
+		// A credential whose issuer DID Studio created on Credo is verified by Credo: a revoked or suspended one reads
+		// `verified: false` with `revoked` / `suspended` (U-70, U-87). Every other credential keeps the legacy engine,
+		// where a revoked credential reads `verified: true` with `revoked: true`.
 		verificationResult = (await (
-			await studioService.routed('credential')
+			await studioService.routed('credential', didArtifact(credentialIssuerDid(credential)), {
+				credoWhenRecorded: true,
+			})
 		).verifyCredential(credential as never, verificationOptions as never, customer)) as unknown as IVerifyResult;
 
 		// Only check external providers if customer is authenticated
