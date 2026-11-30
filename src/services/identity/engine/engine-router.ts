@@ -41,6 +41,13 @@ export interface EngineDecisionContext {
 	 * and creates nothing (verify, list, read, presentation): it keeps the legacy choice, the flag else `veramo`.
 	 */
 	creates?: boolean;
+	/**
+	 * With `artifact`, for an operation that creates nothing (credential verify): use Credo when the artefact is
+	 * recorded on Credo, and otherwise decide as if no artefact were named (the flag, else `veramo`). A credential
+	 * whose issuer DID Studio created on Credo is verified by Credo, so a revoked one reads `verified: false`; every
+	 * other credential keeps the legacy choice, whose answers existing clients rely on.
+	 */
+	credoWhenRecorded?: boolean;
 }
 
 export type EngineDecisionReason = 'artifact' | 'flag' | 'exception' | 'default';
@@ -79,6 +86,8 @@ export const defaultEngineFactories: Record<EngineName, EngineFactory> = {
  *      new artefacts: a `featureFlag` row of `veramo` is ignored unless the temporary override is on
  *      (`new-artefact-policy.ts`), and each use of the override is logged;
  *   3. an operation that names no artifact and creates nothing keeps the legacy choice: the flag, else `veramo`.
+ *   Credential verify names the issuer DID with `credoWhenRecorded`: Credo when that DID is recorded on Credo,
+ *   otherwise rule 3.
  * A missing column, a null or an empty value on an existing record reads as `veramo`: those rows predate the
  * engine bookkeeping. A lookup that FAILS, or a recorded value that is not an engine name, is not the same as "no
  * record": the artefact may belong to Credo, so the request is refused with `EngineRoutingUnavailableError` (503)
@@ -98,6 +107,12 @@ export class EngineRouter {
 		}
 		if (context.route === 'agent') return { engine: 'credo', reason: 'exception', rule: 'agent-route' };
 		if (isP256KeyType(context.keyType)) return { engine: 'credo', reason: 'exception', rule: 'p256-key' };
+		if (context.artifact && context.credoWhenRecorded) {
+			const recorded = await this.lookup('artifact', () =>
+				this.artifacts.recordedEngine(context.artifact as ArtifactRef)
+			);
+			return recorded === 'credo' ? { engine: 'credo', reason: 'artifact' } : this.decideByFlag(context);
+		}
 		if (context.artifact) {
 			const recorded = await this.lookup('artifact', () =>
 				this.artifacts.recordedEngine(context.artifact as ArtifactRef)

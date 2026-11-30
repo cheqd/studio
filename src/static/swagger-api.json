@@ -734,7 +734,7 @@
             "example": "jwt"
           },
           "credentialStatus": {
-            "description": "Optional `credentialStatus` properties for VC revocation or suspension. Takes `statusListName` and `statusListPurpose` as inputs.",
+            "description": "Optional `credentialStatus` properties for VC revocation or suspension. Takes `statusListName`, `statusListType` and `statusPurpose`; the list must already exist for the issuer DID with that name and type. Without `statusListName` or `statusListType` the request is refused with 400.",
             "type": "object",
             "required": [
               "statusPurpose",
@@ -744,9 +744,12 @@
             "properties": {
               "statusPurpose": {
                 "type": "string",
+                "description": "For a StatusList2021 list, `revocation` or `suspension`, matching the list. For a BitstringStatusList, `message` (or `refresh`); `revocation` and `suspension` are also accepted and issued as `message`, whose list messages (valid, revoked, suspended) let the credential be revoked or suspended later.",
                 "enum": [
                   "revocation",
-                  "suspension"
+                  "suspension",
+                  "message",
+                  "refresh"
                 ]
               },
               "statusListName": {
@@ -4631,7 +4634,7 @@
           "Account"
         ],
         "summary": "Request cheqd testnet CHEQ tokens for a Studio payment account.",
-        "description": "Funds a cheqd testnet address, by default the customer's own payment account, or any valid cheqd address supplied. An address can hold at most FAUCET_ADDRESS_CAP_CHEQ, and a customer can request at most FAUCET_MONTHLY_LIMIT_CHEQ per calendar month (UTC) across all their addresses; both default to 100,000 CHEQ. Without an amount, FAUCET_DEFAULT_REQUEST_CHEQ (default 10,000 CHEQ) is sent, or less if the room under the address cap or the quota left is lower. Authentication is by a Studio user session (bearer token), an API key (`x-api-key`) or a machine-to-machine token (bearer token plus a `customer-id` header); whichever is used, the credential must carry the `request:faucet:testnet` scope. The response includes the remaining quota.",
+        "description": "Funds a cheqd testnet address, by default the customer's own payment account, or any valid cheqd address supplied. An address can hold at most FAUCET_ADDRESS_CAP_CHEQ, and a customer can request at most FAUCET_MONTHLY_LIMIT_CHEQ per calendar month (UTC) across all their addresses; both default to 100,000 CHEQ. Without an amount, FAUCET_DEFAULT_REQUEST_CHEQ (default 10,000 CHEQ) is sent, or less if the room under the address cap or the quota left is lower. Authentication is by a Studio user session (bearer token), an API key (`x-api-key`) or a machine-to-machine token (bearer token plus a `customer-id` header); whichever is used, the credential must carry the `request:faucet:testnet` scope. The response includes the remaining quota. The body must be JSON (`Content-Type` `application/json`), even when empty; any other request is refused with 400.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -8165,7 +8168,7 @@
           "Verifiable Credentials"
         ],
         "summary": "Verify a Verifiable Credential.",
-        "description": "This endpoint verifies a Verifiable Credential passed to it. As input, it can take the VC-JWT as a string or the entire credential itself. Revocation and suspension are only checked when `verifyStatus=true`. Without it, a revoked or suspended credential can still return `verified true`; the response then includes a `warnings` entry saying the status was not checked.",
+        "description": "This endpoint verifies a Verifiable Credential passed to it. As input, it can take the VC-JWT as a string or the entire credential itself. Revocation and suspension are only checked when `verifyStatus=true`. Without it, a revoked or suspended credential can still return `verified true`; the response then includes a `warnings` entry saying the status was not checked. With `verifyStatus=true` the answer for a revoked or suspended credential depends on where its issuer DID was created. Issuer created on the Credo engine (identifiers created after the switch to Credo) returns 400 with `verified false`, and `revoked` or `suspended` set to `true`. Issuer created earlier, or not created in Studio, returns 200 with `verified true` and `revoked` (or `suspended`) set to `true` for a StatusList2021 credential, or `valid` set to `false` with the entry's `message` (for example `revoked`) for a Bitstring credential. Always read `revoked`, `suspended` or `valid`, not only `verified`.",
         "operationId": "verify",
         "parameters": [
           {
