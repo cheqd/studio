@@ -1416,14 +1416,32 @@
  *           - $ref: '#/components/schemas/CredentialStatusEncryptedResult'
  *     KeyImportRequest:
  *       type: object
+ *       description: A private key to import, in the clear or encrypted. The same object is used for each entry of `keys` in `/did/import`, where `type` is also required.
+ *       required: [privateKeyHex, encrypted]
  *       properties:
  *         alias:
  *           type: string
  *         type:
  *           type: string
  *           enum: [ Ed25519, Secp256k1, Secp256r1 ]
+ *           description: The key type. Required for each key of `/did/import`.
  *         privateKeyHex:
  *           type: string
+ *           description: The private key as hex; when `encrypted` is true, the encrypted key as hex.
+ *         encrypted:
+ *           type: boolean
+ *           description: Required. `false` when `privateKeyHex` is the key itself; `true` when it is encrypted, which also needs `ivHex` and `salt`.
+ *           example: false
+ *         ivHex:
+ *           type: string
+ *           description: Required when `encrypted` is true. The AES-GCM initialisation vector, as hex.
+ *         salt:
+ *           type: string
+ *           description: Required when `encrypted` is true. The salt the encryption key was derived with, as hex.
+ *       example:
+ *         type: Ed25519
+ *         privateKeyHex: <64 hex characters>
+ *         encrypted: false
  *     KeyResult:
  *       type: object
  *       properties:
@@ -2519,8 +2537,12 @@
  *       properties:
  *         total:
  *           type: number
- *           description: Total number of accreditations.
+ *           description: Total number of accreditations of this type in the account, across all pages.
  *           example: 5
+ *         unresolved:
+ *           type: number
+ *           description: On this page, accreditations the DID resolver did not return within 5 seconds, or at all. They are left out of `accreditations`; ask again to retry them.
+ *           example: 0
  *         accreditations:
  *           type: array
  *           description: List of accreditations with credential data and tracking metadata.

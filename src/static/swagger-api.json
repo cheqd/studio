@@ -2691,6 +2691,11 @@
       },
       "KeyImportRequest": {
         "type": "object",
+        "description": "A private key to import, in the clear or encrypted. The same object is used for each entry of `keys` in `/did/import`, where `type` is also required.",
+        "required": [
+          "privateKeyHex",
+          "encrypted"
+        ],
         "properties": {
           "alias": {
             "type": "string"
@@ -2701,11 +2706,31 @@
               "Ed25519",
               "Secp256k1",
               "Secp256r1"
-            ]
+            ],
+            "description": "The key type. Required for each key of `/did/import`."
           },
           "privateKeyHex": {
-            "type": "string"
+            "type": "string",
+            "description": "The private key as hex; when `encrypted` is true, the encrypted key as hex."
+          },
+          "encrypted": {
+            "type": "boolean",
+            "description": "Required. `false` when `privateKeyHex` is the key itself; `true` when it is encrypted, which also needs `ivHex` and `salt`.",
+            "example": false
+          },
+          "ivHex": {
+            "type": "string",
+            "description": "Required when `encrypted` is true. The AES-GCM initialisation vector, as hex."
+          },
+          "salt": {
+            "type": "string",
+            "description": "Required when `encrypted` is true. The salt the encryption key was derived with, as hex."
           }
+        },
+        "example": {
+          "type": "Ed25519",
+          "privateKeyHex": "<64 hex characters>",
+          "encrypted": false
         }
       },
       "KeyResult": {
@@ -4414,8 +4439,13 @@
         "properties": {
           "total": {
             "type": "number",
-            "description": "Total number of accreditations.",
+            "description": "Total number of accreditations of this type in the account, across all pages.",
             "example": 5
+          },
+          "unresolved": {
+            "type": "number",
+            "description": "On this page, accreditations the DID resolver did not return within 5 seconds, or at all. They are left out of `accreditations`; ask again to retry them.",
+            "example": 0
           },
           "accreditations": {
             "type": "array",
@@ -5459,10 +5489,11 @@
           {
             "in": "query",
             "name": "limit",
-            "description": "Number of items per page.",
+            "description": "Number of items per page, at most 100.",
             "schema": {
               "type": "number",
-              "default": 10
+              "default": 50,
+              "maximum": 100
             },
             "required": false
           }
@@ -5876,6 +5907,11 @@
                       "EdDSA"
                     ],
                     "default": "ES256"
+                  },
+                  "showActsFor": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Opt-in. Adds who the agent acts for to the card's cheqd trust extension (`capabilities.extensions[uri=https://cheqd.io/a2a/ext/trust/v1].params.actsFor`) - the organisation DID, the live acts-for credential (a compact SD-JWT VC signed by the organisation) and its status list - so a partner who finds the card can check the organisation from the public resolver alone. Needs a live acts-for grant (409 `acts_for_missing` otherwise). A published card version stays on the ledger, so this makes the relationship public for good. The card signature (`signatures[0]`, a JWS) verifies over the A2A SDK canonical form of the card without `signatures` (`canonicalizeAgentCard` in `@a2a-js/sdk`), not over plain RFC 8785 JSON."
                   }
                 }
               }
@@ -6133,10 +6169,50 @@
                       },
                       "constraints": {
                         "type": "array",
-                        "description": "AP2 constraints, for example payment.amount_range, payment.allowed_payees, payment.budget, payment.agent_recurrence, payment.execution_date, checkout.allowed_merchants, checkout.line_items.",
+                        "description": "AP2 constraints, at least one. Each is an object with `type` and only the fields below; any other field is refused with 400.\nPayment mandates (`type: payment`):\n- `payment.amount_range`: `currency` (ISO 4217, for example `USD`), `max` and optional `min`, whole numbers in MINOR units (cents): `max: 5000` is 50.00 USD. Limits each payment.\n- `payment.budget`: `currency` and `max` in MAJOR units (`max: 200` is 200.00 USD). The total across payments.\n- `payment.allowed_payees`: `allowed`, a list of merchants, each `{ \"name\": \"Example Shop\" }`.\n- `payment.agent_recurrence`: `frequency`, one of ON_DEMAND, DAILY, WEEKLY, BIWEEKLY, MONTHLY, QUARTERLY, ANNUALLY, and optional `max_occurrences` (a whole number). The merchant, not Studio, tracks spend per period.\n- `payment.execution_date`: `not_before` and/or `not_after`, ISO 8601 dates.\n- `payment.allowed_payment_instruments`: `allowed`, a list of `{ \"id\", \"type\" }`.\n- `payment.allowed_pisps`: `allowed`, a list of `{ \"legal_name\", \"brand_name\", \"domain_name\" }`.\n- `payment.reference`: `conditional_transaction_id`.\nCheckout mandates (`type: checkout`):\n- `checkout.allowed_merchants`: `allowed`, a list of `{ \"name\" }`.\n- `checkout.line_items`: `items`, a list of `{ \"id\", \"quantity\", \"acceptable_items\": [{ \"id\", \"title\" }] }`.\n",
                         "items": {
-                          "type": "object"
-                        }
+                          "type": "object",
+                          "required": [
+                            "type"
+                          ],
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "payment.amount_range",
+                                "payment.budget",
+                                "payment.allowed_payees",
+                                "payment.agent_recurrence",
+                                "payment.execution_date",
+                                "payment.allowed_payment_instruments",
+                                "payment.allowed_pisps",
+                                "payment.reference",
+                                "checkout.allowed_merchants",
+                                "checkout.line_items"
+                              ]
+                            }
+                          },
+                          "additionalProperties": true
+                        },
+                        "example": [
+                          {
+                            "type": "payment.amount_range",
+                            "currency": "USD",
+                            "max": 5000
+                          },
+                          {
+                            "type": "payment.allowed_payees",
+                            "allowed": [
+                              {
+                                "name": "Example Shop"
+                              }
+                            ]
+                          },
+                          {
+                            "type": "payment.agent_recurrence",
+                            "frequency": "WEEKLY"
+                          }
+                        ]
                       }
                     }
                   }
@@ -6195,7 +6271,7 @@
             "description": "No such agent in your account, or issuerDid is not a DID in your account."
           },
           "409": {
-            "description": "The agent is not active, or the issuer DID is deactivated."
+            "description": "The agent is not active, the issuer DID is deactivated, or the issuer DID was created before Studio moved to Credo and cannot sign agent credentials (code `issuer_engine_unsupported`)."
           },
           "501": {
             "description": "The identity engine for this account cannot serve the agent endpoints yet. They need the Credo engine."
@@ -9754,6 +9830,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Nothing was changed; the DID is already deactivated (code `already_deactivated`)."
           },
           "413": {
             "description": "The JSON body is over the size limit.",
