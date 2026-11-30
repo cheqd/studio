@@ -1,5 +1,29 @@
 # Changelog
 
+## [3.21.0-develop.12](https://github.com/cheqd/studio/compare/3.21.0-develop.11...3.21.0-develop.12) (2026-11-30)
+
+### Features
+
+* **agents:** opt-in acts-for on cards; 409 for pre-Credo issuers ([ef45c76](https://github.com/cheqd/studio/commit/ef45c7674ca0e7af467bea4cfbd4804fe43ab482))
+
+### Bug Fixes
+
+* accept revocation and suspension on a Bitstring list at issuance ([3597544](https://github.com/cheqd/studio/commit/3597544ad3b42949c1cf16f65b24d74ac1f5bc34))
+* **admin:** report the engine for verify, list and read per customer ([69f10f3](https://github.com/cheqd/studio/commit/69f10f3e175079f59b1133abb74cb55ebb8bb793))
+* **auth:** say which plan a refused write needs ([ec00edc](https://github.com/cheqd/studio/commit/ec00edc7d7320e9d4a805229351cc9cfa2d05d36))
+* billing, plan refusals, agents, ecosystem list and DID fixes from the 29 Nov run ([#929](https://github.com/cheqd/studio/issues/929)) ([67262af](https://github.com/cheqd/studio/commit/67262af0ea2a361d7ee001e79c5ee530dda5e286))
+* **billing:** link Stripe customers matched by email; 409 without one ([e7fa9a7](https://github.com/cheqd/studio/commit/e7fa9a79f3de6dbe9cc62fd002b39c5cebdb0a1c))
+* bundle status-list contexts for Veramo JSON-LD credentials ([b243b46](https://github.com/cheqd/studio/commit/b243b46a934b7e90ce31da8ac04ae87f745e9b64))
+* check presentation status only for credentials that carry one ([82204f7](https://github.com/cheqd/studio/commit/82204f752ec765aae28a849e68260354685d4249))
+* credential issue, verify and presentation fixes from the 29 Nov staging run ([#930](https://github.com/cheqd/studio/issues/930)) ([45a9296](https://github.com/cheqd/studio/commit/45a929607666157925cb89ecc75a88c07cfd9ee4))
+* **did:** 409 when deactivating an already deactivated DID ([356190a](https://github.com/cheqd/studio/commit/356190a1eecb30c37de6eaf0c8bbaac134a4078d))
+* keep issued status when a Bitstring entry reads valid ([ae5aca8](https://github.com/cheqd/studio/commit/ae5aca8efe43f9178f1636312bb45fb90b6bfd47))
+* refuse faucet requests whose body is not JSON ([117ef9c](https://github.com/cheqd/studio/commit/117ef9c3c6293efccd979ad5a2bd0c0cc8d59b7e))
+* refuse issuing with a status entry that names no list type ([6ee2cf8](https://github.com/cheqd/studio/commit/6ee2cf8e77bc32bebafd044057376133572c23ee))
+* return the credential of a Credo JWT on issued credential reads ([04c6331](https://github.com/cheqd/studio/commit/04c63313656162a64c8053f8ab018c71d9939450))
+* **trust-registry:** page the accreditation list, time-limit resolves ([aa16876](https://github.com/cheqd/studio/commit/aa1687655bfa87e85855626ff0b587a8ccecf9a1))
+* verify credentials from Credo issuers on Credo ([83bb1ae](https://github.com/cheqd/studio/commit/83bb1ae55398b88906d8e296e89483cf87fe2f99))
+
 ## [3.21.0-develop.11](https://github.com/cheqd/studio/compare/3.21.0-develop.10...3.21.0-develop.11) (2026-11-26)
 
 ### Features
