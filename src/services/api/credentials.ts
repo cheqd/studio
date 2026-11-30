@@ -12,6 +12,7 @@ import {
 import { IdentityServiceStrategySetup } from '../identity/index.js';
 import type { RoutedService } from '../identity/index.js';
 import { credentialArtifact, credentialIssuerDid, didArtifact } from '../identity/engine/artifact-refs.js';
+import { issuedStatusFromBitstring, statusFilterValues } from '../../helpers/issued-credential-status.js';
 import { DbArtifactEngineLookup } from '../identity/engine/db-lookups.js';
 import { CredoNotSupportedError } from '../identity/engine/credo/errors.js';
 import { v4 } from 'uuid';
@@ -672,7 +673,7 @@ export class Credentials {
 		}
 		if (issuerId) queryBuilder.andWhere('ic.issuerId = :issuerId', { issuerId });
 		if (subjectId) queryBuilder.andWhere('ic.subjectId = :subjectId', { subjectId });
-		if (status) queryBuilder.andWhere('ic.status = :status', { status });
+		if (status) queryBuilder.andWhere('ic.status IN (:...statuses)', { statuses: statusFilterValues(status) });
 		if (format) queryBuilder.andWhere('ic.format = :format', { format });
 		if (category) queryBuilder.andWhere('ic.category = :category', { category });
 		if (createdAt) queryBuilder.andWhere('ic.createdAt <= :createdAt', { createdAt: new Date(createdAt) });
@@ -1079,11 +1080,7 @@ export class Credentials {
 								status as CheqdCredentialStatus,
 								customer
 							)) as BitstringValidationResult;
-							newStatus = currentStatus.message
-								? currentStatus.message
-								: currentStatus.valid
-									? 'revoked'
-									: 'issued';
+							newStatus = issuedStatusFromBitstring(currentStatus);
 						}
 					}
 					break;
