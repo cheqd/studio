@@ -13,6 +13,7 @@ import { IdentityServiceStrategySetup } from '../identity/index.js';
 import type { RoutedService } from '../identity/index.js';
 import { credentialArtifact, credentialIssuerDid, didArtifact } from '../identity/engine/artifact-refs.js';
 import { issuedStatusFromBitstring, statusFilterValues } from '../../helpers/issued-credential-status.js';
+import { credentialFromJwt } from '../../helpers/credential-jwt.js';
 import { DbArtifactEngineLookup } from '../identity/engine/db-lookups.js';
 import { CredoNotSupportedError } from '../identity/engine/credo/errors.js';
 import { v4 } from 'uuid';
@@ -782,6 +783,11 @@ export class Credentials {
 			// A JSON-LD credential that was not published anywhere is only kept on its row
 			if (!credential && entity.metadata?.credential && typeof entity.metadata.credential === 'object') {
 				credential = entity.metadata.credential as VerifiableCredential;
+			}
+			// A JWT credential the engine cannot hand back (Credo keeps none) is rebuilt from the JWT on its row (U-73)
+			const storedJwt = (entity.metadata?.proof as { jwt?: unknown } | undefined)?.jwt;
+			if (!credential && typeof storedJwt === 'string') {
+				credential = credentialFromJwt(storedJwt);
 			}
 		}
 		return this.toResponse(entity, { includeCredential, credential: credential ?? undefined });
