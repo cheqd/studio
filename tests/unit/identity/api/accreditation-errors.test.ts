@@ -30,6 +30,7 @@ jest.unstable_mockModule('../../../../src/services/identity/index.js', () => ({
 	},
 }));
 jest.unstable_mockModule('../../../../src/services/identity/engine/artifact-refs.js', () => ({
+	credentialIssuerDid: () => undefined,
 	statusListArtifactFromCredential: async () => undefined,
 }));
 jest.unstable_mockModule('../../../../src/services/identity/engine/db-lookups.js', () => ({

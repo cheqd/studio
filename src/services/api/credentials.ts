@@ -11,7 +11,9 @@ import {
 } from '../../types/credential.js';
 import { IdentityServiceStrategySetup } from '../identity/index.js';
 import type { RoutedService } from '../identity/index.js';
-import { credentialArtifact, didArtifact } from '../identity/engine/artifact-refs.js';
+import { credentialArtifact, credentialIssuerDid, didArtifact } from '../identity/engine/artifact-refs.js';
+import { issuedStatusFromBitstring, statusFilterValues } from '../../helpers/issued-credential-status.js';
+import { credentialFromJwt } from '../../helpers/credential-jwt.js';
 import { DbArtifactEngineLookup } from '../identity/engine/db-lookups.js';
 import { CredoNotSupportedError } from '../identity/engine/credo/errors.js';
 import { v4 } from 'uuid';
@@ -672,7 +674,7 @@ export class Credentials {
 		}
 		if (issuerId) queryBuilder.andWhere('ic.issuerId = :issuerId', { issuerId });
 		if (subjectId) queryBuilder.andWhere('ic.subjectId = :subjectId', { subjectId });
-		if (status) queryBuilder.andWhere('ic.status = :status', { status });
+		if (status) queryBuilder.andWhere('ic.status IN (:...statuses)', { statuses: statusFilterValues(status) });
 		if (format) queryBuilder.andWhere('ic.format = :format', { format });
 		if (category) queryBuilder.andWhere('ic.category = :category', { category });
 		if (createdAt) queryBuilder.andWhere('ic.createdAt <= :createdAt', { createdAt: new Date(createdAt) });
@@ -781,6 +783,11 @@ export class Credentials {
 			// A JSON-LD credential that was not published anywhere is only kept on its row
 			if (!credential && entity.metadata?.credential && typeof entity.metadata.credential === 'object') {
 				credential = entity.metadata.credential as VerifiableCredential;
+			}
+			// A JWT credential the engine cannot hand back (Credo keeps none) is rebuilt from the JWT on its row (U-73)
+			const storedJwt = (entity.metadata?.proof as { jwt?: unknown } | undefined)?.jwt;
+			if (!credential && typeof storedJwt === 'string') {
+				credential = credentialFromJwt(storedJwt);
 			}
 		}
 		return this.toResponse(entity, { includeCredential, credential: credential ?? undefined });
@@ -1079,11 +1086,7 @@ export class Credentials {
 								status as CheqdCredentialStatus,
 								customer
 							)) as BitstringValidationResult;
-							newStatus = currentStatus.message
-								? currentStatus.message
-								: currentStatus.valid
-									? 'revoked'
-									: 'issued';
+							newStatus = issuedStatusFromBitstring(currentStatus);
 						}
 					}
 					break;
@@ -1157,8 +1160,13 @@ export class Credentials {
 		let verificationResult: IVerifyResult;
 
 		const studioService = new IdentityServiceStrategySetup(customer.customerId);
+		// A credential whose issuer DID Studio created on Credo is verified by Credo: a revoked or suspended one reads
+		// `verified: false` with `revoked` / `suspended` (U-70, U-87). Every other credential keeps the legacy engine,
+		// where a revoked credential reads `verified: true` with `revoked: true`.
 		verificationResult = (await (
-			await studioService.routed('credential')
+			await studioService.routed('credential', didArtifact(credentialIssuerDid(credential)), {
+				credoWhenRecorded: true,
+			})
 		).verifyCredential(credential as never, verificationOptions as never, customer)) as unknown as IVerifyResult;
 
 		// Only check external providers if customer is authenticated

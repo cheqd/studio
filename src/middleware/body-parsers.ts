@@ -35,3 +35,21 @@ export function jsonBodyParsers(
 	const standard = express.json({ limit: limits.defaultLimit, verify: verify as never });
 	return [...LARGE_BODY_ROUTES.map((path) => ({ path, handler: large })), { handler: standard }];
 }
+
+/**
+ * Refuses a request whose body is not JSON (400), for routes that act on what the body asks for. Without it a
+ * request with another content type reached the handler with no parsed body: the faucet funded the default amount
+ * on a text/plain request and failed with a 500 on one with no content type (U-27).
+ */
+export const requireJsonBody: RequestHandler = (request, response, next) => {
+	// Read from the header, not `request.is`, so a JSON request with an empty body (the faucet's defaults) passes
+	const type = String(request.headers['content-type'] ?? '')
+		.split(';')[0]
+		.trim()
+		.toLowerCase();
+	if (type === 'application/json' || type.endsWith('+json')) return next();
+	return response.status(400).json({
+		error: 'Send the request body as JSON, with the header Content-Type: application/json.',
+		code: 'invalid_request',
+	});
+};

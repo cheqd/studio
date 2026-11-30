@@ -64,7 +64,7 @@
  *             - jsonld
  *           example: jwt
  *         credentialStatus:
- *           description: Optional `credentialStatus` properties for VC revocation or suspension. Takes `statusListName` and `statusListPurpose` as inputs.
+ *           description: Optional `credentialStatus` properties for VC revocation or suspension. Takes `statusListName`, `statusListType` and `statusPurpose`; the list must already exist for the issuer DID with that name and type. Without `statusListName` or `statusListType` the request is refused with 400.
  *           type: object
  *           required:
  *             - statusPurpose
@@ -73,9 +73,12 @@
  *           properties:
  *             statusPurpose:
  *               type: string
+ *               description: For a StatusList2021 list, `revocation` or `suspension`, matching the list. For a BitstringStatusList, `message` (or `refresh`); `revocation` and `suspension` are also accepted and issued as `message`, whose list messages (valid, revoked, suspended) let the credential be revoked or suspended later.
  *               enum:
  *                 - revocation
  *                 - suspension
+ *                 - message
+ *                 - refresh
  *             statusListName:
  *               type: string
  *             statusListType:
