@@ -3,7 +3,12 @@ import { StatusCodes } from 'http-status-codes';
 import { veramoOverrideEnabled } from '../../services/identity/engine/new-artefact-policy.js';
 import { requireStaffScope, STAFF_SCOPES } from './staff-guard.js';
 import validator from 'validator';
-import { FeatureFlagService, resolveFlags, validateFlagWrite } from '../../services/api/feature-flag.js';
+import {
+	FeatureFlagService,
+	resolveEnginesWithoutArtefact,
+	resolveFlags,
+	validateFlagWrite,
+} from '../../services/api/feature-flag.js';
 import { CredentialScreensService } from '../../services/api/credential-screens.js';
 
 export const FLAGS_ADMIN_SCOPE = STAFF_SCOPES.flagsUpdate;
@@ -16,7 +21,7 @@ export class FlagsAdminController {
 	 * /admin/customers/{id}/flags:
 	 *   get:
 	 *     summary: Read the feature flags that apply to one customer (staff only).
-	 *     description: The flags this customer gets now (the engine for NEW artefacts on each route, and the UI), the stored rows behind them (global and this customer's own), and whether the temporary Veramo override is on for the instance that answered. A stored `veramo` engine row has no effect while the override is off, so `effective` can say `credo` while a row says `veramo`. Existing artefacts always use the engine recorded on them.
+	 *     description: The flags this customer gets now (the engine for NEW artefacts on each route, and the UI), the stored rows behind them (global and this customer's own), and whether the temporary Veramo override is on for the instance that answered. A stored `veramo` engine row has no effect while the override is off, so `effective` can say `credo` while a row says `veramo`. Existing artefacts always use the engine recorded on them. `withoutArtefact` is the engine for operations that create nothing and name no artefact (verify, list, read), which is the customer's engine flag, else `veramo`, whatever the override (U-71).
 	 *     tags: [Admin]
 	 *     parameters:
 	 *       - in: path
@@ -48,6 +53,7 @@ export class FlagsAdminController {
 			return response.status(StatusCodes.OK).json({
 				customerId,
 				effective: resolveFlags(rows, customerId),
+				withoutArtefact: resolveEnginesWithoutArtefact(rows, customerId),
 				credentialScreens,
 				rows: rows.map((row) => ({
 					scope: row.customerId ? 'customer' : 'global',
@@ -63,6 +69,7 @@ export class FlagsAdminController {
 			return response.status(StatusCodes.OK).json({
 				customerId,
 				effective: resolveFlags([], customerId),
+				withoutArtefact: resolveEnginesWithoutArtefact([], customerId),
 				credentialScreens: { enabled: false, mode: 'auto', source: 'default' },
 				rows: [],
 				overrideEnabled,
