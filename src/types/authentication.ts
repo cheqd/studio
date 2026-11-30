@@ -56,6 +56,11 @@ export class AuthRule {
 		return this.method;
 	}
 
+	/** The scope this rule needs. */
+	public getScope(): string {
+		return this.scope;
+	}
+
 	private matchScope(request: Request): boolean {
 		// if namespace is not required - return true
 		if (this.isSkipNamespace()) {
