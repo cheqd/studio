@@ -118,6 +118,70 @@ describe('A2A agent card (toolkit key resolver + @a2a-js/sdk)', () => {
 		expect(JSON.parse(Buffer.from(resource?.data as Uint8Array).toString())).toEqual(created.card);
 	});
 
+	describe('showing who the agent acts for (U-101, opt-in)', () => {
+		type Params = { anchoredDid: string; actsFor?: { did: string; credential: string; statusList?: string } };
+		const trustParams = (card: unknown) =>
+			(
+				card as { capabilities: { extensions: Array<{ uri: string; params: Params }> } }
+			).capabilities.extensions.find((extension) => extension.uri === CHEQD_TRUST_EXTENSION_URI)?.params;
+
+		async function agentActingFor() {
+			const organisation = await seedOrganisationDid(world, customerA);
+			const agent = await service.register(customerA, {
+				name: 'a',
+				network: 'testnet',
+				actsForDid: organisation,
+			});
+			const { credential } = await service.grantAuthority(customerA, agent.agentId, { grantType: 'acts-for' });
+			return { organisation, agent, credential: credential.value as string };
+		}
+
+		it('leaves the organisation out unless asked', async () => {
+			const { agent } = await agentActingFor();
+			const created = await service.createCard(customerA, agent.agentId, {
+				card: { endpoint: 'https://a.example' },
+			});
+			expect(trustParams(created.card)).toEqual({ anchoredDid: agent.did });
+		});
+
+		it('adds the organisation, the acts-for credential and its status list, inside the signed card', async () => {
+			const { organisation, agent, credential } = await agentActingFor();
+			const created = await service.createCard(customerA, agent.agentId, {
+				card: { endpoint: 'https://a.example' },
+				showActsFor: true,
+			});
+			const params = trustParams(created.card);
+			expect(params?.actsFor?.did).toBe(organisation);
+			expect(params?.actsFor?.credential).toBe(credential);
+			expect(params?.actsFor?.statusList).toBeTruthy();
+			// Part of what was signed: the card still verifies, and an edit to actsFor breaks it
+			const check = await verifyAgentCardForDid(
+				created.card as unknown as AgentCard,
+				agent.did,
+				resolver as never
+			);
+			expect(check).toEqual({ ok: true, reasons: [] });
+			const edited = structuredClone(created.card) as unknown as AgentCard;
+			(trustParams(edited) as Params).actsFor = { did: 'did:cheqd:testnet:someone-else', credential };
+			expect((await verifyAgentCardForDid(edited, agent.did, resolver as never)).ok).toBe(false);
+		});
+
+		it('refuses with 409 when the agent has no live acts-for credential, before using a key', async () => {
+			const agent = await service.register(customerA, { name: 'a', network: 'testnet' });
+			let error: { status?: number; code?: string } | undefined;
+			try {
+				await service.createCard(customerA, agent.agentId, {
+					card: { endpoint: 'https://a.example' },
+					showActsFor: true,
+				});
+			} catch (e) {
+				error = e as { status: number; code: string };
+			}
+			expect(error).toMatchObject({ status: 409, code: 'acts_for_missing' });
+			expect(await store.latestCardVersion(customerA.customerId, agent.agentId)).toBe(0);
+		});
+	});
+
 	it('rejects a card edited after signing', async () => {
 		const { agent, created } = await agentWithCard();
 		const tampered = { ...(created.card as object), name: 'Evil agent' } as unknown as AgentCard;

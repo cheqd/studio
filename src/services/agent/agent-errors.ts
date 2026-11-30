@@ -24,6 +24,23 @@ export const credentialNotStored = () =>
 export const badRequest = (message: string) =>
 	new AgentServiceError(StatusCodes.BAD_REQUEST, 'invalid_request', message);
 export const conflict = (message: string) => new AgentServiceError(StatusCodes.CONFLICT, 'conflict', message);
+/**
+ * U-82: an identifier created before the switch to Credo keeps its keys in the Veramo store, so the agent engine
+ * (Credo) cannot sign with it. Refused before any key or status-list index is used, instead of failing with a 500.
+ */
+export const issuerNotOnAgentEngine = (did: string) =>
+	new AgentServiceError(
+		StatusCodes.CONFLICT,
+		'issuer_engine_unsupported',
+		`The identifier ${did} was created before Studio moved to Credo, so it cannot sign agent credentials. Use an organisation identifier created since then, or create a new one.`
+	);
+/** U-101: a card asked to show who the agent acts for, while the agent has no live acts-for credential. */
+export const actsForMissing = () =>
+	new AgentServiceError(
+		StatusCodes.CONFLICT,
+		'acts_for_missing',
+		'The agent has no live acts-for credential to show. Issue one, then create the card again.'
+	);
 export const actsForExists = () =>
 	new AgentServiceError(
 		StatusCodes.CONFLICT,

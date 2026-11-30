@@ -20,6 +20,14 @@ export const routedEngine: AgentEngineProvider = async (customer: CustomerEntity
 	return engineRouter.engineFor({ customerId: customer.customerId, route: 'agent' }, service);
 };
 
+/** The engine Studio recorded for an identifier (U-82). Imported lazily, like the router. */
+export const recordedDidEngine = async (did: string): Promise<unknown> => {
+	// Without Studio's database nothing is recorded, which is not the same as a legacy row
+	if (process.env.ENABLE_EXTERNAL_DB !== 'true') return undefined;
+	const { DbArtifactEngineLookup } = await import('../identity/engine/db-lookups.js');
+	return new DbArtifactEngineLookup().recordedEngine({ kind: 'did', id: did });
+};
+
 export interface AgentServices {
 	agents: AgentService;
 }
@@ -32,7 +40,7 @@ export async function agentServices(): Promise<AgentServices> {
 		const { TypeormAgentStore } = await import('./agent-store.js');
 		const store = new TypeormAgentStore();
 		services = {
-			agents: new AgentService({ store, engineFor: routedEngine }),
+			agents: new AgentService({ store, engineFor: routedEngine, issuerEngine: recordedDidEngine }),
 		};
 	}
 	return services;
