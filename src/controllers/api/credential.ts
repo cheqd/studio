@@ -4,7 +4,7 @@ import {
 	statusUpdateFailure,
 } from '../../services/api/status-update-outcome.js';
 import type { Request, Response } from 'express';
-import { unsupportedIssuanceStatus } from '../../helpers/issuance-status.js';
+import { issuanceStatus, unsupportedIssuanceStatus } from '../../helpers/issuance-status.js';
 import { NOT_FOUND_MESSAGE, OwnershipError } from '../../services/identity/ownership-error.js';
 import { StatusCodes } from 'http-status-codes';
 
@@ -193,6 +193,8 @@ export class CredentialController {
 			requestBody['@context'] = [requestBody['@context']];
 		}
 
+		// A Bitstring list named for revocation or suspension is issued against with its messages (U-93)
+		if (requestBody.credentialStatus) requestBody.credentialStatus = issuanceStatus(requestBody.credentialStatus);
 		// An unsupported status list type and purpose pair is a caller error, found before anything is stored
 		const unsupportedStatus = unsupportedIssuanceStatus(requestBody.credentialStatus);
 		if (unsupportedStatus) {

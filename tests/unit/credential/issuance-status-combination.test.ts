@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { unsupportedIssuanceStatus } from '../../../src/helpers/issuance-status.js';
+import { issuanceStatus, unsupportedIssuanceStatus } from '../../../src/helpers/issuance-status.js';
 
 describe('unsupportedIssuanceStatus', () => {
 	it('requires statusListType, which issuing needs to find the list (U-50: a missing type was a 500)', () => {
@@ -62,5 +62,25 @@ describe('unsupportedIssuanceStatus', () => {
 		[undefined],
 	])('accepts %j', (status) => {
 		expect(unsupportedIssuanceStatus(status)).toBeUndefined();
+	});
+});
+
+describe('issuanceStatus (U-93: a Bitstring list for revocation or suspension can be issued against)', () => {
+	it.each(['revocation', 'suspension'])('issues a Bitstring %s status with the message purpose', (purpose) => {
+		const status = { statusListName: 'list', statusListType: 'BitstringStatusList', statusPurpose: purpose };
+		const mapped = issuanceStatus(status);
+		expect(mapped).toEqual({ ...status, statusPurpose: 'message' });
+		expect(unsupportedIssuanceStatus(mapped)).toBeUndefined();
+		expect(status.statusPurpose).toBe(purpose);
+	});
+
+	it.each([
+		[{ statusListName: 'list', statusListType: 'BitstringStatusList', statusPurpose: 'message' }],
+		[{ statusListName: 'list', statusListType: 'BitstringStatusList', statusPurpose: 'refresh' }],
+		[{ statusListName: 'list', statusListType: 'StatusList2021', statusPurpose: 'revocation' }],
+		[{ statusListName: 'list', statusListType: 'StatusList2021', statusPurpose: 'suspension' }],
+		[undefined],
+	])('leaves %j unchanged', (status) => {
+		expect(issuanceStatus(status)).toBe(status);
 	});
 });

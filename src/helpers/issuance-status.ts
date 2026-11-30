@@ -30,3 +30,21 @@ export function unsupportedIssuanceStatus(credentialStatus: unknown): string | u
 	if (typeof statusPurpose === 'string' && allowed.includes(statusPurpose)) return undefined;
 	return `credentialStatus: statusPurpose '${String(statusPurpose)}' is not supported for statusListType ${statusListType} at issuance; use one of ${allowed.join(', ')}`;
 }
+
+/**
+ * The `credentialStatus` to issue with. A Bitstring Status List is issued against with the `message` purpose: the
+ * list's messages (valid, revoked, suspended) say what each value means. `revocation` and `suspension` are what
+ * callers, and the API docs, name for a list they will revoke or suspend on, so they are taken as `message` (U-93).
+ * Anything else is returned unchanged, for `unsupportedIssuanceStatus` to judge.
+ */
+export function issuanceStatus<T>(credentialStatus: T): T {
+	if (!credentialStatus || typeof credentialStatus !== 'object') return credentialStatus;
+	const { statusListType, statusPurpose } = credentialStatus as { statusListType?: unknown; statusPurpose?: unknown };
+	if (
+		statusListType === StatusListType.Bitstring &&
+		(statusPurpose === 'revocation' || statusPurpose === 'suspension')
+	) {
+		return { ...credentialStatus, statusPurpose: 'message' };
+	}
+	return credentialStatus;
+}
