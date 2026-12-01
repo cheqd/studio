@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.21.0-develop.18](https://github.com/cheqd/studio/compare/3.21.0-develop.17...3.21.0-develop.18) (2026-12-01)
+
+### Bug Fixes
+
+* offer the free trial once per customer ([12816a8](https://github.com/cheqd/studio/commit/12816a83d1ef207576ba3c429ae7728f54898d0a))
+* offer the free trial once per customer ([#937](https://github.com/cheqd/studio/issues/937)) ([5ee2206](https://github.com/cheqd/studio/commit/5ee2206cf5927fbddefc3b8dd38af660ee84adf8))
+
 ## [3.21.0-develop.17](https://github.com/cheqd/studio/compare/3.21.0-develop.16...3.21.0-develop.17) (2026-12-01)
 
 ### Bug Fixes
