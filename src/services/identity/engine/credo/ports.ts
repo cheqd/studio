@@ -90,6 +90,8 @@ export interface DidOperationResult {
 	state: string;
 	reason?: string;
 	didDocument?: EngineDidDocument;
+	/** The ledger transaction, when the operation reports it (DID updates) */
+	txHash?: string;
 }
 
 export interface DidKeyLink {

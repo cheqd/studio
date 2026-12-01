@@ -35,6 +35,7 @@ jest.unstable_mockModule('../../../../src/services/identity/index.js', () => ({
 }));
 jest.unstable_mockModule('../../../../src/services/identity/engine/artifact-refs.js', () => ({
 	credentialIssuerDid: () => undefined,
+	presentationIssuerDid: () => undefined,
 	statusListArtifactFromCredential: async () => ({ kind: 'status-list', id: 'r-1' }),
 	statusListArtifact: async () => undefined,
 	statusListReference: () => undefined,

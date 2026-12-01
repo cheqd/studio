@@ -1848,11 +1848,11 @@
             "type": "object"
           },
           "verifierDid": {
-            "description": "The verifier DID (also known as the 'domain' parameter) the presentation was made for. Required for customers served by the Credo engine unless `policies.audience` is `false`; otherwise optional (needed if the verifier DID in the presentation is not managed in the wallet).",
+            "description": "The verifier DID (also known as the 'domain' parameter) the presentation was made for. Optional. When supplied, a presentation made for another domain fails (needed on the legacy engine if the verifier DID in the presentation is not managed in the wallet).",
             "type": "string"
           },
           "challenge": {
-            "description": "The challenge the verifier issued to the holder. Required for customers served by the Credo engine; a request without it is rejected with 400 `invalid_request`. The presentation's own nonce is never accepted in its place.",
+            "description": "The challenge the verifier issued to the holder. Optional. When supplied, a presentation made for another challenge fails. Without it the presentation is not checked against a challenge (on Credo the result carries a warning), so pass it to prevent replay.",
             "type": "string",
             "minLength": 1,
             "maxLength": 1024
@@ -6341,7 +6341,7 @@
           "Agents"
         ],
         "summary": "Revoke an authority grant.",
-        "description": "Sets the grant's entry in its Token Status List to revoked, then records the revocation. Revoking a revoked grant returns it unchanged. The response is the grant itself, in the same shape as `grant` on the grant and expiry-change responses (with `status` and `summary`).",
+        "description": "Sets the grant's entry in its Token Status List to revoked, then records the revocation. Revoking a grant that is already revoked changes nothing and is refused with 409 `already_revoked`, as for credentials. The response is the grant itself, in the same shape as `grant` on the grant and expiry-change responses (with `status` and `summary`).",
         "parameters": [
           {
             "name": "agentId",
@@ -6383,7 +6383,7 @@
             "description": "No such agent or grant in your account."
           },
           "409": {
-            "description": "The agent is not active, or (for `acts-for`) already has an active or suspended acts-for grant (`code` is `acts_for_exists`)."
+            "description": "Nothing was changed. The grant is already revoked (`code` is `already_revoked`)."
           },
           "501": {
             "description": "The identity engine for this account cannot update status lists yet. It needs the Credo engine."
@@ -6666,7 +6666,7 @@
                         "txHash": {
                           "type": "string",
                           "nullable": true,
-                          "description": "The ledger transaction hash. Null when the identity engine does not report it (the Credo engine does not yet)."
+                          "description": "The transaction hash of the ledger update that rotated the key. Null only if the ledger did not report one."
                         }
                       }
                     }
@@ -6918,7 +6918,7 @@
           "Agent payments (Proposed)"
         ],
         "summary": "Proposed: revoke a payment address binding.",
-        "description": "**Proposed.** Sets the binding's entry in its Token Status List to revoked, then records `revokedAt`. Revoking a revoked binding returns it unchanged. Deleting or suspending the agent also takes its bindings out of use: delete revokes them, suspend marks them suspended on their status list and restores them when the agent is made active again. Accept the optional `Idempotency-Key` header for safe retries.\n",
+        "description": "**Proposed.** Sets the binding's entry in its Token Status List to revoked, then records `revokedAt`. Revoking a binding that is already revoked changes nothing and is refused with 409 `already_revoked`; a retry with the same `Idempotency-Key` gets the original answer. Deleting or suspending the agent also takes its bindings out of use: delete revokes them, suspend marks them suspended on their status list and restores them when the agent is made active again. Accept the optional `Idempotency-Key` header for safe retries.\n",
         "parameters": [
           {
             "name": "agentId",
@@ -6966,6 +6966,9 @@
           },
           "404": {
             "description": "No such agent or binding in your account."
+          },
+          "409": {
+            "description": "Nothing was changed. The binding is already revoked (`code` is `already_revoked`)."
           },
           "501": {
             "description": "The identity engine for this account cannot update status lists yet. It needs the Credo engine."
@@ -11005,7 +11008,7 @@
           "Verifiable Presentations"
         ],
         "summary": "Verify a Verifiable Presentation generated from credential(s).",
-        "description": "This endpoint verifies the Verifiable Presentation generated from credential(s). As input, it can take the Verifiable Presentation JWT as a string or the entire Verifiable Presentation itself. For customers served by the Credo engine, `challenge` (the value the verifier issued to the holder) and `verifierDid` (the domain the presentation was made for) are required, and a request without them is rejected with 400 `invalid_request`; `verifierDid` may be omitted only when `policies.audience` is `false`. The presentation's own nonce is never accepted in place of the challenge.",
+        "description": "This endpoint verifies the Verifiable Presentation generated from credential(s). As input, it can take the Verifiable Presentation JWT as a string or the entire Verifiable Presentation itself. A presentation whose credentials were issued by an identifier created on the Credo engine (identifiers created after the switch to Credo) is verified by Credo, as are presentations from customers served by the Credo engine. On either engine `challenge` (the value the verifier issued to the holder) and `verifierDid` (the domain the presentation was made for) are optional, and are checked when supplied, so a presentation made for another challenge or domain fails. Without a challenge, Credo checks the presentation against its own nonce, which gives no replay protection, and the result carries a warning saying so. With `verifyStatus=true`, Credo answers a presentation holding a revoked or suspended credential with 400, `verified false` and an error naming the status; a presentation verified on the legacy engine may answer 200 with `verified true` for such a credential and report the status only in the result's status fields (`revoked`, `suspended`, or `valid` and `message` on a Bitstring list), so read those as well as `verified`.",
         "parameters": [
           {
             "in": "query",
