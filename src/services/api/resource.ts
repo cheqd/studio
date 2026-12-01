@@ -133,7 +133,11 @@ export class ResourceService {
 			baseQuery.andWhere('r."identifierDid" LIKE :networkPattern', { networkPattern: `%did:cheqd:${network}:%` });
 		}
 
-		const ranked = this.resourceRepository
+		// The entity manager's builder, not the repository's: the repository's adds the resource table as a second FROM
+		// entry, which cross-joined the whole table with this customer's rows. One accreditation on staging then loaded
+		// a row per resource in the table and ran the server out of memory (U-102).
+		const offset = page && limit ? (page - 1) * limit : 0;
+		const ranked = this.resourceRepository.manager
 			.createQueryBuilder()
 			.select([
 				'ranked."resourceId" AS "resourceId"',
@@ -143,22 +147,38 @@ export class ResourceService {
 			])
 			.from('(' + baseQuery.getQuery() + ')', 'ranked')
 			.setParameters(baseQuery.getParameters())
-			.where('rn = 1')
+			.where('ranked.rn = 1')
 			.orderBy('ranked."sortTimestamp"', 'DESC')
-			.addOrderBy('ranked."createdAt"', 'DESC');
+			.addOrderBy('ranked."createdAt"', 'DESC')
+			.addOrderBy('ranked."resourceId"', 'DESC')
+			// Paged here, so only this page's ids are read; the window count is taken before the limit
+			.offset(offset)
+			.limit(limit);
 
 		const latestRows = await ranked.getRawMany<{ resourceId: string; total: string }>();
-		const total = Number(latestRows[0]?.total ?? 0);
 		const resourceIds = latestRows.map((row) => row.resourceId);
 		if (resourceIds.length === 0) {
+			// Past the last page there is no row to carry the count
+			const total =
+				offset > 0
+					? Number(
+							(
+								await this.resourceRepository.manager
+									.createQueryBuilder()
+									.select('COUNT(1)', 'total')
+									.from('(' + baseQuery.getQuery() + ')', 'ranked')
+									.setParameters(baseQuery.getParameters())
+									.where('ranked.rn = 1')
+									.getRawOne<{ total: string }>()
+							)?.total ?? 0
+						)
+					: 0;
 			return { resources: [], total };
 		}
+		const total = Number(latestRows[0].total);
 
 		const resources = await this.resourceRepository.find({
 			where: { resourceId: In(resourceIds) },
-			order: { updatedAt: 'DESC', createdAt: 'DESC' },
-			skip: page && limit ? (page - 1) * limit : 0,
-			take: limit,
 			relations,
 		});
 
