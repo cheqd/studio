@@ -1,4 +1,4 @@
-import type { Repository } from 'typeorm';
+import type { EntityManager, Repository } from 'typeorm';
 
 import { Connection } from '../../database/connection/connection.js';
 import { CustomerEntity } from '../../database/entities/customer.entity.js';
@@ -133,33 +133,46 @@ export class CustomerService {
 		customer: CustomerEntity,
 		options: { beforeCommit?: (credoTenantId: string | null) => Promise<void> } = {}
 	): Promise<boolean> {
+		return this.customerRepository.manager.transaction((manager) =>
+			CustomerService.deleteWithin(manager, customer, options)
+		);
+	}
+
+	/**
+	 * Deletes the customer inside a transaction the caller already holds, so the self-service and staff deletes run the
+	 * same steps: clear the links Veramo's tables hold to the customer's DIDs (their foreign keys don't cascade), delete
+	 * its private keys, delete the row (cascading the rest), then `beforeCommit` with its Credo tenant id. Returns false
+	 * if there is no such customer.
+	 */
+	public static async deleteWithin(
+		manager: EntityManager,
+		customer: CustomerEntity,
+		options: { beforeCommit?: (credoTenantId: string | null) => Promise<void> } = {}
+	): Promise<boolean> {
 		const { customerId } = customer;
-		return this.customerRepository.manager.transaction(async (manager) => {
-			// Locked, so no tenant can be created for this customer while it is being deleted
-			const [row] = await manager.query(
-				'SELECT "credoTenantId" FROM "customer" WHERE "customerId" = $1 FOR UPDATE',
-				[customerId]
-			);
-			if (!row) return false;
-			const ownDids = 'SELECT "did" FROM "identifier" WHERE "customerId" = $1';
-			for (const [table, column] of [
-				['credential', 'subjectDid'],
-				['claim', 'subjectDid'],
-				['message', 'toDid'],
-				['message', 'fromDid'],
-			]) {
-				await manager.query(`UPDATE "${table}" SET "${column}" = NULL WHERE "${column}" IN (${ownDids})`, [
-					customerId,
-				]);
-			}
-			await manager.query(
-				'DELETE FROM "private-key" WHERE "alias" IN (SELECT "kid" FROM "key" WHERE "customerId" = $1)',
-				[customerId]
-			);
-			const result = await manager.getRepository(CustomerEntity).delete({ customerId });
-			if ((result.affected ?? 0) === 0) return false;
-			await options.beforeCommit?.(row.credoTenantId ?? null);
-			return true;
-		});
+		// Locked, so no tenant can be created for this customer while it is being deleted
+		const [row] = await manager.query('SELECT "credoTenantId" FROM "customer" WHERE "customerId" = $1 FOR UPDATE', [
+			customerId,
+		]);
+		if (!row) return false;
+		const ownDids = 'SELECT "did" FROM "identifier" WHERE "customerId" = $1';
+		for (const [table, column] of [
+			['credential', 'subjectDid'],
+			['claim', 'subjectDid'],
+			['message', 'toDid'],
+			['message', 'fromDid'],
+		]) {
+			await manager.query(`UPDATE "${table}" SET "${column}" = NULL WHERE "${column}" IN (${ownDids})`, [
+				customerId,
+			]);
+		}
+		await manager.query(
+			'DELETE FROM "private-key" WHERE "alias" IN (SELECT "kid" FROM "key" WHERE "customerId" = $1)',
+			[customerId]
+		);
+		const result = await manager.getRepository(CustomerEntity).delete({ customerId });
+		if ((result.affected ?? 0) === 0) return false;
+		await options.beforeCommit?.(row.credoTenantId ?? null);
+		return true;
 	}
 }

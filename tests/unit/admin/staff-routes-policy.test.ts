@@ -21,6 +21,7 @@ jest.unstable_mockModule('../../../src/database/connection/connection.js', () =>
 }));
 jest.unstable_mockModule('../../../src/services/api/account-deletion-live-deps.js', () => ({
 	liveAccountDeletionDeps: {},
+	liveStaffDeletionDeps: () => ({}),
 }));
 const customerGet = jest.fn(async () => {
 	throw new Error('a refused call must not look up a customer');
