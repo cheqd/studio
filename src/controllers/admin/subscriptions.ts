@@ -43,6 +43,22 @@ function isStripeMissing(error: unknown): boolean {
 	return code === 'resource_missing' || statusCode === StatusCodes.NOT_FOUND;
 }
 
+/**
+ * Whether the customer may still have a free trial: one per customer. Not if their Stripe customer has ever had a
+ * subscription (a trial, Basic or Build, in any state), or if this email belonged to an account that was deleted.
+ */
+async function trialStillAvailable(stripe: Stripe, customer: { paymentProviderId?: string; email?: string }) {
+	if (customer.email && (await DeletedAccountRecordService.instance.hasPriorDeletedAccount(customer.email))) {
+		return false;
+	}
+	const earlier = await stripe.subscriptions.list({
+		customer: customer.paymentProviderId as string,
+		status: 'all',
+		limit: 1,
+	});
+	return earlier.data.length === 0;
+}
+
 /** True when a Stripe `customer` reference (an id, or an expanded object) is the caller's own Stripe customer. */
 function stripeObjectBelongsTo(
 	reference: string | Stripe.Customer | Stripe.DeletedCustomer | null | undefined,
@@ -255,6 +271,8 @@ export class SubscriptionController {
 	async createCheckoutSession(response: Response, body: SubscriptionCreateRequestBody) {
 		const stripe = response.locals.stripe as Stripe;
 		const { price, quantity = 1, cancelURL, successURL, idempotencyKey, trialPeriodDays } = body;
+		// The free trial is offered once per customer, whichever plan it starts on
+		const trial = (await trialStillAvailable(stripe, response.locals.customer)) ? trialPeriodDays : undefined;
 
 		const session = await stripe.checkout.sessions.create(
 			{
@@ -264,7 +282,7 @@ export class SubscriptionController {
 				success_url: successURL,
 				cancel_url: cancelURL,
 				subscription_data: {
-					trial_period_days: trialPeriodDays,
+					trial_period_days: trial,
 				},
 			},
 			{ idempotencyKey }
@@ -293,6 +311,11 @@ export class SubscriptionController {
 		if (await DeletedAccountRecordService.instance.hasPriorDeletedAccount(response.locals.customer.email)) {
 			return response.status(StatusCodes.FORBIDDEN).json({
 				error: 'This email previously had a cheqd Studio account. New free trials are not available for this email -- please choose a paid plan to continue.',
+			} satisfies SubscriptionCreateUnsuccessfulResponseBody);
+		}
+		if (!(await trialStillAvailable(stripe, response.locals.customer))) {
+			return response.status(StatusCodes.FORBIDDEN).json({
+				error: 'This account has already had its free trial. Please choose a paid plan to continue.',
 			} satisfies SubscriptionCreateUnsuccessfulResponseBody);
 		}
 
