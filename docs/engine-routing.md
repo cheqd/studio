@@ -93,7 +93,7 @@ existing service, so wiring changes no request, response or status code.
 | `GET /resource/list` | `resource` | `did` when the `did` filter is given, else none | Yes |
 | `POST /credential/issue` | `credential` | `did` (the issuer DID): its recorded engine signs; an issuer Studio has no record of is a new artefact (Credo) | Yes |
 | `POST /credentials/issued/:id/re-issue`, accreditation issue | `credential` | `did` (the issuer DID), as for `POST /credential/issue`: both go through `issue_credential`, whose engine is the issuer DID's recorded engine (an issuer with no record counts as new, Credo) | Yes |
-| `POST /credential/verify` | `credential` | none | Yes |
+| `POST /credential/verify` | `credential` | `did` (the issuer DID) with `credoWhenRecorded`: Credo when that DID is recorded on Credo, otherwise the flag, else `veramo` (U-87) | Yes |
 | Issued-credential status sync (`syncStatusFromProvider`, run when issued credentials are read) | `status-list` | `credential` | Yes |
 | Issued-credential fetch from the provider (`fetchCredentialFromProvider`) | `credential` | `credential` | Yes |
 | `POST /credentials/offers/:credentialId/accept` (verify) | `credential` | none | Yes |
@@ -101,7 +101,7 @@ existing service, so wiring changes no request, response or status code.
 | Received-credential holder DIDs (`getHolderDids`) | `did` | none | Yes |
 | Received-credential presentation (`createPresentation` helper) | `presentation` | none | Yes |
 | `POST /presentation/create` | `presentation` | none | Yes |
-| `POST /presentation/verify` (verify, status-list fee setup, fee payment) | `presentation` | none | Yes |
+| `POST /presentation/verify` (verify, status-list fee setup, fee payment) | `presentation` | `did` (the issuer of the first presented credential with a status entry, else of the first credential) with `credoWhenRecorded`, as for credential verify: Veramo cannot read the status lists of Credo issuers | Yes |
 | `POST /credential-status/create/unencrypted` (create, broadcast) | `status-list` | none (new) | Yes |
 | `POST /credential-status/create/encrypted` | `status-list` | none; `encryptedStatusList` hint, so `410 Gone` | Yes (intentional behaviour change, see below) |
 | `POST /credential-status/update/unencrypted` | `status-list` | `statusRegistry` found by DID and list name | Yes |
