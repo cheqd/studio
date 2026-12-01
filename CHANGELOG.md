@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.21.0-develop.15](https://github.com/cheqd/studio/compare/3.21.0-develop.14...3.21.0-develop.15) (2026-12-01)
+
+### Bug Fixes
+
+* ask the resolver for metadata in the already-deactivated check ([f01e068](https://github.com/cheqd/studio/commit/f01e068d6c95293e036f856edeeaffc14e0f8ecf))
+* check presentation challenge and domain on Credo only when supplied ([422198d](https://github.com/cheqd/studio/commit/422198d239c1a5688c3e12389fe816e2733bd6b0))
+* refuse accreditations naming a deactivated DID by resolving with metadata ([535f415](https://github.com/cheqd/studio/commit/535f415af903762435cf298c8e7449203ceac7a3))
+* refuse resources under a deactivated DID by resolving with metadata ([59da2e8](https://github.com/cheqd/studio/commit/59da2e84eb5030a9b6fcd990c84760a068d76d8b))
+* refuse updating a deactivated DID by resolving with metadata ([53af650](https://github.com/cheqd/studio/commit/53af65092ce68d0f11d9fc3b8fbf25287e8d7fd7))
+* resolve with metadata wherever a deactivated DID is refused ([#934](https://github.com/cheqd/studio/issues/934)) ([448547f](https://github.com/cheqd/studio/commit/448547fa0c60776123328063ad48e307d9b69c0f))
+* see a deactivated credential issuer by resolving with metadata ([0affbe9](https://github.com/cheqd/studio/commit/0affbe92905fa707cb0d5f8de172e414572ca6aa))
+* verify presentations from Credo issuers on Credo ([4893fb8](https://github.com/cheqd/studio/commit/4893fb8a90794e3e66c761aa9bdba06714f19976))
+* verify presentations from Credo issuers on Credo ([#933](https://github.com/cheqd/studio/issues/933)) ([f4231cd](https://github.com/cheqd/studio/commit/f4231cd9e67455b71cc9b5d918ea24ca9c2a16a8)), closes [#930](https://github.com/cheqd/studio/issues/930) [#930](https://github.com/cheqd/studio/issues/930) [#930](https://github.com/cheqd/studio/issues/930)
+
 ## [3.21.0-develop.14](https://github.com/cheqd/studio/compare/3.21.0-develop.13...3.21.0-develop.14) (2026-12-01)
 
 ### Bug Fixes
