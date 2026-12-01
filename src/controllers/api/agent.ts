@@ -1832,7 +1832,7 @@ export class AgentController {
 	 *     tags: [ "Agent payments (Proposed)" ]
 	 *     summary: "Proposed: revoke a payment address binding."
 	 *     description: |
-	 *       **Proposed.** Sets the binding's entry in its Token Status List to revoked, then records `revokedAt`. Revoking a revoked binding returns it unchanged. Deleting or suspending the agent also takes its bindings out of use: delete revokes them, suspend marks them suspended on their status list and restores them when the agent is made active again. Accept the optional `Idempotency-Key` header for safe retries.
+	 *       **Proposed.** Sets the binding's entry in its Token Status List to revoked, then records `revokedAt`. Revoking a binding that is already revoked changes nothing and is refused with 409 `already_revoked`; a retry with the same `Idempotency-Key` gets the original answer. Deleting or suspending the agent also takes its bindings out of use: delete revokes them, suspend marks them suspended on their status list and restores them when the agent is made active again. Accept the optional `Idempotency-Key` header for safe retries.
 	 *     parameters:
 	 *       - name: agentId
 	 *         in: path
@@ -1864,6 +1864,8 @@ export class AgentController {
 	 *         $ref: '#/components/schemas/UnauthorizedError'
 	 *       404:
 	 *         description: No such agent or binding in your account.
+	 *       409:
+	 *         description: Nothing was changed. The binding is already revoked (`code` is `already_revoked`).
 	 *       501:
 	 *         description: The identity engine for this account cannot update status lists yet. It needs the Credo engine.
 	 */
