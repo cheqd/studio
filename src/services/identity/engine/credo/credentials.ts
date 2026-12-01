@@ -18,12 +18,7 @@ import type {
 	JsonValue,
 } from '../types.js';
 import type { CredoVerification, LegacyStatusOutcome } from './credential-ports.js';
-import {
-	CredoNotSupportedError,
-	CredoOwnershipError,
-	NotImplementedByEngineError,
-	PresentationBindingRequiredError,
-} from './errors.js';
+import { CredoNotSupportedError, CredoOwnershipError, NotImplementedByEngineError } from './errors.js';
 import {
 	assembleJwt,
 	compactJwtOf,
@@ -300,13 +295,17 @@ export class CredoCredentials {
 			throw new Error('The presentation is neither a JWT nor a JSON-LD document');
 		}
 		const input = jwt ?? (presentation as JsonObject);
-		// The verifier must supply the challenge it issued (and the domain the presentation is for). The presentation's
-		// own nonce is never accepted in its place: that always matches, so it would bind nothing.
-		const challenge = options.challenge;
-		if (typeof challenge !== 'string' || challenge.length === 0)
-			throw new PresentationBindingRequiredError('challenge');
-		const audienceCheckSkipped = (options.policies as { audience?: unknown } | undefined)?.audience === false;
-		if (!options.domain && !audienceCheckSkipped) throw new PresentationBindingRequiredError('domain');
+		// As on Veramo, the challenge and domain are checked only when the verifier supplies them. Without a challenge
+		// the presentation's own is used (Credo reads no presentation without one); that binds nothing, so the result
+		// says so. A supplied challenge or domain that does not match still fails.
+		const suppliedChallenge =
+			typeof options.challenge === 'string' && options.challenge.length > 0 ? options.challenge : undefined;
+		const ownChallenge = jwt
+			? decodeJwt(jwt)?.payload.nonce
+			: isObject((input as JsonObject).proof)
+				? ((input as JsonObject).proof as JsonObject).challenge
+				: undefined;
+		const challenge = suppliedChallenge ?? (typeof ownChallenge === 'string' ? ownChallenge : undefined);
 
 		const tenantId = await this.ensureTenant(customerId);
 		const outcome = await this.runtime.withTenant(tenantId, (session) =>
@@ -319,6 +318,11 @@ export class CredoCredentials {
 		);
 
 		const warnings: string[] = [];
+		if (suppliedChallenge === undefined) {
+			warnings.push(
+				'No challenge was supplied, so the presentation was not checked against one: pass the challenge you issued to prevent replay'
+			);
+		}
 		const holder = jwt ? issuerFromJwt(jwt) : issuerId((input as JsonObject).holder);
 		const result = this.baseResult(outcome, { holder }, warnings);
 

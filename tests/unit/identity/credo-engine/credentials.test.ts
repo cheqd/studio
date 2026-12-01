@@ -577,33 +577,38 @@ describe('verifyPresentation', () => {
 		});
 	});
 
-	it('refuses a presentation when the verifier supplies no challenge, instead of using its own nonce', async () => {
-		await expect(h.engine.verifyPresentation(presentationJwt, { domain: 'verifier' }, alice)).rejects.toMatchObject(
-			{
-				name: 'PresentationBindingRequiredError',
-				code: 'invalid_request',
-				status: 400,
-			}
-		);
-		await expect(
-			h.engine.verifyPresentation(presentationJwt, { domain: 'verifier', challenge: '' } as never, alice)
-		).rejects.toMatchObject({ code: 'invalid_request' });
-		expect(h.runtime.credentialState.verifyPresentationCalls).toHaveLength(0);
-	});
+	it('verifies a presentation with no challenge or domain, as Veramo does, using its own nonce and saying so', async () => {
+		const result = await h.engine.verifyPresentation(presentationJwt, {}, alice);
+		expect(result.verified).toBe(true);
+		expect(h.runtime.credentialState.verifyPresentationCalls[0]).toMatchObject({
+			presentation: presentationJwt,
+			challenge: 'abc',
+			domain: undefined,
+		});
+		expect((result.warnings as string[])[0]).toMatch(/No challenge was supplied/);
 
-	it('refuses a presentation with no domain, unless the audience policy is explicitly switched off', async () => {
-		await expect(
-			h.engine.verifyPresentation(presentationJwt, { challenge: 'abc' } as never, alice)
-		).rejects.toMatchObject({ code: 'invalid_request', missing: 'domain' });
-		expect(h.runtime.credentialState.verifyPresentationCalls).toHaveLength(0);
-
-		const result = await h.engine.verifyPresentation(
+		const emptyChallenge = await h.engine.verifyPresentation(
 			presentationJwt,
-			{ challenge: 'abc', policies: { audience: false } } as never,
+			{ domain: 'verifier', challenge: '' } as never,
 			alice
 		);
-		expect(result.verified).toBe(true);
-		expect(h.runtime.credentialState.verifyPresentationCalls[0]).toMatchObject({ challenge: 'abc' });
+		expect(emptyChallenge.verified).toBe(true);
+		expect(h.runtime.credentialState.verifyPresentationCalls[1]).toMatchObject({
+			challenge: 'abc',
+			domain: 'verifier',
+		});
+	});
+
+	it('passes a supplied challenge to Credo unchanged, so a wrong one is checked and fails there', async () => {
+		h.runtime.credentialState.verification = {
+			isValid: false,
+			checks: [],
+			error: "JWT payload 'nonce' does not match challenge 'other'",
+		};
+		const result = await h.engine.verifyPresentation(presentationJwt, { challenge: 'other' } as never, alice);
+		expect(result.verified).toBe(false);
+		expect(h.runtime.credentialState.verifyPresentationCalls[0]).toMatchObject({ challenge: 'other' });
+		expect(result.warnings).toBeUndefined();
 	});
 
 	it('checks the status of the credentials inside it with verifyStatus', async () => {
