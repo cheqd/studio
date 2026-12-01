@@ -16,6 +16,12 @@ export interface StaffDeletionAudit {
 
 export type TransactionRunner = <T>(work: (manager: EntityManager) => Promise<T>) => Promise<T>;
 
+/** Deletes the customer inside the given transaction; false if there is no such customer. */
+export type CustomerRowDelete = (manager: EntityManager, customer: CustomerEntity) => Promise<boolean>;
+
+const deleteRowOnly: CustomerRowDelete = async (manager, customer) =>
+	!!(await manager.delete(CustomerEntity, { customerId: customer.customerId })).affected;
+
 class CustomerRowNotFound extends Error {}
 
 /**
@@ -27,7 +33,10 @@ class CustomerRowNotFound extends Error {}
 export function withAuditedCustomerDelete(
 	deps: AccountDeletionDeps,
 	audit: StaffDeletionAudit,
-	transaction: TransactionRunner
+	transaction: TransactionRunner,
+	// The live caller passes CustomerService.deleteWithin, so a staff delete clears the same links, keys and Credo tenant
+	// as a self-service one; the default deletes the row alone
+	deleteRow: CustomerRowDelete = deleteRowOnly
 ): AccountDeletionDeps {
 	return {
 		...deps,
@@ -42,8 +51,7 @@ export function withAuditedCustomerDelete(
 						ticketRef: audit.ticketRef,
 						metadata: audit.metadata as never,
 					});
-					const result = await manager.delete(CustomerEntity, { customerId: customer.customerId });
-					if (!result.affected) throw new CustomerRowNotFound();
+					if (!(await deleteRow(manager, customer))) throw new CustomerRowNotFound();
 					return true;
 				});
 			} catch (error) {

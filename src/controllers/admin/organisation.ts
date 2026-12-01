@@ -17,18 +17,14 @@ import { PaymentAccountEntity } from '../../database/entities/payment.account.en
 import type { CustomerEntity } from '../../database/entities/customer.entity.js';
 import type Stripe from 'stripe';
 import { deleteCustomerAccount, describeAccountDeletionFailure } from '../../services/api/account-deletion.js';
-import { liveAccountDeletionDeps } from '../../services/api/account-deletion-live-deps.js';
+import { liveStaffDeletionDeps } from '../../services/api/account-deletion-live-deps.js';
 import type { UnsuccessfulResponseBody } from '../../types/shared.js';
 import { EventTracker, eventTracker } from '../../services/track/tracker.js';
 import validator from 'validator';
 import { Connection } from '../../database/connection/connection.js';
 import { AdminAuditLogEntity } from '../../database/entities/admin-audit-log.entity.js';
 import { AdminAnalyticsService } from '../../services/admin/admin-analytics.js';
-import {
-	MAX_REASON_LENGTH,
-	MAX_TICKET_LENGTH,
-	withAuditedCustomerDelete,
-} from '../../services/admin/staff-deletion.js';
+import { MAX_REASON_LENGTH, MAX_TICKET_LENGTH } from '../../services/admin/staff-deletion.js';
 import {
 	checkStaffAccess,
 	isM2MRequest,
@@ -316,13 +312,7 @@ export class OrganisationController {
 			metadata: { plan, paid, source: customer.source ?? null },
 		};
 		const stripe = response.locals.stripe as Stripe | undefined;
-		const result = await deleteCustomerAccount(
-			customer,
-			stripe,
-			withAuditedCustomerDelete(liveAccountDeletionDeps, audit, (work) =>
-				Connection.instance.dbConnection.transaction(work)
-			)
-		);
+		const result = await deleteCustomerAccount(customer, stripe, liveStaffDeletionDeps(audit));
 
 		// Audit trail for a destructive, irreversible, support-triggered action: who (which M2M scopes) did
 		// what (customerId/email) and whether it succeeded. scopes identify the calling credential's grant,

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { Request, Response } from 'express';
 import { staffIdentity } from './staff-identity-fixture.js';
+import { withAuditedCustomerDelete } from '../../../src/services/admin/staff-deletion.js';
 
 const CUSTOMER = '11111111-1111-4111-8111-111111111111';
 const STAFF_CUSTOMER = '33333333-3333-4333-8333-333333333333';
@@ -44,18 +45,22 @@ jest.unstable_mockModule('../../../src/database/connection/connection.js', () =>
 
 const restorePriorDeletionRecord = jest.fn(async () => undefined);
 const recordAccountDeletion = jest.fn(async () => ({ marker: 'prior' }));
-jest.unstable_mockModule('../../../src/services/api/account-deletion-live-deps.js', () => ({
-	liveAccountDeletionDeps: {
-		findCurrentSubscription: async () => null,
-		cancelSubscription: async () => ({}),
-		findUserForCustomer: async () => null,
-		deleteLogtoUser: async () => ({ status: 200, error: '', data: {} }),
-		recordAccountDeletion,
-		restorePriorDeletionRecord,
-		deleteCustomer: async () => {
-			throw new Error('the unaudited delete must not be used');
-		},
+const liveAccountDeletionDeps = {
+	findCurrentSubscription: async () => null,
+	cancelSubscription: async () => ({}),
+	findUserForCustomer: async () => null,
+	deleteLogtoUser: async () => ({ status: 200, error: '', data: {} }),
+	recordAccountDeletion,
+	restorePriorDeletionRecord,
+	deleteCustomer: async () => {
+		throw new Error('the unaudited delete must not be used');
 	},
+};
+jest.unstable_mockModule('../../../src/services/api/account-deletion-live-deps.js', () => ({
+	liveAccountDeletionDeps,
+	// The live composition, over this file's in-memory transaction (the row delete is the manager's)
+	liveStaffDeletionDeps: (audit: never) =>
+		withAuditedCustomerDelete(liveAccountDeletionDeps as never, audit, transaction as never),
 }));
 jest.unstable_mockModule('../../../src/services/api/customer.js', () => ({
 	CustomerService: {
