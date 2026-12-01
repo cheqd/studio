@@ -155,7 +155,7 @@ describe('bindPaymentAddress', () => {
 });
 
 describe('revokePaymentAddress and the agent lifecycle', () => {
-	it('revokes on the status list and records revokedAt; revoking twice is a no-op', async () => {
+	it('revokes on the status list and records revokedAt; revoking twice is refused with 409 already_revoked (U-86)', async () => {
 		const { agent } = await newAgent();
 		const issued = await agents.bindPaymentAddress(customerA, agent.agentId, { account: account(1) });
 		const { uri, idx } = (
@@ -166,9 +166,15 @@ describe('revokePaymentAddress and the agent lifecycle', () => {
 		const revoked = await agents.revokePaymentAddress(customerA, agent.agentId, issued.binding.id);
 		expect(revoked.revokedAt).toBeTruthy();
 		expect(listEntry(uri, idx)).toBe(1);
-		const again = await agents.revokePaymentAddress(customerA, agent.agentId, issued.binding.id);
-		expect(again.revokedAt).toEqual(revoked.revokedAt);
-		expect((await agents.listPaymentAddresses(customerA, agent.agentId))[0]).toMatchObject({ status: 'revoked' });
+		await expect(agents.revokePaymentAddress(customerA, agent.agentId, issued.binding.id)).rejects.toMatchObject({
+			status: 409,
+			code: 'already_revoked',
+		});
+		// Nothing was written: the entry stays revoked and the binding keeps its first revocation time
+		expect(listEntry(uri, idx)).toBe(1);
+		const [listed] = await agents.listPaymentAddresses(customerA, agent.agentId);
+		expect(listed).toMatchObject({ status: 'revoked' });
+		expect((listed as { revokedAt?: unknown }).revokedAt).toEqual(revoked.revokedAt);
 	});
 
 	it('suspending the agent suspends its bindings on the status list; reactivating restores only live ones', async () => {
@@ -553,5 +559,31 @@ describe('routes', () => {
 		expect(first.status).toBe(201);
 		expect(second).toEqual(first);
 		expect(store.bindings.size).toBe(1);
+
+		// Revoke: a replay with the same key gets the original 200; a new request for the revoked binding is a 409 (U-86)
+		const bindingId = (first.body as { paymentAddress: { id: string } }).paymentAddress.id;
+		const revoke = async (key?: string) => {
+			const request = {
+				method: 'DELETE',
+				body: {},
+				params: { agentId: agent.agentId, bindingId },
+				query: {},
+				headers: key ? { 'idempotency-key': key } : {},
+				route: { path: '/agents/:agentId/payment-addresses/:bindingId' },
+			} as unknown as Request;
+			for (const validator of AgentController.revokePaymentAddressValidator) await validator.run(request);
+			const out = { status: 0, body: undefined as unknown };
+			const response = { locals: { customer: customerA } } as unknown as Response;
+			response.status = ((code: number) => ((out.status = code), response)) as never;
+			response.json = ((body: unknown) => ((out.body = body), response)) as never;
+			response.setHeader = (() => response) as never;
+			await controller.revokePaymentAddress(request, response);
+			return out;
+		};
+		const revoked = await revoke('r1');
+		expect(revoked).toMatchObject({ status: 200, body: { id: bindingId, status: 'revoked' } });
+		expect(await revoke('r1')).toEqual(revoked);
+		expect(await revoke('r2')).toMatchObject({ status: 409, body: { code: 'already_revoked' } });
+		expect(await revoke()).toMatchObject({ status: 409, body: { code: 'already_revoked' } });
 	});
 });

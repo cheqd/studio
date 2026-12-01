@@ -37,6 +37,7 @@ import {
 	actsForIsAgent,
 	AgentServiceError,
 	badRequest,
+	bindingAlreadyRevoked,
 	conflict,
 	grantAlreadyRevoked,
 	issuerNotOnAgentEngine,
@@ -1153,6 +1154,8 @@ export class AgentService {
 			throw notFound('Payment address binding');
 		const binding = await this.store.getBinding(customer.customerId, agentId, bindingId);
 		if (!binding) throw notFound('Payment address binding');
+		// Nothing to change, nothing written: as for a grant or a credential revoked twice (U-58, U-86)
+		if (binding.revokedAt) throw bindingAlreadyRevoked();
 		return this.revokeBindingLoaded(customer, binding);
 	}
 

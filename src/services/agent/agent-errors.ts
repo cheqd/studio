@@ -31,6 +31,13 @@ export const grantAlreadyRevoked = () =>
 		'already_revoked',
 		'Nothing was changed: the authority grant is already revoked'
 	);
+/** U-86: the same rule for a payment address binding revoked twice. */
+export const bindingAlreadyRevoked = () =>
+	new AgentServiceError(
+		StatusCodes.CONFLICT,
+		'already_revoked',
+		'Nothing was changed: the payment address binding is already revoked'
+	);
 /**
  * U-82: an identifier created before the switch to Credo keeps its keys in the Veramo store, so the agent engine
  * (Credo) cannot sign with it. Refused before any key or status-list index is used, instead of failing with a 500.
