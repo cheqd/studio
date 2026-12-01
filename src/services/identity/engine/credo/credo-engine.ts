@@ -38,6 +38,7 @@ import {
 	CredoKeyExistsError,
 	CredoNotSupportedError,
 	CredoOwnershipError,
+	CredoTenantMissingError,
 	NotImplementedByEngineError,
 	asTenantMissing,
 } from './errors.js';
@@ -204,6 +205,20 @@ export class CredoEngine implements IdentityEngine {
 			}
 			return tenantId;
 		});
+	}
+
+	/**
+	 * Deletes a customer's Credo tenant and everything Credo stores for it, for account deletion. A tenant that is
+	 * already gone counts as deleted, so a retried account deletion can finish. Signing keys are not in Credo's store
+	 * (they are in Studio's key store, deleted with the account), so this removes the tenant record and its profile.
+	 */
+	async deleteTenant(tenantId: string): Promise<void> {
+		try {
+			await this.runtime.deleteTenant(tenantId);
+		} catch (error) {
+			if (asTenantMissing(tenantId, error) instanceof CredoTenantMissingError) return;
+			throw error;
+		}
 	}
 
 	// ------------------------------------------------------------------ keys

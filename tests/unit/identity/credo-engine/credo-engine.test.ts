@@ -687,6 +687,8 @@ describe('methods another agent will build', () => {
 			'createResource',
 			'listResources',
 			'ensureTenant',
+			// account deletion (tests/integration/credo-account-deletion.test.ts)
+			'deleteTenant',
 			'createCredential',
 			'verifyCredential',
 			'createPresentation',
