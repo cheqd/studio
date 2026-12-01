@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.21.0-develop.14](https://github.com/cheqd/studio/compare/3.21.0-develop.13...3.21.0-develop.14) (2026-12-01)
+
+### Bug Fixes
+
+* 409 for revoking a revoked agent grant or payment binding, and return the rotation txHash ([#932](https://github.com/cheqd/studio/issues/932)) ([c34964e](https://github.com/cheqd/studio/commit/c34964ee414d651225cb5eceab0f3f6c491107e7))
+* refuse revoking a payment address binding that is already revoked ([9029cef](https://github.com/cheqd/studio/commit/9029cef0b64b00b0a4ef09b1e1736ebe4da6bcb9))
+* refuse revoking an agent grant that is already revoked ([95da987](https://github.com/cheqd/studio/commit/95da9878c50174cd26174d6cc355d1afe9da4dd1))
+* return the ledger transaction hash of an agent key rotation ([873cca3](https://github.com/cheqd/studio/commit/873cca334456daa8ff9fbb675034fbd5b8e9f386))
+
 ## [3.21.0-develop.13](https://github.com/cheqd/studio/compare/3.21.0-develop.12...3.21.0-develop.13) (2026-12-01)
 
 ### Bug Fixes
