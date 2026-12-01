@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.21.0-develop.17](https://github.com/cheqd/studio/compare/3.21.0-develop.16...3.21.0-develop.17) (2026-12-01)
+
+### Bug Fixes
+
+* staff deletes run the same steps as self-service deletes ([e55c832](https://github.com/cheqd/studio/commit/e55c8325c59394bbddcee01aa7f6522e3badb098))
+* staff deletes run the same steps as self-service deletes ([#936](https://github.com/cheqd/studio/issues/936)) ([3613933](https://github.com/cheqd/studio/commit/36139333ed2e543ebc224b1c1780a5a818061f89)), closes [#935](https://github.com/cheqd/studio/issues/935) [#935](https://github.com/cheqd/studio/issues/935)
+
 ## [3.21.0-develop.16](https://github.com/cheqd/studio/compare/3.21.0-develop.15...3.21.0-develop.16) (2026-12-01)
 
 ### Features
