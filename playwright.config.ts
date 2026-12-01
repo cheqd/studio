@@ -37,9 +37,10 @@ export default defineConfig({
 	},
 
 	// Reporter to use for test results
-	// Uses GitHub Actions reporter on CI, otherwise uses HTML reporter
+	// Uses GitHub Actions reporter on CI, otherwise uses HTML reporter. On CI the list reporter also prints each test's
+	// duration, to show where the end-to-end time goes.
 	// Docs: https://playwright.dev/docs/test-reporters
-	reporter: process.env.CI ? 'github' : 'html',
+	reporter: process.env.CI ? [['github'], ['list']] : 'html',
 
 	// Fail the build on CI if you accidentally left test.only in the source code
 	// Docs: https://playwright.dev/docs/api/class-testconfig#test-config-forbid-only
