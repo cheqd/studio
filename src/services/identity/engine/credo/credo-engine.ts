@@ -406,13 +406,15 @@ export class CredoEngine implements IdentityEngine {
 		if (result.state !== 'finished') throw new Error(`Failed to update ${did}: ${result.reason ?? result.state}`);
 
 		const current = await this.store.getIdentifier(customerId, did);
-		return this.store.saveIdentifier(customerId, {
+		const saved = await this.store.saveIdentifier(customerId, {
 			did,
 			provider: `did:cheqd:${network}`,
 			controllerKeyId: current?.controllerKeyId,
 			keyIds: Array.from(new Set([...(current?.keys ?? []).map((k) => k.kid), ...links.map((l) => l.kmsKeyId)])),
 			services: (didDocument.service as Record<string, unknown>[]) ?? [],
 		});
+		// The ledger transaction of this update, for callers that report it (agent key rotation, U-86)
+		return result.txHash ? { ...saved, txHash: result.txHash } : saved;
 	}
 
 	async deactivateDid(did: string, customer: CustomerEntity, publicKeyHexs?: string[]): Promise<boolean> {

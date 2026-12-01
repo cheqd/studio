@@ -24,6 +24,20 @@ export const credentialNotStored = () =>
 export const badRequest = (message: string) =>
 	new AgentServiceError(StatusCodes.BAD_REQUEST, 'invalid_request', message);
 export const conflict = (message: string) => new AgentServiceError(StatusCodes.CONFLICT, 'conflict', message);
+/** U-86: revoking a revoked grant changes nothing, so it is refused like a credential revoked twice (U-58). */
+export const grantAlreadyRevoked = () =>
+	new AgentServiceError(
+		StatusCodes.CONFLICT,
+		'already_revoked',
+		'Nothing was changed: the authority grant is already revoked'
+	);
+/** U-86: the same rule for a payment address binding revoked twice. */
+export const bindingAlreadyRevoked = () =>
+	new AgentServiceError(
+		StatusCodes.CONFLICT,
+		'already_revoked',
+		'Nothing was changed: the payment address binding is already revoked'
+	);
 /**
  * U-82: an identifier created before the switch to Credo keeps its keys in the Veramo store, so the agent engine
  * (Credo) cannot sign with it. Refused before any key or status-list index is used, instead of failing with a 500.

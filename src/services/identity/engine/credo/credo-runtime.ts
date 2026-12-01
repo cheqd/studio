@@ -204,7 +204,8 @@ function session(tenantAgent: TenantAgentLike): CredoTenantSession {
 				didDocument: toCredoDocument(didDocument),
 				options: { keys },
 			});
-			return toResult(result.didState);
+			const txHash = (result.didRegistrationMetadata as { txHash?: unknown } | undefined)?.txHash;
+			return { ...toResult(result.didState), ...(typeof txHash === 'string' ? { txHash } : {}) };
 		},
 		async deactivateDid(did, deactivateOptions) {
 			// The registrar passes `feeOptions` to the ledger service, which builds the fee from it (patches/@credo-ts+cheqd)

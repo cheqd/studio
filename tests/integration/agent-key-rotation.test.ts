@@ -55,7 +55,7 @@ describe('agent key rotation through the Credo engine (ledger in memory)', { ski
 			if (!check.valid) throw new Error(`DID authentication is not valid: ${check.error}`);
 			updates.push({ signers: signInputs.map((input) => input.verificationMethodId) });
 			store(payload);
-			return { code: 0 };
+			return { code: 0, transactionHash: `TX-UPDATE-${updates.length}` };
 		};
 		fake.resolve = async (did: string) => {
 			const entry = ledger.get(did);
@@ -115,14 +115,15 @@ describe('agent key rotation through the Credo engine (ledger in memory)', { ski
 				{ fragment, type, publicKeyHex: key.publicKeyHex },
 				`${did}#${oldFragment}`
 			);
-			await engine.updateDid(next, alice);
-			return fragment;
+			const identifier = await engine.updateDid(next, alice);
+			return { fragment, txHash: identifier.txHash };
 		};
 
-		assert.equal(await rotate('key-1', 'P-256'), 'key-3');
+		// The update's ledger transaction comes back with the identifier, for the rotation response (U-86)
+		assert.deepEqual(await rotate('key-1', 'P-256'), { fragment: 'key-3', txHash: 'TX-UPDATE-1' });
 		assert.deepEqual(updates[0].signers.sort(), [`${did}#key-1`, `${did}#key-3`]);
 
-		assert.equal(await rotate('key-2', 'Ed25519'), 'key-4');
+		assert.deepEqual(await rotate('key-2', 'Ed25519'), { fragment: 'key-4', txHash: 'TX-UPDATE-2' });
 		assert.deepEqual(updates[1].signers.sort(), [`${did}#key-2`, `${did}#key-4`]);
 
 		const after = (await agentEngine.resolveDidKeys(engine, did)).document;

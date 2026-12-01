@@ -37,7 +37,9 @@ import {
 	actsForIsAgent,
 	AgentServiceError,
 	badRequest,
+	bindingAlreadyRevoked,
 	conflict,
+	grantAlreadyRevoked,
 	issuerNotOnAgentEngine,
 	credentialNotStored,
 	featureDisabled,
@@ -811,11 +813,10 @@ export class AgentService {
 			throw notFound('Authority grant');
 		const grant = await this.store.getGrant(customer.customerId, agentId, grantId);
 		if (!grant) throw notFound('Authority grant');
-		const wasLive = !grant.revokedAt;
+		// Nothing to change, nothing written: the same rule as a credential revoked twice (U-58, U-86)
+		if (grant.revokedAt) throw grantAlreadyRevoked();
 		const revoked = await this.revokeLoaded(customer, grant);
-		if (wasLive) {
-			await this.record(customer, agentId, 'authority-revoked', ctx, { grantId, grantType: grant.grantType });
-		}
+		await this.record(customer, agentId, 'authority-revoked', ctx, { grantId, grantType: grant.grantType });
 		return revoked;
 	}
 
@@ -1153,6 +1154,8 @@ export class AgentService {
 			throw notFound('Payment address binding');
 		const binding = await this.store.getBinding(customer.customerId, agentId, bindingId);
 		if (!binding) throw notFound('Payment address binding');
+		// Nothing to change, nothing written: as for a grant or a credential revoked twice (U-58, U-86)
+		if (binding.revokedAt) throw bindingAlreadyRevoked();
 		return this.revokeBindingLoaded(customer, binding);
 	}
 
