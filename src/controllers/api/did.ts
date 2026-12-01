@@ -52,7 +52,11 @@ import { unfundedPayerFailure } from '../../helpers/ledger-errors.js';
 import { ledgerErrorCode, recordFailedLedgerWrite } from '../../helpers/ledger-write-failure.js';
 import { engineErrorResponse } from '../../helpers/engine-errors.js';
 import { respondWithEncryptedExport } from '../../helpers/key-export.js';
-import { ALREADY_DEACTIVATED, isOwnDidAlreadyDeactivated } from '../../helpers/did-deactivation.js';
+import {
+	ALREADY_DEACTIVATED,
+	RESOLUTION_WITH_METADATA,
+	isOwnDidAlreadyDeactivated,
+} from '../../helpers/did-deactivation.js';
 
 export class DIDController {
 	public static createDIDValidator = [
@@ -492,8 +496,11 @@ export class DIDController {
 				// Just pass the didDocument from the user as is
 				updatedDocument = request.body.didDocument;
 			} else if (did && (service || verificationMethod || authentication)) {
-				// Resolve DID
-				const resolvedResult = await identityServiceStrategySetup.agent.resolveDid(did);
+				// Resolve DID, with its metadata, so a deactivated DID is seen
+				const resolvedResult = await identityServiceStrategySetup.agent.resolveDid(
+					did,
+					RESOLUTION_WITH_METADATA
+				);
 				// Check output that DID is not deactivated or exist
 				if (!resolvedResult?.didDocument || resolvedResult.didDocumentMetadata.deactivated) {
 					return response.status(StatusCodes.BAD_REQUEST).send({
@@ -825,7 +832,7 @@ export class DIDController {
 		if (
 			await isOwnDidAlreadyDeactivated({
 				isOwned: async () => Boolean(await IdentifierService.instance.get(did, response.locals.customer)),
-				resolve: () => identityServiceStrategySetup.agent.resolveDid(did),
+				resolve: (options) => identityServiceStrategySetup.agent.resolveDid(did, options),
 			})
 		) {
 			return response.status(StatusCodes.CONFLICT).json({

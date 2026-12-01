@@ -27,6 +27,7 @@ import { CheqdNetwork } from '@cheqd/sdk';
 import { unfundedPayerFailure } from '../../helpers/ledger-errors.js';
 import { ledgerErrorCode, recordFailedLedgerWrite } from '../../helpers/ledger-write-failure.js';
 import { engineErrorResponse } from '../../helpers/engine-errors.js';
+import { RESOLUTION_WITH_METADATA } from '../../helpers/did-deactivation.js';
 
 export class ResourceController {
 	public static createResourceValidator = [
@@ -225,8 +226,11 @@ export class ResourceController {
 
 			let resourcePayload: Partial<MsgCreateResourcePayload> = {};
 
-			// check if did is registered on the ledger
-			const { didDocument, didDocumentMetadata } = await identityServiceStrategySetup.agent.resolveDid(did);
+			// check if did is registered on the ledger, with its metadata, so a deactivated DID is seen
+			const { didDocument, didDocumentMetadata } = await identityServiceStrategySetup.agent.resolveDid(
+				did,
+				RESOLUTION_WITH_METADATA
+			);
 			if (!didDocument || !didDocumentMetadata || didDocumentMetadata.deactivated) {
 				return response.status(StatusCodes.BAD_REQUEST).send({
 					error: `${did} is a either Deactivated or Not found`,

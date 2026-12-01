@@ -9,6 +9,7 @@ import {
 	DIDAccreditationPolicyTypes,
 } from '../../types/accreditation.js';
 import { IdentityServiceStrategySetup } from '../identity/index.js';
+import { RESOLUTION_WITH_METADATA } from '../../helpers/did-deactivation.js';
 import { statusListArtifactFromCredential } from '../identity/engine/artifact-refs.js';
 import { accreditationContentCache } from '../identity/engine/accreditation-cache.js';
 import { engineRouter } from '../identity/engine/db-lookups.js';
@@ -78,9 +79,10 @@ export class AccreditationService {
 		try {
 			// Validate issuer and subject DIDs in parallel only for authorize
 			// For attest, accredit they are validated in verify_accreditation
+			// With their metadata: without it the resolver returns empty metadata and a deactivated DID is never seen
 			const [issuerDidRes, subjectDidRes] = await Promise.all([
-				identityServiceStrategySetup.agent.resolveDid(issuerDid),
-				identityServiceStrategySetup.agent.resolveDid(subjectDid),
+				identityServiceStrategySetup.agent.resolveDid(issuerDid, RESOLUTION_WITH_METADATA),
+				identityServiceStrategySetup.agent.resolveDid(subjectDid, RESOLUTION_WITH_METADATA),
 			]);
 
 			// Validate issuer DID

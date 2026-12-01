@@ -86,8 +86,8 @@ export const defaultEngineFactories: Record<EngineName, EngineFactory> = {
  *      new artefacts: a `featureFlag` row of `veramo` is ignored unless the temporary override is on
  *      (`new-artefact-policy.ts`), and each use of the override is logged;
  *   3. an operation that names no artifact and creates nothing keeps the legacy choice: the flag, else `veramo`.
- *   Credential verify names the issuer DID with `credoWhenRecorded`: Credo when that DID is recorded on Credo,
- *   otherwise rule 3.
+ *   Credential and presentation verify name the issuer DID with `credoWhenRecorded`: Credo when that DID is
+ *   recorded on Credo, otherwise rule 3.
  * A missing column, a null or an empty value on an existing record reads as `veramo`: those rows predate the
  * engine bookkeeping. A lookup that FAILS, or a recorded value that is not an engine name, is not the same as "no
  * record": the artefact may belong to Credo, so the request is refused with `EngineRoutingUnavailableError` (503)
