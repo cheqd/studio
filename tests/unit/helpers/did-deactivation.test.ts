@@ -1,5 +1,9 @@
 import { describe, expect, it, jest } from '@jest/globals';
-import { ALREADY_DEACTIVATED, isOwnDidAlreadyDeactivated } from '../../../src/helpers/did-deactivation.js';
+import {
+	ALREADY_DEACTIVATED,
+	RESOLUTION_WITH_METADATA,
+	isOwnDidAlreadyDeactivated,
+} from '../../../src/helpers/did-deactivation.js';
 
 const resolution = (deactivated?: boolean) => async () => ({ didDocumentMetadata: { deactivated } });
 
@@ -39,6 +43,17 @@ describe('isOwnDidAlreadyDeactivated (U-72)', () => {
 				},
 			})
 		).resolves.toBe(false);
+	});
+
+	it('asks the resolver for metadata, which the cheqd resolver only returns when asked (deactivated Credo DID twice)', async () => {
+		// Like the cheqd resolver: the bare DID document, wrapped with empty metadata, unless the full result is asked for
+		const resolve = jest.fn(async (options?: { accept?: string }) =>
+			options?.accept === RESOLUTION_WITH_METADATA.accept
+				? { didDocumentMetadata: { deactivated: true } }
+				: { didDocumentMetadata: {} }
+		);
+		await expect(isOwnDidAlreadyDeactivated({ isOwned: async () => true, resolve })).resolves.toBe(true);
+		expect(resolve).toHaveBeenCalledWith(RESOLUTION_WITH_METADATA);
 	});
 
 	it('says nothing was changed, with a stable code', () => {
