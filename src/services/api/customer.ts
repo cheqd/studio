@@ -117,9 +117,34 @@ export class CustomerService {
 	 * faucetRequest, providerConfiguration). Does not touch Stripe or Logto — callers are responsible for
 	 * cancelling any subscription and deleting the Logto user before calling this, since neither can be
 	 * undone by re-inserting the row.
+	 *
+	 * Two kinds of row are outside the cascade, so they are handled first, in the same transaction:
+	 * - Veramo's `credential`, `claim` and `message` rows name a subject or recipient identifier without belonging
+	 *   to any customer, and those foreign keys do not cascade. A credential another account issued to one of this
+	 *   customer's DIDs is that account's record: it stays, without the link to the identifier being deleted.
+	 *   Before this, such a row made the whole deletion fail.
+	 * - Veramo's `private-key` store has no foreign key, so this customer's private keys are deleted by key id.
 	 */
 	public async delete(customer: CustomerEntity): Promise<boolean> {
-		const result = await this.customerRepository.delete({ customerId: customer.customerId });
-		return (result.affected ?? 0) > 0;
+		const { customerId } = customer;
+		return this.customerRepository.manager.transaction(async (manager) => {
+			const ownDids = 'SELECT "did" FROM "identifier" WHERE "customerId" = $1';
+			for (const [table, column] of [
+				['credential', 'subjectDid'],
+				['claim', 'subjectDid'],
+				['message', 'toDid'],
+				['message', 'fromDid'],
+			]) {
+				await manager.query(`UPDATE "${table}" SET "${column}" = NULL WHERE "${column}" IN (${ownDids})`, [
+					customerId,
+				]);
+			}
+			await manager.query(
+				'DELETE FROM "private-key" WHERE "alias" IN (SELECT "kid" FROM "key" WHERE "customerId" = $1)',
+				[customerId]
+			);
+			const result = await manager.getRepository(CustomerEntity).delete({ customerId });
+			return (result.affected ?? 0) > 0;
+		});
 	}
 }
