@@ -88,6 +88,12 @@ jobs:
         name: 'End-to-end tests'
         runs-on: ubuntu-latest
         if: ${{ github.ref_name != 'main' }}
+        # Every run's end-to-end tests share the staging database, testnet and one test account, so two at once break each
+        # other (connection timeouts, one run reinstating what another suspended). One runs at a time across all branches.
+        # GitHub keeps one waiting run per group: a third replaces the waiting one, which then shows as cancelled.
+        concurrency:
+            group: studio-e2e-shared-staging
+            cancel-in-progress: false
 
         steps:
             - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
