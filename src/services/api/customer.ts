@@ -123,11 +123,24 @@ export class CustomerService {
 	 *   to any customer, and those foreign keys do not cascade. A credential another account issued to one of this
 	 *   customer's DIDs is that account's record: it stays, without the link to the identifier being deleted.
 	 *   Before this, such a row made the whole deletion fail.
-	 * - Veramo's `private-key` store has no foreign key, so this customer's private keys are deleted by key id.
+	 * - Veramo's `private-key` store has no foreign key, so this customer's private keys are deleted by key id. The
+	 *   Credo engine keeps its signing keys there too, under the same key ids.
+	 *
+	 * `beforeCommit` runs last, inside the transaction, with the customer's Credo tenant id (or null): the caller
+	 * deletes the tenant there, so if that fails the database delete is rolled back and the account stays whole.
 	 */
-	public async delete(customer: CustomerEntity): Promise<boolean> {
+	public async delete(
+		customer: CustomerEntity,
+		options: { beforeCommit?: (credoTenantId: string | null) => Promise<void> } = {}
+	): Promise<boolean> {
 		const { customerId } = customer;
 		return this.customerRepository.manager.transaction(async (manager) => {
+			// Locked, so no tenant can be created for this customer while it is being deleted
+			const [row] = await manager.query(
+				'SELECT "credoTenantId" FROM "customer" WHERE "customerId" = $1 FOR UPDATE',
+				[customerId]
+			);
+			if (!row) return false;
 			const ownDids = 'SELECT "did" FROM "identifier" WHERE "customerId" = $1';
 			for (const [table, column] of [
 				['credential', 'subjectDid'],
@@ -144,7 +157,9 @@ export class CustomerService {
 				[customerId]
 			);
 			const result = await manager.getRepository(CustomerEntity).delete({ customerId });
-			return (result.affected ?? 0) > 0;
+			if ((result.affected ?? 0) === 0) return false;
+			await options.beforeCommit?.(row.credoTenantId ?? null);
+			return true;
 		});
 	}
 }
