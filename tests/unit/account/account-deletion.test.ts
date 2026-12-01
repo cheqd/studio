@@ -280,3 +280,6 @@ describe('describeAccountDeletionFailure', () => {
 		expect(describeAccountDeletionFailure(result)).toBe('Database: failed: connection reset');
 	});
 });
+
+// Deliberate type error to prove the type-check step fails CI; removed in the next commit
+export const typeCheckProbe: number = 'not a number';
