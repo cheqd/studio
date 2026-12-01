@@ -102,6 +102,27 @@ export function credentialIssuerDid(credential: CredentialLike): string | undefi
 	return typeof id === 'string' && id.startsWith('did:') ? id : undefined;
 }
 
+/**
+ * The issuer DID that decides where a presentation is verified: the issuer of its first credential with a status
+ * entry, else of its first credential. Accepts a presentation object or a compact JWT, with credentials as objects
+ * or compact JWTs. A credential whose issuer DID was created on Credo has its status list on Credo, which the
+ * Veramo status check cannot read, so such a presentation is verified by Credo, as credential verify is (U-87).
+ */
+export function presentationIssuerDid(presentation: CredentialLike): string | undefined {
+	const decoded = typeof presentation === 'string' ? decodeJwtPayload(presentation) : asRecord(presentation);
+	if (!decoded) return undefined;
+	const body = asRecord(decoded.vp) ?? decoded;
+	const list = body.verifiableCredential;
+	const credentials = (Array.isArray(list) ? list : list ? [list] : []) as CredentialLike[];
+	const hasStatus = (credential: CredentialLike) => {
+		const payload = typeof credential === 'string' ? decodeJwtPayload(credential) : asRecord(credential);
+		const vc = asRecord(payload?.vc) ?? payload;
+		return Boolean(vc?.credentialStatus);
+	};
+	const decisive = credentials.find(hasStatus) ?? credentials[0];
+	return decisive ? credentialIssuerDid(decisive) : undefined;
+}
+
 /** The status list a credential points at, as `statusRegistry.registryId`. */
 export async function statusListArtifactFromCredential(
 	credential: CredentialLike | CredentialLike[],
