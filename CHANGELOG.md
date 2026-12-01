@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.21.0-develop.13](https://github.com/cheqd/studio/compare/3.21.0-develop.12...3.21.0-develop.13) (2026-12-01)
+
+### Bug Fixes
+
+* stop the accreditation list cross-joining the resource table ([cd7bda4](https://github.com/cheqd/studio/commit/cd7bda411f3ef89f3d103ce21a1b788237bf5ee3))
+* stop the accreditation list cross-joining the resource table ([#931](https://github.com/cheqd/studio/issues/931)) ([280c46f](https://github.com/cheqd/studio/commit/280c46fd02a4a707cce174db6317f34a04c41934)), closes [#772](https://github.com/cheqd/studio/issues/772)
+
 ## [3.21.0-develop.12](https://github.com/cheqd/studio/compare/3.21.0-develop.11...3.21.0-develop.12) (2026-11-30)
 
 ### Features
