@@ -825,7 +825,7 @@ export class DIDController {
 		if (
 			await isOwnDidAlreadyDeactivated({
 				isOwned: async () => Boolean(await IdentifierService.instance.get(did, response.locals.customer)),
-				resolve: () => identityServiceStrategySetup.agent.resolveDid(did),
+				resolve: (options) => identityServiceStrategySetup.agent.resolveDid(did, options),
 			})
 		) {
 			return response.status(StatusCodes.CONFLICT).json({
