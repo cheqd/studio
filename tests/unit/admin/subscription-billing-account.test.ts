@@ -8,6 +8,7 @@ jest.unstable_mockModule('../../../src/database/connection/connection.js', () =>
 const { SubscriptionController } = await import('../../../src/controllers/admin/subscriptions.js');
 const { stripeService } = await import('../../../src/services/admin/stripe.js');
 const { SubscriptionService } = await import('../../../src/services/admin/subscription.js');
+const { DeletedAccountRecordService } = await import('../../../src/services/api/deleted-account-record.js');
 const { isMissingStripeCustomer, NO_STRIPE_CUSTOMER } =
 	await import('../../../src/services/admin/stripe-customer-link.js');
 
@@ -16,7 +17,11 @@ const noSuchCustomer = () =>
 
 function makeResponse(paymentProviderId: string | undefined, stripe: Record<string, unknown>) {
 	return {
-		locals: { customer: { customerId: 'customer-1', email: 'x@example.invalid', paymentProviderId }, stripe },
+		locals: {
+			customer: { customerId: 'customer-1', email: 'x@example.invalid', paymentProviderId },
+			// No earlier subscription unless a test says otherwise
+			stripe: { subscriptions: { list: async () => ({ data: [] }) }, ...stripe },
+		},
 		statusCode: 200,
 		body: undefined as unknown,
 		status(code: number) {
@@ -30,8 +35,13 @@ function makeResponse(paymentProviderId: string | undefined, stripe: Record<stri
 	};
 }
 
+let priorDeletedAccount = false;
 beforeEach(() => {
+	priorDeletedAccount = false;
 	jest.spyOn(stripeService, 'syncOne').mockResolvedValue(undefined);
+	jest.spyOn(DeletedAccountRecordService.instance, 'hasPriorDeletedAccount').mockImplementation(
+		async () => priorDeletedAccount
+	);
 });
 afterEach(() => {
 	jest.restoreAllMocks();
@@ -66,6 +76,57 @@ describe('starting a plan without a Stripe customer (U-92)', () => {
 		const response = makeResponse('cus_1', { checkout: { sessions: { create } } });
 		await new SubscriptionController().create({ body } as unknown as Request, response as unknown as Response);
 		expect(response.statusCode).toBe(500);
+	});
+});
+
+describe('one free trial per customer', () => {
+	const body = { price: 'price_build', successURL: 'https://s.invalid', cancelURL: 'https://c.invalid' };
+	const checkout = () => {
+		const create = jest.fn(async (_params: { subscription_data: { trial_period_days?: number } }) => ({
+			lastResponse: { statusCode: 200 },
+			url: 'https://checkout.stripe.invalid/session',
+		}));
+		return create;
+	};
+	const earlier = (count: number) => ({
+		list: jest.fn(async () => ({ data: Array.from({ length: count }, () => ({})) })),
+	});
+
+	it('offers the 30-day trial at checkout to a customer who has never had a subscription', async () => {
+		const create = checkout();
+		const response = makeResponse('cus_1', { checkout: { sessions: { create } }, subscriptions: earlier(0) });
+		await new SubscriptionController().create({ body } as unknown as Request, response as unknown as Response);
+		expect(response.statusCode).toBe(200);
+		expect(create.mock.calls[0][0].subscription_data.trial_period_days).toBe(30);
+	});
+
+	it('offers no trial at checkout once the customer has had any subscription, such as the Basic trial', async () => {
+		const create = checkout();
+		const subscriptions = earlier(1);
+		const response = makeResponse('cus_1', { checkout: { sessions: { create } }, subscriptions });
+		await new SubscriptionController().create({ body } as unknown as Request, response as unknown as Response);
+		expect(response.statusCode).toBe(200);
+		expect(create.mock.calls[0][0].subscription_data.trial_period_days).toBeUndefined();
+		expect(subscriptions.list).toHaveBeenCalledWith({ customer: 'cus_1', status: 'all', limit: 1 });
+	});
+
+	it('offers no trial at checkout to an email whose earlier account was deleted', async () => {
+		priorDeletedAccount = true;
+		const create = checkout();
+		const response = makeResponse('cus_1', { checkout: { sessions: { create } }, subscriptions: earlier(0) });
+		await new SubscriptionController().create({ body } as unknown as Request, response as unknown as Response);
+		expect(create.mock.calls[0][0].subscription_data.trial_period_days).toBeUndefined();
+	});
+
+	it('refuses to start a second trial directly', async () => {
+		const create = jest.fn();
+		const response = makeResponse('cus_1', { subscriptions: { ...earlier(1), create } });
+		await new SubscriptionController().create(
+			{ body: { ...body, trialMode: true } } as unknown as Request,
+			response as unknown as Response
+		);
+		expect(response.statusCode).toBe(403);
+		expect(create).not.toHaveBeenCalled();
 	});
 });
 
