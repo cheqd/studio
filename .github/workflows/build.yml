@@ -24,14 +24,115 @@ jobs:
             - name: 'Run npm build'
               run: npm run build
 
+            - name: 'Type-check the unit tests'
+              # Jest only strips types (jest.config.cjs), so this is the step that fails on a type error in a test
+              run: npx tsc -p tsconfig.test.json
+
+    # The unit and end-to-end tests run as separate jobs, alongside the build, so CI waits for the longest of them
+    # rather than their sum. Neither runs on main.
+    unit-tests:
+        name: 'Unit tests'
+        runs-on: ubuntu-latest
+        if: ${{ github.ref_name != 'main' }}
+
+        steps:
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+            - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+              with:
+                  node-version: 22.23.4
+                  cache: 'npm'
+
+            - name: 'Clean install dependencies'
+              run: npm ci --force
+
+            - name: Run unit tests
+              run: npm run test:unit
+              env:
+                CI: true
+                APPLICATION_BASE_URL: ${{ vars.APPLICATION_BASE_URL }}
+                COOKIE_SECRET: ${{ secrets.COOKIE_SECRET }}
+                PROVIDER_ENCRYPTION_KEY: ${{ secrets.PROVIDER_ENCRYPTION_KEY }}
+                PROVIDER_EXPORT_PASSWORD: ${{ secrets.PROVIDER_EXPORT_PASSWORD }}
+                DOCK_MASTER_API_KEY: ${{ secrets.DOCK_MASTER_API_KEY }}
+                HOVI_MASTER_API_KEY: ${{ secrets.HOVI_MASTER_API_KEY }}
+                PARADYM_MASTER_API_KEY: ${{ secrets.PARADYM_MASTER_API_KEY }}
+                ENABLE_AUTHENTICATION: ${{ vars.ENABLE_AUTHENTICATION }}
+                ENABLE_EXTERNAL_DB: ${{ vars.ENABLE_EXTERNAL_DB }}
+                ENABLE_VERIDA_CONNECTOR: ${{ vars.ENABLE_VERIDA_CONNECTOR }}
+                EXTERNAL_DB_CERT: ${{ secrets.EXTERNAL_DB_CERT }}
+                EXTERNAL_DB_CONNECTION_URL: ${{ secrets.EXTERNAL_DB_CONNECTION_URL }}
+                EXTERNAL_DB_ENCRYPTION_KEY: ${{ secrets.EXTERNAL_DB_ENCRYPTION_KEY }}
+                LOGTO_APP_ID: ${{ vars.LOGTO_APP_ID }}
+                LOGTO_APP_SECRET: ${{ secrets.LOGTO_APP_SECRET }}
+                LOGTO_DEFAULT_RESOURCE_URL: ${{ vars.LOGTO_DEFAULT_RESOURCE_URL }}
+                LOGTO_DEFAULT_ROLE_ID: ${{ vars.LOGTO_DEFAULT_ROLE_ID }}
+                LOGTO_ENDPOINT: ${{ vars.LOGTO_ENDPOINT }}
+                LOGTO_M2M_APP_ID: ${{ vars.LOGTO_M2M_APP_ID }}
+                LOGTO_M2M_APP_SECRET: ${{ secrets.LOGTO_M2M_APP_SECRET }}
+                LOGTO_MANAGEMENT_API: ${{ vars.LOGTO_MANAGEMENT_API }}
+                LOGTO_WEBHOOK_SECRET: ${{ secrets.LOGTO_WEBHOOK_SECRET }}
+                MAINNET_RPC_URL: ${{ vars.MAINNET_RPC_URL }}
+                POLYGON_PRIVATE_KEY: ${{ secrets.POLYGON_PRIVATE_KEY }}
+                POLYGON_RPC_URL_MAINNET: ${{ vars.POLYGON_RPC_URL_MAINNET }}
+                POLYGON_RPC_URL_TESTNET: ${{ vars.POLYGON_RPC_URL_TESTNET }}
+                RESOLVER_URL: ${{ vars.RESOLVER_URL }}
+                TEST_USER_EMAIL: ${{ secrets.TEST_USER_EMAIL }}
+                TEST_USER_PASSWORD: ${{ secrets.TEST_USER_PASSWORD }}
+                TEST_USER_API_KEY: ${{ secrets.TEST_USER_API_KEY }}
+                TESTNET_RPC_URL: ${{ vars.TESTNET_RPC_URL }}
+                VERIDA_PRIVATE_KEY: ${{ secrets.VERIDA_PRIVATE_KEY }}
+                CREDS_DECRYPTION_SECRET: ${{ secrets.CREDS_DECRYPTION_SECRET }}
+
+    e2e-tests:
+        name: 'End-to-end tests'
+        runs-on: ubuntu-latest
+        if: ${{ github.ref_name != 'main' }}
+        # Every run's end-to-end tests share the staging database, testnet and one test account, so two at once break each
+        # other (connection timeouts, one run reinstating what another suspended). One runs at a time across all branches.
+        # GitHub keeps one waiting run per group: a third replaces the waiting one, which then shows as cancelled.
+        concurrency:
+            group: studio-e2e-shared-staging
+            cancel-in-progress: false
+
+        steps:
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+            - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+              with:
+                  node-version: 22.23.4
+                  cache: 'npm'
+
+            - name: 'Clean install dependencies'
+              run: npm ci --force
+
+            - name: 'Run npm build'
+              run: npm run build
+
+            - name: Read the Playwright version
+              id: playwright
+              run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+            # The browser download is cached per Playwright version; the system libraries it needs are not, so they
+            # are installed either way
+            - name: Cache the Playwright browser
+              id: playwright-cache
+              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: ~/.cache/ms-playwright
+                  key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
+
             - name: Install Playwright Browsers
               # We only care about Chromium in this repo, drop the word "chromium" to install all browsers
+              if: ${{ steps.playwright-cache.outputs.cache-hit != 'true' }}
               run: npx playwright install --with-deps chromium
 
+            - name: Install the Playwright browser's system libraries
+              if: ${{ steps.playwright-cache.outputs.cache-hit == 'true' }}
+              run: npx playwright install-deps chromium
+
             - name: Run Playwright tests
-              # Don't run tests on main branch
-              if: ${{ github.ref_name != 'main' }}
-              run: npm run test
+              run: npm run test:e2e
               env:
                 CI: true
                 RELEASE: ${{ github.ref_name == 'develop' }}
