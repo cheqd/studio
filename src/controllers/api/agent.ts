@@ -1324,7 +1324,7 @@ export class AgentController {
 	 *   delete:
 	 *     tags: [ Agents ]
 	 *     summary: Revoke an authority grant.
-	 *     description: Sets the grant's entry in its Token Status List to revoked, then records the revocation. Revoking a revoked grant returns it unchanged. The response is the grant itself, in the same shape as `grant` on the grant and expiry-change responses (with `status` and `summary`).
+	 *     description: Sets the grant's entry in its Token Status List to revoked, then records the revocation. Revoking a grant that is already revoked changes nothing and is refused with 409 `already_revoked`, as for credentials. The response is the grant itself, in the same shape as `grant` on the grant and expiry-change responses (with `status` and `summary`).
 	 *     parameters:
 	 *       - name: agentId
 	 *         in: path
@@ -1352,7 +1352,7 @@ export class AgentController {
 	 *       404:
 	 *         description: No such agent or grant in your account.
 	 *       409:
-	 *         description: The agent is not active, or (for `acts-for`) already has an active or suspended acts-for grant (`code` is `acts_for_exists`).
+	 *         description: Nothing was changed. The grant is already revoked (`code` is `already_revoked`).
 	 *       501:
 	 *         description: The identity engine for this account cannot update status lists yet. It needs the Credo engine.
 	 */
@@ -1634,7 +1634,7 @@ export class AgentController {
 	 *                     txHash:
 	 *                       type: string
 	 *                       nullable: true
-	 *                       description: The ledger transaction hash. Null when the identity engine does not report it (the Credo engine does not yet).
+	 *                       description: The transaction hash of the ledger update that rotated the key. Null only if the ledger did not report one.
 	 *       400:
 	 *         $ref: '#/components/schemas/AgentInvalidRequest'
 	 *       401:
@@ -1832,7 +1832,7 @@ export class AgentController {
 	 *     tags: [ "Agent payments (Proposed)" ]
 	 *     summary: "Proposed: revoke a payment address binding."
 	 *     description: |
-	 *       **Proposed.** Sets the binding's entry in its Token Status List to revoked, then records `revokedAt`. Revoking a revoked binding returns it unchanged. Deleting or suspending the agent also takes its bindings out of use: delete revokes them, suspend marks them suspended on their status list and restores them when the agent is made active again. Accept the optional `Idempotency-Key` header for safe retries.
+	 *       **Proposed.** Sets the binding's entry in its Token Status List to revoked, then records `revokedAt`. Revoking a binding that is already revoked changes nothing and is refused with 409 `already_revoked`; a retry with the same `Idempotency-Key` gets the original answer. Deleting or suspending the agent also takes its bindings out of use: delete revokes them, suspend marks them suspended on their status list and restores them when the agent is made active again. Accept the optional `Idempotency-Key` header for safe retries.
 	 *     parameters:
 	 *       - name: agentId
 	 *         in: path
@@ -1864,6 +1864,8 @@ export class AgentController {
 	 *         $ref: '#/components/schemas/UnauthorizedError'
 	 *       404:
 	 *         description: No such agent or binding in your account.
+	 *       409:
+	 *         description: Nothing was changed. The binding is already revoked (`code` is `already_revoked`).
 	 *       501:
 	 *         description: The identity engine for this account cannot update status lists yet. It needs the Credo engine.
 	 */
