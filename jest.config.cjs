@@ -13,6 +13,10 @@ module.exports = {
 			'ts-jest',
 			{
 				useESM: true,
+				// Strip types file by file instead of type-checking each test file and everything it imports, which made
+				// the unit run about five times slower. CI type-checks the tests once with `tsc -p tsconfig.test.json`,
+				// and the build checks src.
+				tsconfig: { isolatedModules: true },
 			},
 		],
 	},
