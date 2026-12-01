@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.21.0-develop.16](https://github.com/cheqd/studio/compare/3.21.0-develop.15...3.21.0-develop.16) (2026-12-01)
+
+### Features
+
+* let the Credo engine delete a customer's tenant ([152684e](https://github.com/cheqd/studio/commit/152684efa5ad28cc4d153257adf1de9ce3e61110))
+
+### Bug Fixes
+
+* delete accounts whose DIDs hold others' credentials ([1729e62](https://github.com/cheqd/studio/commit/1729e62c3193e8640ff20d038ec7a154cc807311))
+* delete accounts with data, their keys and Credo tenant ([#935](https://github.com/cheqd/studio/issues/935)) ([08dbd76](https://github.com/cheqd/studio/commit/08dbd7675d89a3b0ce299f18a41ffa4fbb5bf340))
+* delete the Credo tenant with the account ([21c3089](https://github.com/cheqd/studio/commit/21c3089709f4ade4806d98e9422525e533d9f298))
+
 ## [3.21.0-develop.15](https://github.com/cheqd/studio/compare/3.21.0-develop.14...3.21.0-develop.15) (2026-12-01)
 
 ### Bug Fixes
