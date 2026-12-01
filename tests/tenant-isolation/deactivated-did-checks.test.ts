@@ -121,3 +121,45 @@ describe('POST /credential/verify for a credential whose issuer DID is deactivat
 		expect(r.body.error).not.toBe('Credential issuer DID is deactivated');
 	});
 });
+
+describe('POST /trust-registry/accreditation/issue (authorize) naming a deactivated DID', () => {
+	const SUBJECT = 'did:cheqd:testnet:00000000-0000-4000-8000-000000000077';
+	/** Like `resolverWith`, but only the DIDs in `deactivated` are deactivated. */
+	const resolverDeactivating =
+		(...deactivated: string[]) =>
+		(_agent: unknown, did: string, options?: { accept?: string }) =>
+			resolverWith(deactivated.includes(did))(_agent, did, options);
+	const issue = () =>
+		h.request('POST', '/trust-registry/accreditation/issue', {
+			as: h.tenantA,
+			query: { accreditationType: 'authorize' },
+			body: {
+				issuerDid: h.tenantA.did,
+				subjectDid: SUBJECT,
+				accreditationName: 'deactivated-check',
+				schemas: [{ url: 'https://schema.org/Person', types: ['Person'] }],
+				trustFramework: 'https://example.com/tf',
+				trustFrameworkId: 'deactivated-check-tf',
+			},
+		});
+
+	it('is refused with the existing 400 when the issuer is deactivated', async () => {
+		h.stubVeramo('resolveDid', resolverDeactivating(h.tenantA.did));
+		const r = await issue();
+		expect(r.status).toBe(400);
+		expect(r.body.error).toBe(`${h.tenantA.did} is deactivated`);
+	});
+
+	it('is refused with the existing 400 when the subject is deactivated', async () => {
+		h.stubVeramo('resolveDid', resolverDeactivating(SUBJECT));
+		const r = await issue();
+		expect(r.status).toBe(400);
+		expect(r.body.error).toBe(`${SUBJECT} is deactivated`);
+	});
+
+	it('is not refused for that reason when both are active', async () => {
+		h.stubVeramo('resolveDid', resolverDeactivating());
+		const r = await issue();
+		expect(r.body.error ?? '').not.toMatch(/is deactivated$/);
+	});
+});
