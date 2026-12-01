@@ -5,6 +5,7 @@ import { StatusCodes } from 'http-status-codes';
 import { check, query } from '../validator/index.js';
 import { IdentityServiceStrategySetup } from '../../services/identity/index.js';
 import { CheqdW3CVerifiablePresentation } from '../../services/w3c-presentation.js';
+import { didArtifact, presentationIssuerDid } from '../../services/identity/engine/artifact-refs.js';
 import type {
 	CreatePresentationRequestBody,
 	CreatePresentationResponseBody,
@@ -183,7 +184,7 @@ export class PresentationController {
 	 *   post:
 	 *     tags: [ Verifiable Presentations ]
 	 *     summary: Verify a Verifiable Presentation generated from credential(s).
-	 *     description: This endpoint verifies the Verifiable Presentation generated from credential(s). As input, it can take the Verifiable Presentation JWT as a string or the entire Verifiable Presentation itself. For customers served by the Credo engine, `challenge` (the value the verifier issued to the holder) and `verifierDid` (the domain the presentation was made for) are required, and a request without them is rejected with 400 `invalid_request`; `verifierDid` may be omitted only when `policies.audience` is `false`. The presentation's own nonce is never accepted in place of the challenge.
+	 *     description: This endpoint verifies the Verifiable Presentation generated from credential(s). As input, it can take the Verifiable Presentation JWT as a string or the entire Verifiable Presentation itself. A presentation whose credentials were issued by an identifier created on the Credo engine (identifiers created after the switch to Credo) is verified by Credo, as are presentations from customers served by the Credo engine. On either engine `challenge` (the value the verifier issued to the holder) and `verifierDid` (the domain the presentation was made for) are optional, and are checked when supplied, so a presentation made for another challenge or domain fails. Without a challenge, Credo checks the presentation against its own nonce, which gives no replay protection, and the result carries a warning saying so. With `verifyStatus=true`, Credo answers a presentation holding a revoked or suspended credential with 400, `verified false` and an error naming the status; a presentation verified on the legacy engine may answer 200 with `verified true` for such a credential and report the status only in the result's status fields (`revoked`, `suspended`, or `valid` and `message` on a Bitstring list), so read those as well as `verified`.
 	 *     parameters:
 	 *       - in: query
 	 *         name: verifyStatus
@@ -266,7 +267,14 @@ export class PresentationController {
 		const cheqdPresentation = new CheqdW3CVerifiablePresentation(presentation);
 
 		try {
-			const engine = await identityServiceStrategySetup.routed('presentation');
+			// Credentials issued by a DID Studio created on Credo carry status lists only Credo can read: Veramo's
+			// Bitstring check failed on them with "Verification error(s)". Such a presentation is verified by Credo, as
+			// credential verify is; every other presentation keeps the legacy engine (the flag, else Veramo).
+			const engine = await identityServiceStrategySetup.routed(
+				'presentation',
+				didArtifact(presentationIssuerDid(presentation)),
+				{ credoWhenRecorded: true }
+			);
 			if (makeFeePayment) {
 				const setResult = await cheqdPresentation.trySetStatusList2021(engine);
 				if (setResult.error) {

@@ -214,7 +214,7 @@ Veramo lists with messages issued/revoked/suspended/unknown), encrypted variants
 
 ### 4.6 Presentations
 
-- **Credo today (verified):** creates and verifies JWT and JSON-LD presentations (challenge required on verify).
+- **Credo today (verified):** creates and verifies JWT and JSON-LD presentations (challenge and domain checked when supplied, as on Veramo).
 - **What moves:** nothing is stored by Studio for a created presentation; Veramo's `presentation` and `message` tables
   hold only what the data store saved (unverified usage; the count is in section 11). Routing for create is unscoped
   today (no holder DID artefact): it follows the flag else Veramo. **Required change before flips:** route
@@ -222,8 +222,8 @@ Veramo lists with messages issued/revoked/suspended/unknown), encrypted variants
   engine and an unflipped one by Credo (Credo refuses a DID it holds no record for).
 - **Ledger write:** none. **Online:** yes. **Verify:** create the same presentation on both engines for a test holder
   and verify each on the other (the cross-test matrix in credo-ts#41 passes both ways, per the KB). **Rollback:** the
-  routing change. **Risk:** the holder-binding rule in Credo (`PresentationBindingRequiredError`) is stricter than
-  Veramo's; response shape differences (section 6). **Cannot migrate:** nothing.
+  routing change. **Risk:** Credo requires the holder to be a credential subject, which Veramo does not; response
+  shape differences (section 6). **Cannot migrate:** nothing.
 
 ### 4.7 Accreditation and trust-registry flows
 

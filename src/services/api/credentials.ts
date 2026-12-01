@@ -1162,7 +1162,8 @@ export class Credentials {
 		const studioService = new IdentityServiceStrategySetup(customer.customerId);
 		// A credential whose issuer DID Studio created on Credo is verified by Credo: a revoked or suspended one reads
 		// `verified: false` with `revoked` / `suspended` (U-70, U-87). Every other credential keeps the legacy engine,
-		// where a revoked credential reads `verified: true` with `revoked: true`.
+		// where a revoked credential reads `verified: true`: with `revoked: true` on a StatusList2021 list, or with
+		// `valid: false` and the entry's `message` (no `revoked` field) on a Bitstring list.
 		verificationResult = (await (
 			await studioService.routed('credential', didArtifact(credentialIssuerDid(credential)), {
 				credoWhenRecorded: true,

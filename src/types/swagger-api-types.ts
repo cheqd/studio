@@ -855,10 +855,10 @@
  *           description: Verifiable Presentation to be verified as a VP-JWT string or a JSON object.
  *           type: object
  *         verifierDid:
- *           description: The verifier DID (also known as the 'domain' parameter) the presentation was made for. Required for customers served by the Credo engine unless `policies.audience` is `false`; otherwise optional (needed if the verifier DID in the presentation is not managed in the wallet).
+ *           description: The verifier DID (also known as the 'domain' parameter) the presentation was made for. Optional. When supplied, a presentation made for another domain fails (needed on the legacy engine if the verifier DID in the presentation is not managed in the wallet).
  *           type: string
  *         challenge:
- *           description: The challenge the verifier issued to the holder. Required for customers served by the Credo engine; a request without it is rejected with 400 `invalid_request`. The presentation's own nonce is never accepted in its place.
+ *           description: The challenge the verifier issued to the holder. Optional. When supplied, a presentation made for another challenge fails. Without it the presentation is not checked against a challenge (on Credo the result carries a warning), so pass it to prevent replay.
  *           type: string
  *           minLength: 1
  *           maxLength: 1024
