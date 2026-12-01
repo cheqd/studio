@@ -38,6 +38,7 @@ import {
 	AgentServiceError,
 	badRequest,
 	conflict,
+	grantAlreadyRevoked,
 	issuerNotOnAgentEngine,
 	credentialNotStored,
 	featureDisabled,
@@ -811,11 +812,10 @@ export class AgentService {
 			throw notFound('Authority grant');
 		const grant = await this.store.getGrant(customer.customerId, agentId, grantId);
 		if (!grant) throw notFound('Authority grant');
-		const wasLive = !grant.revokedAt;
+		// Nothing to change, nothing written: the same rule as a credential revoked twice (U-58, U-86)
+		if (grant.revokedAt) throw grantAlreadyRevoked();
 		const revoked = await this.revokeLoaded(customer, grant);
-		if (wasLive) {
-			await this.record(customer, agentId, 'authority-revoked', ctx, { grantId, grantType: grant.grantType });
-		}
+		await this.record(customer, agentId, 'authority-revoked', ctx, { grantId, grantType: grant.grantType });
 		return revoked;
 	}
 

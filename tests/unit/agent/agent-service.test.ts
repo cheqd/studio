@@ -417,7 +417,7 @@ describe('authority grants', () => {
 		expect(uris.size).toBe(2);
 	});
 
-	it('revokes by setting the list entry to 1; revoking again changes nothing', async () => {
+	it('revokes by setting the list entry to 1; revoking again is refused with 409 already_revoked (U-86)', async () => {
 		const { agent } = await setup();
 		const { grant } = await service.grantAuthority(customerA, agent.agentId, {
 			grantType: 'tool-scope',
@@ -427,8 +427,14 @@ describe('authority grants', () => {
 		expect(revoked.revokedAt).toBeInstanceOf(Date);
 		const list = world.lists.get(revoked.statusListUri as string);
 		expect(list?.entries[grant.statusIndex as number]).toBe(1);
-		const again = await service.revokeAuthority(customerA, agent.agentId, grant.id);
-		expect(again.revokedAt).toEqual(revoked.revokedAt);
+		await expect(service.revokeAuthority(customerA, agent.agentId, grant.id)).rejects.toMatchObject({
+			status: 409,
+			code: 'already_revoked',
+		});
+		// Nothing was written: the entry stays revoked and the grant keeps its first revocation time
+		expect(list?.entries[grant.statusIndex as number]).toBe(1);
+		const grants = await service.listAuthority(customerA, agent.agentId);
+		expect(grants.find((g: { id: string }) => g.id === grant.id)?.revokedAt).toEqual(revoked.revokedAt);
 	});
 
 	it('validates tool scopes and expiry before using a key or taking an index', async () => {
