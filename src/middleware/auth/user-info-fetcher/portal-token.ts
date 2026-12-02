@@ -3,8 +3,8 @@ import { StatusCodes } from 'http-status-codes';
 import { UserInfoHelper, type IUserInfoFetcher } from './base.js';
 import type { IOAuthProvider } from '../oauth/abstract.js';
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from 'jose';
-import { audienceMatches, portalAppIds } from '../id-token-audiences.js';
-import { isStaffScope, USER_SESSION_AUTH_METHOD } from '../../../controllers/admin/staff-policy.js';
+import { audienceMatches, portalAppIds, portalM2MTokenRefusal } from '../id-token-audiences.js';
+import { USER_SESSION_AUTH_METHOD } from '../../../controllers/admin/staff-policy.js';
 
 import * as dotenv from 'dotenv';
 import type { UnsuccessfulResponseBody } from '../../../types/shared.js';
@@ -113,18 +113,16 @@ export class PortalUserInfoFetcher extends UserInfoHelper implements IUserInfoFe
 					issuer: this.oauthProvider.endpoint_issuer,
 				}
 			);
-			// Setup the scopes from the token
-			if (!payload.sub) {
+			// The bearer must be the portal's own M2M token for this API (A-079): issued for Studio's resource, to a
+			// known portal client. A valid token from any other client or for any other resource in the tenant is refused.
+			const refusal = portalM2MTokenRefusal(payload);
+			if (refusal) {
 				return response.status(StatusCodes.UNAUTHORIZED).json({
-					error: `Unauthorized error: No sub found in the token.`,
+					error: `Unauthorized error: ${refusal}`,
 				} satisfies UnsuccessfulResponseBody);
 			}
-			// The M2M client acts for the portal, not for the person: it must never add a staff scope to the user's
-			// own scopes (F-29). Customer-facing scopes are kept as before.
-			const scopes = (payload.scope ? (payload.scope as string).split(' ') : []).filter(
-				(scope) => !isStaffScope(scope)
-			);
-			this.appendScopes(scopes, response);
+			// The M2M client acts for the portal, not for the person: the user's scopes come from their own Logto
+			// roles only, so the portal client's scopes never widen what a person may do (F-29, A-079).
 			return;
 		} catch (error) {
 			return response.status(StatusCodes.INTERNAL_SERVER_ERROR).json({

@@ -11,6 +11,13 @@
       refuses to start without it. The portal path then accepts an ID token only when its `aud` includes one of these
       ids; a token issued to any other application in the tenant answers `401`. Smoke test: sign in through the portal
       (works), and a token from another Logto application is refused.
+- [ ] The portal's M2M application is the one in `LOGTO_M2M_APP_ID`, or is listed in `PORTAL_M2M_APP_IDS`. The portal
+      path refuses any bearer from another client, or one not issued for `LOGTO_DEFAULT_RESOURCE_URL` (or its `/admin`
+      resource), with `401`.
+- [ ] The customer roles in Logto carry every scope the portal needs (the portal user role holds the `admin:api-key:*`,
+      `admin:subscription:*`, `admin:organisation:*`, `admin:product:*` and `admin:price:list` scopes). Portal users no
+      longer inherit the portal M2M application's scopes. Smoke test: plan and billing, API keys and identifiers pages
+      load for a customer.
 
 ## Startup guard
 

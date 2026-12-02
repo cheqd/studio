@@ -29,9 +29,14 @@ function newResponse() {
 	return { locals: {}, status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis() } as unknown as Response;
 }
 
-async function run(idPayload: Payload, m2mScope: string) {
+const PORTAL_M2M = { aud: 'https://studio.example', client_id: 'portal-client', sub: 'portal-client' };
+process.env.LOGTO_DEFAULT_RESOURCE_URL = 'https://studio.example';
+process.env.LOGTO_M2M_APP_ID = 'portal-client';
+delete process.env.PORTAL_M2M_APP_IDS;
+
+async function run(idPayload: Payload, m2mScope: string, m2m: Payload = PORTAL_M2M) {
 	tokens['id-token'] = idPayload;
-	tokens['m2m-token'] = { sub: 'portal-client', scope: m2mScope };
+	tokens['m2m-token'] = { ...m2m, scope: m2mScope };
 	const fetcher = new PortalUserInfoFetcher('m2m-token', 'id-token', provider);
 	fetcher.setUserEntity = (async () => undefined) as never;
 	const response = newResponse();
@@ -44,31 +49,74 @@ beforeEach(() => {
 	roleLookup = async () => ok(['Portal']);
 });
 
-describe('portal path scopes (F-29)', () => {
-	it('never takes a staff scope from the M2M token', async () => {
+describe('portal path scopes (F-29, A-079)', () => {
+	it('takes scopes from the user only, never from the M2M token', async () => {
 		const { locals } = await run(
 			{ sub: 'user-1' },
-			'admin:customers:read admin:analytics:read admin:audit:read admin:organisation:delete admin:flags:update admin:future:thing customers:read'
+			'admin:customers:read admin:api-key:list create:did:mainnet issue:credential:mainnet customers:read'
 		);
-		expect(locals.scopes).toEqual(['admin:subscription:get', 'customers:read']);
-	});
-
-	it('still takes the non-staff scopes of the M2M token, customer-facing admin ones included', async () => {
-		const { locals } = await run({ sub: 'user-1' }, 'admin:api-key:list admin:organisation:get create:did');
-		expect(locals.scopes).toEqual(
-			expect.arrayContaining([
-				'admin:subscription:get',
-				'admin:api-key:list',
-				'admin:organisation:get',
-				'create:did',
-			])
-		);
+		expect(locals.scopes).toEqual(['admin:subscription:get']);
 	});
 
 	it('keeps a staff scope the user holds through their own Logto role', async () => {
 		userScopes = ['admin:customers:read'];
 		const { locals } = await run({ sub: 'user-1' }, 'admin:customers:read');
 		expect(locals.scopes).toEqual(['admin:customers:read']);
+	});
+});
+
+describe('portal path M2M token (A-079)', () => {
+	afterEach(() => {
+		process.env.LOGTO_DEFAULT_RESOURCE_URL = 'https://studio.example';
+		process.env.LOGTO_M2M_APP_ID = 'portal-client';
+		delete process.env.PORTAL_M2M_APP_IDS;
+	});
+
+	const refused = (result: unknown, locals: Record<string, any>) => {
+		expect(result).toBeDefined();
+		expect(locals.staffIdentity?.authMethod).toBeUndefined();
+	};
+
+	it('accepts the portal client for the API resource and for its /admin resource', async () => {
+		for (const aud of ['https://studio.example', 'https://studio.example/admin', ['x', 'https://studio.example']]) {
+			const { result, locals } = await run({ sub: 'user-1' }, '', { ...PORTAL_M2M, aud });
+			expect(result).toBeUndefined();
+			expect(locals.staffIdentity.authMethod).toBe('portal-user-session');
+		}
+	});
+
+	it('refuses a token issued for another resource, or with no audience', async () => {
+		for (const aud of ['https://default.logto.app/api', 'https://studio.example/other', undefined]) {
+			const { result, locals } = await run({ sub: 'user-1' }, '', { ...PORTAL_M2M, aud });
+			refused(result, locals);
+		}
+	});
+
+	it('refuses a token issued to another client of the tenant', async () => {
+		const { result, locals } = await run({ sub: 'user-1' }, 'create:did:testnet', {
+			aud: 'https://studio.example',
+			client_id: 'some-other-app',
+			sub: 'some-other-app',
+		});
+		refused(result, locals);
+	});
+
+	it('uses PORTAL_M2M_APP_IDS instead of LOGTO_M2M_APP_ID when it is set', async () => {
+		process.env.PORTAL_M2M_APP_IDS = 'portal-a, portal-b';
+		const other = await run({ sub: 'user-1' }, '', PORTAL_M2M);
+		refused(other.result, other.locals);
+		const listed = await run({ sub: 'user-1' }, '', { ...PORTAL_M2M, client_id: 'portal-b', sub: 'portal-b' });
+		expect(listed.result).toBeUndefined();
+	});
+
+	it('refuses everything when the resource or the client list is not configured', async () => {
+		process.env.LOGTO_DEFAULT_RESOURCE_URL = '';
+		let r = await run({ sub: 'user-1' }, '', PORTAL_M2M);
+		refused(r.result, r.locals);
+		process.env.LOGTO_DEFAULT_RESOURCE_URL = 'https://studio.example';
+		process.env.LOGTO_M2M_APP_ID = '';
+		r = await run({ sub: 'user-1' }, '', PORTAL_M2M);
+		refused(r.result, r.locals);
 	});
 });
 
@@ -128,7 +176,7 @@ describe('portal ID token audience', () => {
 		const payload: Payload = { sub: 'user-1' };
 		if (aud !== undefined) payload.aud = aud;
 		tokens['id-token'] = payload;
-		tokens['m2m-token'] = { sub: 'portal-client', scope: '' };
+		tokens['m2m-token'] = { ...PORTAL_M2M, scope: '' };
 		const fetcher = new PortalUserInfoFetcher('m2m-token', 'id-token', provider);
 		fetcher.setUserEntity = (async () => undefined) as never;
 		const response = newResponse();
