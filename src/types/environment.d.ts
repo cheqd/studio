@@ -30,6 +30,7 @@ declare global {
 			LOGTO_APP_SECRET: string;
 			LOGTO_CLI_APP_IDS?: string;
 			PORTAL_APP_IDS?: string;
+			PORTAL_M2M_APP_IDS?: string;
 			SHUTDOWN_GRACE_SECONDS?: string;
 			LOGTO_DEFAULT_RESOURCE_URL: string;
 			M2M_CLIENT_CUSTOMER_MAP?: string;
