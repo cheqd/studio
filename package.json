@@ -192,6 +192,13 @@
 		"@credo-ts/anoncreds": "file:vendor/credo/credo-ts-anoncreds-0.7.1-cheqd.09ad0fb.tgz",
 		"@credo-ts/cheqd": "file:vendor/credo/credo-ts-cheqd-0.7.1-cheqd.09ad0fb.tgz",
 		"@credo-ts/tenants": "file:vendor/credo/credo-ts-tenants-0.7.1-cheqd.09ad0fb.tgz",
-		"@credo-ts/didcomm": "file:vendor/credo/credo-ts-didcomm-0.7.1-cheqd.09ad0fb.tgz"
+		"@credo-ts/didcomm": "file:vendor/credo/credo-ts-didcomm-0.7.1-cheqd.09ad0fb.tgz",
+		"bitcoinjs-lib": "^6.1.10",
+		"cross-spawn": "^7.1.2",
+		"handlebars": "^4.7.10",
+		"protobufjs@^6": "^6.11.6",
+		"protobufjs@^7": "^7.6.6",
+		"shell-quote": "^1.12.0",
+		"tar": "^7.5.24"
 	}
 }
