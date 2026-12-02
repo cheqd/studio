@@ -55,10 +55,10 @@ describe('CORS origin check', () => {
 		expect(JSON.stringify(log.mock.calls)).not.toContain('studio.example');
 	});
 
-	it('keeps the existing matching rules', () => {
+	it('matches whole origins only, not a part of a listed one', () => {
 		const { run } = setup();
-		// substring matching is tracked separately in the production gate and is deliberately unchanged
-		expect(run('portal.example')).toHaveBeenCalledWith(null, true);
+		expect(run('https://portal.example')).toHaveBeenCalledWith(null, true);
+		expect(run('portal.example')).toHaveBeenCalledWith(expect.any(Error), false);
 	});
 
 	it('strips control characters from the logged origin', () => {
