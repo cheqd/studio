@@ -481,3 +481,9 @@ cython_debug/
 *.tar
 *.prod
 *.local
+
+# Private keys and certificates must never be committed
+*.pem
+*.key
+*.p12
+*.pfx

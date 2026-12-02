@@ -5,6 +5,7 @@ import express from 'express';
 import Helmet from 'helmet';
 import cors from 'cors';
 import session from 'express-session';
+import { sessionCookieSettings } from './helpers/session-cookie.js';
 import cookieParser from 'cookie-parser';
 import path from 'path';
 import swaggerUi from 'swagger-ui-express';
@@ -126,7 +127,7 @@ class App {
 						(function () {
 							throw new Error('COOKIE_SECRET is not defined');
 						})(),
-					cookie: { maxAge: 24 * 60 * 60 * 1000 }, // 24 hours
+					...sessionCookieSettings(),
 					resave: false,
 					saveUninitialized: false,
 				})

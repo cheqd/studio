@@ -21,8 +21,9 @@ function printable(origin: string): string {
 }
 
 /**
- * The `origin` callback for the `cors` middleware. The matching rules are unchanged (a request without an `Origin`
- * header passes; otherwise the origin must be found in the list). A rejected origin is logged once per window, with
+ * The `origin` callback for the `cors` middleware. A request without an `Origin` header passes; otherwise the origin
+ * must equal one entry of the list exactly (entries are trimmed, and a trailing slash on an entry is ignored). A part of
+ * an entry, such as `https://studio.cheqd` for `https://studio.cheqd.io`, does not match. A rejected origin is logged once per window, with
  * the origin only: never the allow-list, headers or tokens. The response to the caller is not changed.
  */
 export function createOriginCheck(options: OriginCheckOptions) {
@@ -44,11 +45,16 @@ export function createOriginCheck(options: OriginCheckOptions) {
 		log(`CORS: origin ${printable(origin)} is not in CORS_ALLOWED_ORIGINS`);
 	}
 
+	const allowedOrigins = new Set(
+		options.allowedOrigins
+			.split(',')
+			.map((entry) => entry.trim().replace(/\/+$/, ''))
+			.filter((entry) => entry !== '')
+	);
+
 	return (origin: string | undefined, callback: OriginCallback): void => {
 		if (!origin) return callback(null, true);
-		for (const allowed of options.allowedOrigins.split(',')) {
-			if (allowed.indexOf(origin) !== -1) return callback(null, true);
-		}
+		if (allowedOrigins.has(origin)) return callback(null, true);
 		logRejection(origin);
 		return callback(new Error(CORS_ERROR_MSG), false);
 	};
