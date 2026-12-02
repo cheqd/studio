@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.21.0-develop.19](https://github.com/cheqd/studio/compare/3.21.0-develop.18...3.21.0-develop.19) (2026-12-02)
+
+### Bug Fixes
+
+* **auth:** check the portal bearer's audience and client (A-079) ([9c5fab0](https://github.com/cheqd/studio/commit/9c5fab055248a795752595ca4e10c31c2f1cb952))
+* **auth:** check the portal bearer's audience and client (A-079) ([#940](https://github.com/cheqd/studio/issues/940)) ([5e7ad07](https://github.com/cheqd/studio/commit/5e7ad07f098369cf27b7ae81808145e02e4ef1b4))
+* **deps:** override packages with critical advisories ([6e8b0e4](https://github.com/cheqd/studio/commit/6e8b0e49ad02f1ef9a955189d659863c0dba36a9))
+* **deps:** override packages with critical advisories ([#942](https://github.com/cheqd/studio/issues/942)) ([b259808](https://github.com/cheqd/studio/commit/b2598087edda39b86b58352c8772108a2774cb52))
+* **security:** exact CORS match, constant-time hook check, safer cookie ([2459bf1](https://github.com/cheqd/studio/commit/2459bf1b62cc6335571b39a31a2561ab4fde0987))
+* **security:** exact CORS match, constant-time webhook check, safer session cookie ([#941](https://github.com/cheqd/studio/issues/941)) ([c59fcd0](https://github.com/cheqd/studio/commit/c59fcd0994171af0aef96151bcd838d08c63cda7))
+
 ## [3.21.0-develop.18](https://github.com/cheqd/studio/compare/3.21.0-develop.17...3.21.0-develop.18) (2026-12-01)
 
 ### Bug Fixes
