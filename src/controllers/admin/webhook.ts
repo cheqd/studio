@@ -11,6 +11,7 @@ import { LogToHelper } from '../../middleware/auth/logto-helper.js';
 import { UserService } from '../../services/api/user.js';
 import type { CustomerEntity } from '../../database/entities/customer.entity.js';
 import { buildSubscriptionData } from '../../services/track/helpers.js';
+import { linkStripeCustomer } from '../../services/admin/stripe-customer-link.js';
 
 dotenv.config();
 export class WebhookController {
@@ -139,6 +140,22 @@ export class WebhookController {
 							)
 						);
 					} else {
+						// Matched by email: save the Stripe customer on it, or plan changes and payment details fail
+						// later for want of `paymentProviderId` (U-103).
+						const link = await linkStripeCustomer(
+							customerWithoutPaymentProviderId,
+							data.paymentProviderId,
+							(update) => CustomerService.instance.update(update)
+						);
+						if (link.outcome === 'conflict') {
+							await eventTracker.notify({
+								message: EventTracker.compileBasicNotification(
+									`Customer ${customerWithoutPaymentProviderId.customerId} matched by email is already linked to another Stripe customer; not changed. Stripe customer: ${data.paymentProviderId}`,
+									operation
+								),
+								severity: 'error',
+							});
+						}
 						customers.push(customerWithoutPaymentProviderId);
 					}
 				} else {

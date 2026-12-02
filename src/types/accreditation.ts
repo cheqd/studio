@@ -141,6 +141,9 @@ export type UnsuspendAccreditationResponseBody =
 export type UpdateAccreditationRequestQuery = PublishRequest;
 
 export type ListAccreditationResult = {
+	/** Every accreditation of the type in the account, across all pages. */
 	total: number;
 	accreditations: VerfifiableAccreditation[];
+	/** On this page, accreditations the resolver did not return in time (or at all). */
+	unresolved: number;
 };

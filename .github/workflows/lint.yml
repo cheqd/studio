@@ -24,18 +24,42 @@ jobs:
         runs-on: ubuntu-latest
 
         steps:
-            - uses: actions/checkout@v6
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
               with:
                   fetch-depth: 0 # Required to fetch version
 
+            # A full scan takes about 19 minutes, because Super Linter v5 runs ESLint once per file. A branch lints only the
+            # files it changes since it left develop; develop and main keep the full scan, so anything missed is caught there.
+            - name: Choose the files to lint
+              id: files
+              run: |
+                  if [[ "${GITHUB_REF_NAME}" == "develop" || "${GITHUB_REF_NAME}" == "main" ]]; then
+                      echo "scope=all" >> "$GITHUB_OUTPUT"
+                      exit 0
+                  fi
+                  base=$(git merge-base origin/develop HEAD)
+                  mapfile -t files < <(git diff --name-only --diff-filter=d "$base" HEAD)
+                  if [ "${#files[@]}" -eq 0 ]; then
+                      echo "scope=none" >> "$GITHUB_OUTPUT"
+                      exit 0
+                  fi
+                  # Each path, regex-escaped, anchored to the end of the full path Super Linter matches against
+                  paths=$(printf '%s\n' "${files[@]}" | sed -e 's/\\/\\\\/g' -e 's/[].*^$?+(){}|[]/\\&/g' | paste -sd'|' -)
+                  echo "scope=changed" >> "$GITHUB_OUTPUT"
+                  echo "regex=(^|/)(${paths})\$" >> "$GITHUB_OUTPUT"
+                  echo "Linting ${#files[@]} changed files"
+
             - name: Run Super Linter
-              uses: super-linter/super-linter/slim@v5
+              if: ${{ steps.files.outputs.scope != 'none' }}
+              uses: super-linter/super-linter/slim@a8150b40c89574adb5f68bf9502b890a236a06b3 # v5
               env:
                   IGNORE_GITIGNORED_FILES: true
                   DEFAULT_BRANCH: main
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   LOG_LEVEL: WARN
                   VALIDATE_ALL_CODEBASE: true
+                  # Empty on develop and main, which lint everything
+                  FILTER_REGEX_INCLUDE: ${{ steps.files.outputs.regex }}
                   MULTI_STATUS: true
 
                   VALIDATE_GITHUB_ACTIONS: true

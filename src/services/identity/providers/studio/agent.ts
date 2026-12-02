@@ -85,11 +85,14 @@ import type {
 import {
 	BitstringStatusListEntry,
 	MINIMAL_DENOM,
+	JWT_PROOF_TYPE,
 	StatusList2021Entry,
 	VC_PROOF_FORMAT,
 	VC_REMOVE_ORIGINAL_FIELDS,
 } from '../../../../types/constants.js';
 import { toCoin, toDefaultDkg, toMinimalDenom } from '../../../../helpers/helpers.js';
+import { LdStatusContexts } from '../../../../helpers/ld-status-contexts.js';
+import { withNormalisedBitstringStatusPurpose } from './bitstring-status-purpose.js';
 import { jwtDecode } from 'jwt-decode';
 import type {
 	BitstringStatusListEntry as BitstringStatusListEntryType,
@@ -105,7 +108,8 @@ import type {
 import type { TPublicKeyEd25519 } from '@cheqd/did-provider-cheqd';
 import { SupportedKeyTypes } from '@veramo/utils';
 import { CheqdW3CVerifiableCredential } from '../../../w3c-credential.js';
-import { CheqdNetwork } from '@cheqd/sdk';
+import { CheqdNetwork, type DidFeeOptions } from '@cheqd/sdk';
+import { countDidVersions, deactivationGasLimit } from '../../engine/deactivation-gas.js';
 
 // dynamic import to avoid circular dependency
 const VeridaResolver =
@@ -178,7 +182,8 @@ export class Veramo {
 			plugins.push(
 				new CredentialPlugin(),
 				new CredentialIssuerLD({
-					contextMaps: [LdDefaultContexts],
+					// Veramo reads contexts only from these maps; status-list contexts are not in its defaults (U-50)
+					contextMaps: [LdDefaultContexts, LdStatusContexts],
 					suites: [
 						new VeramoJsonWebSignature2020(),
 						new VeramoEd25519Signature2018(),
@@ -265,14 +270,32 @@ export class Veramo {
 				return true;
 			}
 
-			const result = await agent.cheqdDeactivateIdentifier({
+			// The ledger rewrites every version on deactivation, so the SDK's fixed gas limit is too low for a DID
+			// with history (U-62). The provider builds the fee from `feeOptions` (patches/@cheqd+did-provider-cheqd).
+			const gasLimit = deactivationGasLimit({
+				didDocument,
+				versionCount: await this.didVersionCount(did),
+			});
+			const args = {
 				kms,
 				document: didDocument,
 				keys: publicKeyHexs,
-			} satisfies ICheqdDeactivateIdentifierArgs);
-			return result;
+				feeOptions: { gasLimit },
+			} satisfies ICheqdDeactivateIdentifierArgs & { feeOptions: DidFeeOptions };
+			return await agent.cheqdDeactivateIdentifier(args);
 		} catch (error) {
 			throw new Error(`${error}`);
+		}
+	}
+
+	/** How many versions of the DID document the ledger holds, from the resolver; undefined when it cannot say. */
+	async didVersionCount(did: string): Promise<number | undefined> {
+		try {
+			const response = await this.resolve(`${did}/versions`, true);
+			if (!response.ok) return undefined;
+			return countDidVersions(await response.json());
+		} catch {
+			return undefined;
 		}
 	}
 
@@ -386,10 +409,14 @@ export class Veramo {
 									statusOptions: statusOptions as SuspensionStatusOptions,
 								});
 				} else {
-					verifiable_credential = await agent.cheqdIssueCredentialWithStatusList({
-						issuanceOptions,
-						statusOptions: statusOptions,
-					});
+					// Single-purpose lists store `statusPurpose` as a string, which the plugin's purpose check
+					// cannot read; see bitstring-status-purpose.ts.
+					verifiable_credential = await withNormalisedBitstringStatusPurpose(() =>
+						agent.cheqdIssueCredentialWithStatusList({
+							issuanceOptions,
+							statusOptions: statusOptions,
+						})
+					);
 				}
 			} else {
 				verifiable_credential = await agent.createVerifiableCredential(issuanceOptions);
@@ -473,6 +500,9 @@ export class Veramo {
 			proofFormat: VC_PROOF_FORMAT,
 			removeOriginalFields: VC_REMOVE_ORIGINAL_FIELDS,
 			domain: verificationOptions.domain,
+			// The verifier's challenge becomes the presentation's nonce (JWT `nonce`); without it, verifying with the
+			// same challenge fails because the presentation carries none.
+			...(verificationOptions.challenge ? { challenge: verificationOptions.challenge } : {}),
 		};
 		const result = await agent.createVerifiablePresentation(presentationOptions);
 
@@ -490,6 +520,8 @@ export class Veramo {
 			presentation = jwtDecode(presentation) as VerifiablePresentation;
 		}
 
+		// The credentials as presented (compact JWTs stay JWTs), for the status check below
+		const presented = presentation.verifiableCredential;
 		// decode credentials if they are JWTs
 		if (presentation.verifiableCredential) {
 			presentation.verifiableCredential = presentation.verifiableCredential.map((credential) => {
@@ -499,14 +531,20 @@ export class Veramo {
 				return jwtDecode(credential) as VerifiableCredential;
 			});
 		}
-		if (verificationOptions.verifyStatus) {
-			const firstCredential =
-				typeof presentation.verifiableCredential?.[0] === 'string'
-					? (jwtDecode(presentation.verifiableCredential[0]) as VerifiableCredential)
-					: presentation.verifiableCredential?.[0];
-			if (firstCredential?.credentialStatus?.type === BitstringStatusListEntry) {
+		// Status is checked only when a credential carries a status entry. The plugin's StatusList2021 check throws
+		// on a credential without one (a 500, U-99); like credential verify, such a presentation gets the default check.
+		const statusCredentials = verificationOptions.verifyStatus ? credentialsWithStatus(presented) : [];
+		if (statusCredentials.length) {
+			// The plugin verifies each credential again. Given the compact JWT it checks the signed payload; given
+			// Studio's re-shaped object it compares that object to the JWT and fails ("Credential JSON does not match
+			// JWT payload") for a valid credential.
+			const forStatusCheck = {
+				...presentation,
+				verifiableCredential: (presented ?? []).map(compactJwtOf),
+			} as VerifiablePresentation;
+			if (statusCredentials[0].credentialStatus?.type === BitstringStatusListEntry) {
 				result = await agent.cheqdVerifyPresentationWithStatusList({
-					presentation: presentation as VerifiablePresentation,
+					presentation: forStatusCheck,
 					fetchList: true,
 					verificationArgs: {
 						...verificationOptions,
@@ -514,7 +552,7 @@ export class Veramo {
 				} as ICheqdVerifyPresentationWithStatusListArgs);
 			} else {
 				result = await agent.cheqdVerifyPresentation({
-					presentation: presentation as VerifiablePresentation,
+					presentation: forStatusCheck,
 					fetchList: true,
 					verificationArgs: {
 						...verificationOptions,
@@ -1263,4 +1301,30 @@ export class Veramo {
 			throw new Error(`Failed to retrieve credential from dataStore: ${error}`);
 		}
 	}
+}
+
+/** A credential as the W3C object Studio works with: a compact JWT is read into one. */
+function asCredentialObject(credential: unknown): VerifiableCredential | undefined {
+	if (typeof credential === 'string') {
+		try {
+			return new CheqdW3CVerifiableCredential(credential) as unknown as VerifiableCredential;
+		} catch {
+			return undefined;
+		}
+	}
+	return credential && typeof credential === 'object' ? (credential as VerifiableCredential) : undefined;
+}
+
+/** The credentials (W3C objects or compact JWTs) that carry a `credentialStatus`, in order. */
+export function credentialsWithStatus(credentials: unknown[] | undefined): VerifiableCredential[] {
+	return (credentials ?? [])
+		.map(asCredentialObject)
+		.filter((credential): credential is VerifiableCredential => !!credential?.credentialStatus);
+}
+
+/** The compact JWT of a JWT credential (`JwtProof2020`); any other credential unchanged. */
+export function compactJwtOf<T>(credential: T): T | string {
+	if (typeof credential === 'string') return credential;
+	const proof = (credential as { proof?: { type?: string; jwt?: unknown } } | undefined)?.proof;
+	return proof?.type === JWT_PROOF_TYPE && typeof proof.jwt === 'string' ? proof.jwt : credential;
 }

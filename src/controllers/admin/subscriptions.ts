@@ -24,12 +24,70 @@ import type {
 import { StatusCodes } from 'http-status-codes';
 import { check } from '../validator/index.js';
 import { SubscriptionService } from '../../services/admin/subscription.js';
+import { DeletedAccountRecordService } from '../../services/api/deleted-account-record.js';
 import { stripeService } from '../../services/admin/stripe.js';
 import type { UnsuccessfulResponseBody } from '../../types/shared.js';
 import { validate } from '../validator/decorator.js';
 import { MaxAllowedTrialPeriodDays } from '../../types/constants.js';
+import {
+	NO_STRIPE_CUSTOMER,
+	isMissingStripeCustomer,
+	lacksStripeCustomer,
+} from '../../services/admin/stripe-customer-link.js';
 
 dotenv.config();
+
+/** True when Stripe reports that the requested object does not exist. */
+function isStripeMissing(error: unknown): boolean {
+	const { code, statusCode } = (error ?? {}) as { code?: string; statusCode?: number };
+	return code === 'resource_missing' || statusCode === StatusCodes.NOT_FOUND;
+}
+
+/**
+ * Whether the customer may still have a free trial: one per customer. Not if their Stripe customer has ever had a
+ * subscription (a trial, Basic or Build, in any state), or if this email belonged to an account that was deleted.
+ */
+async function trialStillAvailable(stripe: Stripe, customer: { paymentProviderId?: string; email?: string }) {
+	if (customer.email && (await DeletedAccountRecordService.instance.hasPriorDeletedAccount(customer.email))) {
+		return false;
+	}
+	const earlier = await stripe.subscriptions.list({
+		customer: customer.paymentProviderId as string,
+		status: 'all',
+		limit: 1,
+	});
+	return earlier.data.length === 0;
+}
+
+/** True when a Stripe `customer` reference (an id, or an expanded object) is the caller's own Stripe customer. */
+function stripeObjectBelongsTo(
+	reference: string | Stripe.Customer | Stripe.DeletedCustomer | null | undefined,
+	customer: { paymentProviderId?: string } | undefined
+): boolean {
+	const owner = typeof reference === 'string' ? reference : reference?.id;
+	return Boolean(owner) && Boolean(customer?.paymentProviderId) && owner === customer?.paymentProviderId;
+}
+
+/** True when the Stripe subscription belongs to the caller's Stripe customer. */
+async function ownsSubscription(
+	stripe: Stripe,
+	customer: { paymentProviderId?: string } | undefined,
+	subscriptionId: string
+): Promise<boolean> {
+	if (!customer?.paymentProviderId || !subscriptionId) {
+		return false;
+	}
+	try {
+		const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+		return stripeObjectBelongsTo(subscription.customer, customer);
+	} catch (error) {
+		// Stripe answers an unknown id with an error: treat it exactly like a subscription that is not the caller's.
+		if (isStripeMissing(error)) {
+			return false;
+		}
+		throw error;
+	}
+}
 
 export function syncCustomer(target: any, key: string, descriptor: PropertyDescriptor | undefined) {
 	// save a reference to the original method this way we keep the values currently in the
@@ -187,6 +245,11 @@ export class SubscriptionController {
 			body.trialPeriodDays = MaxAllowedTrialPeriodDays;
 		}
 
+		if (lacksStripeCustomer(response.locals.customer)) {
+			return response
+				.status(StatusCodes.CONFLICT)
+				.json({ ...NO_STRIPE_CUSTOMER } satisfies SubscriptionCreateUnsuccessfulResponseBody);
+		}
 		try {
 			if (body.trialMode) {
 				return await this.startTrialForPlan(response, body);
@@ -194,6 +257,11 @@ export class SubscriptionController {
 				return await this.createCheckoutSession(response, body);
 			}
 		} catch (error) {
+			if (isMissingStripeCustomer(error)) {
+				return response
+					.status(StatusCodes.CONFLICT)
+					.json({ ...NO_STRIPE_CUSTOMER } satisfies SubscriptionCreateUnsuccessfulResponseBody);
+			}
 			return response.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
 				error: `Internal error: ${(error as Error)?.message || error}`,
 			} satisfies SubscriptionCreateUnsuccessfulResponseBody);
@@ -203,6 +271,8 @@ export class SubscriptionController {
 	async createCheckoutSession(response: Response, body: SubscriptionCreateRequestBody) {
 		const stripe = response.locals.stripe as Stripe;
 		const { price, quantity = 1, cancelURL, successURL, idempotencyKey, trialPeriodDays } = body;
+		// The free trial is offered once per customer, whichever plan it starts on
+		const trial = (await trialStillAvailable(stripe, response.locals.customer)) ? trialPeriodDays : undefined;
 
 		const session = await stripe.checkout.sessions.create(
 			{
@@ -212,7 +282,7 @@ export class SubscriptionController {
 				success_url: successURL,
 				cancel_url: cancelURL,
 				subscription_data: {
-					trial_period_days: trialPeriodDays,
+					trial_period_days: trial,
 				},
 			},
 			{ idempotencyKey }
@@ -237,6 +307,17 @@ export class SubscriptionController {
 
 	async startTrialForPlan(response: Response, body: SubscriptionCreateRequestBody): Promise<Response> {
 		const stripe = response.locals.stripe as Stripe;
+
+		if (await DeletedAccountRecordService.instance.hasPriorDeletedAccount(response.locals.customer.email)) {
+			return response.status(StatusCodes.FORBIDDEN).json({
+				error: 'This email previously had a cheqd Studio account. New free trials are not available for this email -- please choose a paid plan to continue.',
+			} satisfies SubscriptionCreateUnsuccessfulResponseBody);
+		}
+		if (!(await trialStillAvailable(stripe, response.locals.customer))) {
+			return response.status(StatusCodes.FORBIDDEN).json({
+				error: 'This account has already had its free trial. Please choose a paid plan to continue.',
+			} satisfies SubscriptionCreateUnsuccessfulResponseBody);
+		}
 
 		const { price, quantity = 1, trialPeriodDays } = body;
 		const subscriptionResponse = await stripe.subscriptions.create({
@@ -294,6 +375,11 @@ export class SubscriptionController {
 	async update(request: Request, response: Response) {
 		const stripe = response.locals.stripe as Stripe;
 		const { returnURL, isManagePlan, priceId } = request.body satisfies SubscriptionUpdateRequestBody;
+		if (lacksStripeCustomer(response.locals.customer)) {
+			return response
+				.status(StatusCodes.CONFLICT)
+				.json({ ...NO_STRIPE_CUSTOMER } satisfies SubscriptionUpdateUnsuccessfulResponseBody);
+		}
 		try {
 			// Get the subscription object from the DB
 			const subscription = await SubscriptionService.instance.findCurrent(response.locals.customer);
@@ -346,6 +432,11 @@ export class SubscriptionController {
 				sessionURL: session.url,
 			} satisfies SubscriptionUpdateResponseBody);
 		} catch (error) {
+			if (isMissingStripeCustomer(error)) {
+				return response
+					.status(StatusCodes.CONFLICT)
+					.json({ ...NO_STRIPE_CUSTOMER } satisfies SubscriptionUpdateUnsuccessfulResponseBody);
+			}
 			return response.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
 				error: `Internal error: ${(error as Error)?.message || error}`,
 			} satisfies SubscriptionUpdateUnsuccessfulResponseBody);
@@ -387,14 +478,18 @@ export class SubscriptionController {
 	@syncCustomer
 	public async list(request: Request, response: Response) {
 		const stripe = response.locals.stripe as Stripe;
-		const paymentProviderId = response.locals.customer.paymentProviderId;
+		const paymentProviderId = response.locals.customer?.paymentProviderId;
+		// Always scoped to the caller's own Stripe customer: without one there is nothing to list
+		if (!paymentProviderId) {
+			return response.status(StatusCodes.NOT_FOUND).json({
+				error: `Subscriptions were not found`,
+			} satisfies SubscriptionListUnsuccessfulResponseBody);
+		}
 		try {
 			// Get the subscriptions
-			const subscriptions = paymentProviderId
-				? await stripe.subscriptions.list({
-						customer: paymentProviderId as string,
-					})
-				: await stripe.subscriptions.list();
+			const subscriptions = await stripe.subscriptions.list({
+				customer: paymentProviderId as string,
+			});
 
 			if (subscriptions.lastResponse?.statusCode !== StatusCodes.OK) {
 				return response.status(StatusCodes.NOT_FOUND).json({
@@ -467,7 +562,7 @@ export class SubscriptionController {
 	 * @openapi
 	 *
 	 * /admin/subscription/cancel:
-	 *  post:
+	 *  delete:
 	 *    summary: Cancel a subscription
 	 *    description: Cancels an existing subscription
 	 *    tags: [Subscription]
@@ -499,10 +594,17 @@ export class SubscriptionController {
 		const { subscriptionId, idempotencyKey } = request.body satisfies SubscriptionCancelRequestBody;
 
 		try {
+			if (!(await ownsSubscription(stripe, response.locals.customer, subscriptionId as string))) {
+				return response.status(StatusCodes.NOT_FOUND).json({
+					error: `Subscription was not found`,
+				} satisfies SubscriptionCancelUnsuccessfulResponseBody);
+			}
 			// Cancel the subscription
-			const subscription = await stripe.subscriptions.cancel(subscriptionId as string, {
-				idempotencyKey: idempotencyKey,
-			});
+			const subscription = await SubscriptionService.instance.cancel(
+				stripe,
+				subscriptionId as string,
+				idempotencyKey
+			);
 
 			// Check if the subscription was cancelled
 			if (subscription.lastResponse?.statusCode !== StatusCodes.OK) {
@@ -555,6 +657,11 @@ export class SubscriptionController {
 		const stripe = response.locals.stripe as Stripe;
 		const { subscriptionId, idempotencyKey } = request.body satisfies SubscriptionResumeRequestBody;
 		try {
+			if (!(await ownsSubscription(stripe, response.locals.customer, subscriptionId as string))) {
+				return response.status(StatusCodes.NOT_FOUND).json({
+					error: `Subscription was not found`,
+				} satisfies SubscriptionResumeUnsuccessfulResponseBody);
+			}
 			// Resume the subscription
 			const subscription = await stripe.subscriptions.resume(subscriptionId as string, {
 				idempotencyKey: idempotencyKey,
@@ -614,8 +721,22 @@ export class SubscriptionController {
 			? request.params.id[0]
 			: (request.params.id as string);
 		try {
-			// retrieve the checkout session
-			const checkoutSession = await stripe.checkout.sessions.retrieve(checkoutSessionId);
+			// retrieve the checkout session. An unknown id answers exactly like another customer's session.
+			const checkoutSession = await stripe.checkout.sessions
+				.retrieve(checkoutSessionId)
+				.catch((error: unknown) => {
+					if (isStripeMissing(error)) {
+						return null;
+					}
+					throw error;
+				});
+
+			// Only the Stripe customer that opened the session may read it.
+			if (!checkoutSession || !stripeObjectBelongsTo(checkoutSession.customer, response.locals.customer)) {
+				return response.status(StatusCodes.NOT_FOUND).json({
+					error: `Checkout session not found`,
+				} satisfies CheckoutSessionGetUnsuccessfulResponseBody);
+			}
 
 			// Check if the subscription was resumed
 			if (checkoutSession.lastResponse?.statusCode !== StatusCodes.OK) {

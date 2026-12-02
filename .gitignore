@@ -189,6 +189,8 @@ web_modules/
 
 # Output of 'npm pack'
 *.tgz
+!vendor/credo/*.tgz
+!vendor/agent-toolkit/*.tgz
 
 # Yarn Integrity file
 .yarn-integrity
@@ -479,3 +481,9 @@ cython_debug/
 *.tar
 *.prod
 *.local
+
+# Private keys and certificates must never be committed
+*.pem
+*.key
+*.p12
+*.pfx
