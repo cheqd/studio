@@ -162,6 +162,10 @@ What a relying party using `@kya-os/mcp` (checked with 1.23.0) has to configure:
 - its own check of who is calling. `holderBinding` covers did:key subjects only, so for a did:cheqd agent the library
   accepts the credential from anyone who holds it. `tests/unit/agent/kya-os-delegation.test.ts` shows the check.
 
+The toolkit's ledger-anchored check (`createLedgerAnchoredStatusListResolver`) does not read these lists: it expects the
+envelope `/credential-status` writes. At 1f59549 it also refuses any list that has been updated once, so it cannot stand
+in for the proof-checked path.
+
 Studio never issues a re-delegation. Whether the agent may re-delegate is the relying party's decision
 (`maxChainLength`).
 

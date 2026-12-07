@@ -1,0 +1,353 @@
+{
+	"audience": "did:web:merchant.example",
+	"issuerPublicJwk": {
+		"crv": "P-256",
+		"kty": "EC",
+		"x": "9QZeL-gOlu_lex6c5nMY7PmW-niSTvRLxNTml-H7kCw",
+		"y": "pqGkak3u1RHNmJGslMK1tOT1LOxEbvKiaOnt_axxlF8"
+	},
+	"agentKeys": [
+		{
+			"crv": "P-256",
+			"kty": "EC",
+			"x": "gkihRsG6Gd9IQnvuDfYrsAaiIzA4PHdsY_Oh-8iuA_4",
+			"y": "jOTC_qYcDWPBQqPtMMpOUj8bYq3ZCw_s_T6jwGSHIzU"
+		},
+		{
+			"kty": "OKP",
+			"crv": "Ed25519",
+			"x": "ptRwdxQuk4nBvg3TKWWZ-Wcpohj5w-UHaKsoKZ5d8U8"
+		}
+	],
+	"status": {
+		"uri": "https://resolver.cheqd.net/1.0/identifiers/did:cheqd:testnet:a4dc2c19-7a7d-4ee0-b90c-58d4e63158e1?resourceName=agent-authority-fdc2e12f&resourceType=TokenStatusList",
+		"idx": 0
+	},
+	"vectors": [
+		{
+			"label": "within every limit",
+			"now": 1796667330,
+			"nonce": "n-1",
+			"presentation": "eyJ0eXAiOiJkYytzZC1qd3QiLCJraWQiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEja2V5LTEiLCJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEiLCJzdWIiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNjFiNWVhYS03ZTJiLTQ0NjItOTY5Yy1jMmZkM2NjYjAxZTIiLCJ2Y3QiOiJtYW5kYXRlLnBheW1lbnQub3Blbi4xIiwiY29uc3RyYWludHMiOlt7InR5cGUiOiJwYXltZW50LmFtb3VudF9yYW5nZSIsImN1cnJlbmN5IjoiVVNEIiwibWF4Ijo1MDAwfSx7InR5cGUiOiJwYXltZW50LmJ1ZGdldCIsImN1cnJlbmN5IjoiVVNEIiwibWF4IjoxMDB9LHsidHlwZSI6InBheW1lbnQuYWxsb3dlZF9wYXllZXMiLCJhbGxvd2VkIjpbeyJpZCI6Im0xIiwibmFtZSI6IkV4YW1wbGUgU2hvcCJ9XX0seyJ0eXBlIjoicGF5bWVudC5hZ2VudF9yZWN1cnJlbmNlIiwiZnJlcXVlbmN5IjoiT05fREVNQU5EIiwibWF4X29jY3VycmVuY2VzIjo0fV0sImNuZiI6eyJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJna2loUnNHNkdkOUlRbnZ1RGZZcnNBYWlJekE0UEhkc1lfT2gtOGl1QV80IiwieSI6ImpPVENfcVljRFdQQlFxUHRNTXBPVWo4YllxM1pDd19zX1Q2andHU0hJelUifX0sImlhdCI6MTc5NjY2NzMyOCwiZXhwIjoxNzk2NzUzNzE5LCJzdGF0dXMiOnsic3RhdHVzX2xpc3QiOnsiaWR4IjowLCJ1cmkiOiJodHRwczovL3Jlc29sdmVyLmNoZXFkLm5ldC8xLjAvaWRlbnRpZmllcnMvZGlkOmNoZXFkOnRlc3RuZXQ6YTRkYzJjMTktN2E3ZC00ZWUwLWI5MGMtNThkNGU2MzE1OGUxP3Jlc291cmNlTmFtZT1hZ2VudC1hdXRob3JpdHktZmRjMmUxMmYmcmVzb3VyY2VUeXBlPVRva2VuU3RhdHVzTGlzdCJ9fX0.Fdd4758urMrqV-9sQuxOVkRJvURHDJYTY1Lyhz4mdpyCnBqa4Q4nGMMP0TjH-4WUulIUt-M_gdVcsVf4qnL6BQ~eyJ0eXAiOiJrYitqd3QiLCJhbGciOiJFUzI1NiJ9.eyJpYXQiOjE3OTY2NjczMzAsImF1ZCI6ImRpZDp3ZWI6bWVyY2hhbnQuZXhhbXBsZSIsIm5vbmNlIjoibi0xIiwidHJhbnNhY3Rpb25fZGF0YSI6WyJLTm5QUUZLVEFpR3JPY3NUNGdHRlhmQnEwdWk5VE9JTERveVJSck9xV3RJIl0sInNkX2hhc2giOiJEYm5DNnBmcHExb0UyQjR5NzVuR0NQUTNENTZnWDJOV2l6LUxCSWo3RHJnIn0.icdc2sG8EoIRlE9BQ1IwR_Sb9rQ40xR4tZm-LnRSfK5A4Nd_lxsYl8Cn3Vi70_R5Vaptmf0Vjmg7lTvhO42E1w",
+			"closedMandate": {
+				"vct": "mandate.payment.1",
+				"transaction_id": "tx-1",
+				"payee": {
+					"id": "m1",
+					"name": "Example Shop"
+				},
+				"payment_amount": {
+					"amount": 5000,
+					"currency": "USD"
+				},
+				"payment_instrument": {
+					"id": "card-1",
+					"type": "card"
+				}
+			},
+			"reasons": []
+		},
+		{
+			"label": "replayed nonce",
+			"now": 1796667330,
+			"nonce": "n-1",
+			"presentation": "eyJ0eXAiOiJkYytzZC1qd3QiLCJraWQiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEja2V5LTEiLCJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEiLCJzdWIiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNjFiNWVhYS03ZTJiLTQ0NjItOTY5Yy1jMmZkM2NjYjAxZTIiLCJ2Y3QiOiJtYW5kYXRlLnBheW1lbnQub3Blbi4xIiwiY29uc3RyYWludHMiOlt7InR5cGUiOiJwYXltZW50LmFtb3VudF9yYW5nZSIsImN1cnJlbmN5IjoiVVNEIiwibWF4Ijo1MDAwfSx7InR5cGUiOiJwYXltZW50LmJ1ZGdldCIsImN1cnJlbmN5IjoiVVNEIiwibWF4IjoxMDB9LHsidHlwZSI6InBheW1lbnQuYWxsb3dlZF9wYXllZXMiLCJhbGxvd2VkIjpbeyJpZCI6Im0xIiwibmFtZSI6IkV4YW1wbGUgU2hvcCJ9XX0seyJ0eXBlIjoicGF5bWVudC5hZ2VudF9yZWN1cnJlbmNlIiwiZnJlcXVlbmN5IjoiT05fREVNQU5EIiwibWF4X29jY3VycmVuY2VzIjo0fV0sImNuZiI6eyJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJna2loUnNHNkdkOUlRbnZ1RGZZcnNBYWlJekE0UEhkc1lfT2gtOGl1QV80IiwieSI6ImpPVENfcVljRFdQQlFxUHRNTXBPVWo4YllxM1pDd19zX1Q2andHU0hJelUifX0sImlhdCI6MTc5NjY2NzMyOCwiZXhwIjoxNzk2NzUzNzE5LCJzdGF0dXMiOnsic3RhdHVzX2xpc3QiOnsiaWR4IjowLCJ1cmkiOiJodHRwczovL3Jlc29sdmVyLmNoZXFkLm5ldC8xLjAvaWRlbnRpZmllcnMvZGlkOmNoZXFkOnRlc3RuZXQ6YTRkYzJjMTktN2E3ZC00ZWUwLWI5MGMtNThkNGU2MzE1OGUxP3Jlc291cmNlTmFtZT1hZ2VudC1hdXRob3JpdHktZmRjMmUxMmYmcmVzb3VyY2VUeXBlPVRva2VuU3RhdHVzTGlzdCJ9fX0.Fdd4758urMrqV-9sQuxOVkRJvURHDJYTY1Lyhz4mdpyCnBqa4Q4nGMMP0TjH-4WUulIUt-M_gdVcsVf4qnL6BQ~eyJ0eXAiOiJrYitqd3QiLCJhbGciOiJFUzI1NiJ9.eyJpYXQiOjE3OTY2NjczMzAsImF1ZCI6ImRpZDp3ZWI6bWVyY2hhbnQuZXhhbXBsZSIsIm5vbmNlIjoibi0xIiwidHJhbnNhY3Rpb25fZGF0YSI6WyJwRC1JcDIzZGdqQjZKVVFYc3JIVE5TR0dIY2NKcl9XR0cybS1ZdVA1QWFNIl0sInNkX2hhc2giOiJEYm5DNnBmcHExb0UyQjR5NzVuR0NQUTNENTZnWDJOV2l6LUxCSWo3RHJnIn0.3RyYhPVxUxAcnJbbympAfJsfRnSbRgDHBjy7UKyhO3j-OkCcJrYhW1CWZIWgCi1o_uLr08fZTmMkCtZwiAuEmw",
+			"closedMandate": {
+				"vct": "mandate.payment.1",
+				"transaction_id": "tx-1",
+				"payee": {
+					"id": "m1",
+					"name": "Example Shop"
+				},
+				"payment_amount": {
+					"amount": 100,
+					"currency": "USD"
+				},
+				"payment_instrument": {
+					"id": "card-1",
+					"type": "card"
+				}
+			},
+			"reasons": ["nonce_already_used"]
+		},
+		{
+			"label": "no transaction_data",
+			"now": 1796667331,
+			"nonce": "n-2",
+			"presentation": "eyJ0eXAiOiJkYytzZC1qd3QiLCJraWQiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEja2V5LTEiLCJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEiLCJzdWIiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNjFiNWVhYS03ZTJiLTQ0NjItOTY5Yy1jMmZkM2NjYjAxZTIiLCJ2Y3QiOiJtYW5kYXRlLnBheW1lbnQub3Blbi4xIiwiY29uc3RyYWludHMiOlt7InR5cGUiOiJwYXltZW50LmFtb3VudF9yYW5nZSIsImN1cnJlbmN5IjoiVVNEIiwibWF4Ijo1MDAwfSx7InR5cGUiOiJwYXltZW50LmJ1ZGdldCIsImN1cnJlbmN5IjoiVVNEIiwibWF4IjoxMDB9LHsidHlwZSI6InBheW1lbnQuYWxsb3dlZF9wYXllZXMiLCJhbGxvd2VkIjpbeyJpZCI6Im0xIiwibmFtZSI6IkV4YW1wbGUgU2hvcCJ9XX0seyJ0eXBlIjoicGF5bWVudC5hZ2VudF9yZWN1cnJlbmNlIiwiZnJlcXVlbmN5IjoiT05fREVNQU5EIiwibWF4X29jY3VycmVuY2VzIjo0fV0sImNuZiI6eyJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJna2loUnNHNkdkOUlRbnZ1RGZZcnNBYWlJekE0UEhkc1lfT2gtOGl1QV80IiwieSI6ImpPVENfcVljRFdQQlFxUHRNTXBPVWo4YllxM1pDd19zX1Q2andHU0hJelUifX0sImlhdCI6MTc5NjY2NzMyOCwiZXhwIjoxNzk2NzUzNzE5LCJzdGF0dXMiOnsic3RhdHVzX2xpc3QiOnsiaWR4IjowLCJ1cmkiOiJodHRwczovL3Jlc29sdmVyLmNoZXFkLm5ldC8xLjAvaWRlbnRpZmllcnMvZGlkOmNoZXFkOnRlc3RuZXQ6YTRkYzJjMTktN2E3ZC00ZWUwLWI5MGMtNThkNGU2MzE1OGUxP3Jlc291cmNlTmFtZT1hZ2VudC1hdXRob3JpdHktZmRjMmUxMmYmcmVzb3VyY2VUeXBlPVRva2VuU3RhdHVzTGlzdCJ9fX0.Fdd4758urMrqV-9sQuxOVkRJvURHDJYTY1Lyhz4mdpyCnBqa4Q4nGMMP0TjH-4WUulIUt-M_gdVcsVf4qnL6BQ~eyJ0eXAiOiJrYitqd3QiLCJhbGciOiJFUzI1NiJ9.eyJpYXQiOjE3OTY2NjczMzEsImF1ZCI6ImRpZDp3ZWI6bWVyY2hhbnQuZXhhbXBsZSIsIm5vbmNlIjoibi0yIiwic2RfaGFzaCI6IkRibkM2cGZwcTFvRTJCNHk3NW5HQ1BRM0Q1NmdYMk5XaXotTEJJajdEcmcifQ.wNrbRP0E1LpELOXvQLxyjm_18vKzMWTb41LzAT5L-fkoymyRi-FPJgvf5F-vfKOQ3ixj2PN3QOMlYdueTlKQBw",
+			"closedMandate": {
+				"vct": "mandate.payment.1",
+				"transaction_id": "tx-1",
+				"payee": {
+					"id": "m1",
+					"name": "Example Shop"
+				},
+				"payment_amount": {
+					"amount": 100,
+					"currency": "USD"
+				},
+				"payment_instrument": {
+					"id": "card-1",
+					"type": "card"
+				}
+			},
+			"reasons": ["transaction_data_required"]
+		},
+		{
+			"label": "bound to another transaction",
+			"now": 1796667331,
+			"nonce": "n-3",
+			"presentation": "eyJ0eXAiOiJkYytzZC1qd3QiLCJraWQiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEja2V5LTEiLCJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEiLCJzdWIiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNjFiNWVhYS03ZTJiLTQ0NjItOTY5Yy1jMmZkM2NjYjAxZTIiLCJ2Y3QiOiJtYW5kYXRlLnBheW1lbnQub3Blbi4xIiwiY29uc3RyYWludHMiOlt7InR5cGUiOiJwYXltZW50LmFtb3VudF9yYW5nZSIsImN1cnJlbmN5IjoiVVNEIiwibWF4Ijo1MDAwfSx7InR5cGUiOiJwYXltZW50LmJ1ZGdldCIsImN1cnJlbmN5IjoiVVNEIiwibWF4IjoxMDB9LHsidHlwZSI6InBheW1lbnQuYWxsb3dlZF9wYXllZXMiLCJhbGxvd2VkIjpbeyJpZCI6Im0xIiwibmFtZSI6IkV4YW1wbGUgU2hvcCJ9XX0seyJ0eXBlIjoicGF5bWVudC5hZ2VudF9yZWN1cnJlbmNlIiwiZnJlcXVlbmN5IjoiT05fREVNQU5EIiwibWF4X29jY3VycmVuY2VzIjo0fV0sImNuZiI6eyJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJna2loUnNHNkdkOUlRbnZ1RGZZcnNBYWlJekE0UEhkc1lfT2gtOGl1QV80IiwieSI6ImpPVENfcVljRFdQQlFxUHRNTXBPVWo4YllxM1pDd19zX1Q2andHU0hJelUifX0sImlhdCI6MTc5NjY2NzMyOCwiZXhwIjoxNzk2NzUzNzE5LCJzdGF0dXMiOnsic3RhdHVzX2xpc3QiOnsiaWR4IjowLCJ1cmkiOiJodHRwczovL3Jlc29sdmVyLmNoZXFkLm5ldC8xLjAvaWRlbnRpZmllcnMvZGlkOmNoZXFkOnRlc3RuZXQ6YTRkYzJjMTktN2E3ZC00ZWUwLWI5MGMtNThkNGU2MzE1OGUxP3Jlc291cmNlTmFtZT1hZ2VudC1hdXRob3JpdHktZmRjMmUxMmYmcmVzb3VyY2VUeXBlPVRva2VuU3RhdHVzTGlzdCJ9fX0.Fdd4758urMrqV-9sQuxOVkRJvURHDJYTY1Lyhz4mdpyCnBqa4Q4nGMMP0TjH-4WUulIUt-M_gdVcsVf4qnL6BQ~eyJ0eXAiOiJrYitqd3QiLCJhbGciOiJFUzI1NiJ9.eyJpYXQiOjE3OTY2NjczMzEsImF1ZCI6ImRpZDp3ZWI6bWVyY2hhbnQuZXhhbXBsZSIsIm5vbmNlIjoibi0zIiwidHJhbnNhY3Rpb25fZGF0YSI6WyJoVXNEVUxTTmRfal9wTUV0NWJWWEV5ZDV2cEF4SW5pT05zYXJBVlNCdmhrIl0sInNkX2hhc2giOiJEYm5DNnBmcHExb0UyQjR5NzVuR0NQUTNENTZnWDJOV2l6LUxCSWo3RHJnIn0.GSgK7ZhX0iaAvBKTp3g_BL6vLgXPk4cEJHtGeic0uJMEoexscdXrBJ-ckrCkvXt793IodG3A-goHLTy-87bQtQ",
+			"closedMandate": {
+				"vct": "mandate.payment.1",
+				"transaction_id": "tx-1",
+				"payee": {
+					"id": "m1",
+					"name": "Example Shop"
+				},
+				"payment_amount": {
+					"amount": 100,
+					"currency": "USD"
+				},
+				"payment_instrument": {
+					"id": "card-1",
+					"type": "card"
+				}
+			},
+			"reasons": ["closed_mandate_not_bound_by_kb_jwt"]
+		},
+		{
+			"label": "over the cap",
+			"now": 1796667331,
+			"nonce": "n-4",
+			"presentation": "eyJ0eXAiOiJkYytzZC1qd3QiLCJraWQiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEja2V5LTEiLCJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEiLCJzdWIiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNjFiNWVhYS03ZTJiLTQ0NjItOTY5Yy1jMmZkM2NjYjAxZTIiLCJ2Y3QiOiJtYW5kYXRlLnBheW1lbnQub3Blbi4xIiwiY29uc3RyYWludHMiOlt7InR5cGUiOiJwYXltZW50LmFtb3VudF9yYW5nZSIsImN1cnJlbmN5IjoiVVNEIiwibWF4Ijo1MDAwfSx7InR5cGUiOiJwYXltZW50LmJ1ZGdldCIsImN1cnJlbmN5IjoiVVNEIiwibWF4IjoxMDB9LHsidHlwZSI6InBheW1lbnQuYWxsb3dlZF9wYXllZXMiLCJhbGxvd2VkIjpbeyJpZCI6Im0xIiwibmFtZSI6IkV4YW1wbGUgU2hvcCJ9XX0seyJ0eXBlIjoicGF5bWVudC5hZ2VudF9yZWN1cnJlbmNlIiwiZnJlcXVlbmN5IjoiT05fREVNQU5EIiwibWF4X29jY3VycmVuY2VzIjo0fV0sImNuZiI6eyJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJna2loUnNHNkdkOUlRbnZ1RGZZcnNBYWlJekE0UEhkc1lfT2gtOGl1QV80IiwieSI6ImpPVENfcVljRFdQQlFxUHRNTXBPVWo4YllxM1pDd19zX1Q2andHU0hJelUifX0sImlhdCI6MTc5NjY2NzMyOCwiZXhwIjoxNzk2NzUzNzE5LCJzdGF0dXMiOnsic3RhdHVzX2xpc3QiOnsiaWR4IjowLCJ1cmkiOiJodHRwczovL3Jlc29sdmVyLmNoZXFkLm5ldC8xLjAvaWRlbnRpZmllcnMvZGlkOmNoZXFkOnRlc3RuZXQ6YTRkYzJjMTktN2E3ZC00ZWUwLWI5MGMtNThkNGU2MzE1OGUxP3Jlc291cmNlTmFtZT1hZ2VudC1hdXRob3JpdHktZmRjMmUxMmYmcmVzb3VyY2VUeXBlPVRva2VuU3RhdHVzTGlzdCJ9fX0.Fdd4758urMrqV-9sQuxOVkRJvURHDJYTY1Lyhz4mdpyCnBqa4Q4nGMMP0TjH-4WUulIUt-M_gdVcsVf4qnL6BQ~eyJ0eXAiOiJrYitqd3QiLCJhbGciOiJFUzI1NiJ9.eyJpYXQiOjE3OTY2NjczMzEsImF1ZCI6ImRpZDp3ZWI6bWVyY2hhbnQuZXhhbXBsZSIsIm5vbmNlIjoibi00IiwidHJhbnNhY3Rpb25fZGF0YSI6WyJyNEVTc0lXMXJUWmxDTVlscmlTMmVyd1Q4VWM4bFBtT1Y1ZzIxazdTSEVBIl0sInNkX2hhc2giOiJEYm5DNnBmcHExb0UyQjR5NzVuR0NQUTNENTZnWDJOV2l6LUxCSWo3RHJnIn0.XCM1FbcUYX_jclc62QolZd1FO2YSHwfPImfqQLyBuceBfbjxsH78DbgEnK3HkFWO6BeWN2oR6twlTzhi8TX3-Q",
+			"closedMandate": {
+				"vct": "mandate.payment.1",
+				"transaction_id": "tx-1",
+				"payee": {
+					"id": "m1",
+					"name": "Example Shop"
+				},
+				"payment_amount": {
+					"amount": 5001,
+					"currency": "USD"
+				},
+				"payment_instrument": {
+					"id": "card-1",
+					"type": "card"
+				}
+			},
+			"reasons": [
+				"Amount 5001 exceeds maximum 5000",
+				"Cumulative spend 10001 exceeds budget limit 10000 (past spend: 5000)"
+			]
+		},
+		{
+			"label": "another payee",
+			"now": 1796667331,
+			"nonce": "n-5",
+			"presentation": "eyJ0eXAiOiJkYytzZC1qd3QiLCJraWQiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEja2V5LTEiLCJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEiLCJzdWIiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNjFiNWVhYS03ZTJiLTQ0NjItOTY5Yy1jMmZkM2NjYjAxZTIiLCJ2Y3QiOiJtYW5kYXRlLnBheW1lbnQub3Blbi4xIiwiY29uc3RyYWludHMiOlt7InR5cGUiOiJwYXltZW50LmFtb3VudF9yYW5nZSIsImN1cnJlbmN5IjoiVVNEIiwibWF4Ijo1MDAwfSx7InR5cGUiOiJwYXltZW50LmJ1ZGdldCIsImN1cnJlbmN5IjoiVVNEIiwibWF4IjoxMDB9LHsidHlwZSI6InBheW1lbnQuYWxsb3dlZF9wYXllZXMiLCJhbGxvd2VkIjpbeyJpZCI6Im0xIiwibmFtZSI6IkV4YW1wbGUgU2hvcCJ9XX0seyJ0eXBlIjoicGF5bWVudC5hZ2VudF9yZWN1cnJlbmNlIiwiZnJlcXVlbmN5IjoiT05fREVNQU5EIiwibWF4X29jY3VycmVuY2VzIjo0fV0sImNuZiI6eyJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJna2loUnNHNkdkOUlRbnZ1RGZZcnNBYWlJekE0UEhkc1lfT2gtOGl1QV80IiwieSI6ImpPVENfcVljRFdQQlFxUHRNTXBPVWo4YllxM1pDd19zX1Q2andHU0hJelUifX0sImlhdCI6MTc5NjY2NzMyOCwiZXhwIjoxNzk2NzUzNzE5LCJzdGF0dXMiOnsic3RhdHVzX2xpc3QiOnsiaWR4IjowLCJ1cmkiOiJodHRwczovL3Jlc29sdmVyLmNoZXFkLm5ldC8xLjAvaWRlbnRpZmllcnMvZGlkOmNoZXFkOnRlc3RuZXQ6YTRkYzJjMTktN2E3ZC00ZWUwLWI5MGMtNThkNGU2MzE1OGUxP3Jlc291cmNlTmFtZT1hZ2VudC1hdXRob3JpdHktZmRjMmUxMmYmcmVzb3VyY2VUeXBlPVRva2VuU3RhdHVzTGlzdCJ9fX0.Fdd4758urMrqV-9sQuxOVkRJvURHDJYTY1Lyhz4mdpyCnBqa4Q4nGMMP0TjH-4WUulIUt-M_gdVcsVf4qnL6BQ~eyJ0eXAiOiJrYitqd3QiLCJhbGciOiJFUzI1NiJ9.eyJpYXQiOjE3OTY2NjczMzEsImF1ZCI6ImRpZDp3ZWI6bWVyY2hhbnQuZXhhbXBsZSIsIm5vbmNlIjoibi01IiwidHJhbnNhY3Rpb25fZGF0YSI6WyJZTTY3bTR6TTJrRUd2NW9aMGYxSW5ybnhSbWZYVzZsZkphWHlLdHgtVHVFIl0sInNkX2hhc2giOiJEYm5DNnBmcHExb0UyQjR5NzVuR0NQUTNENTZnWDJOV2l6LUxCSWo3RHJnIn0.RTTcU_gL2QxWu6hwhXDtMkvuT_OJIwogjhcXe_cWRElbKEscSP0ibUkE-yysHdJNvx7F8S1p1Cm0NwLPg3Z_JA",
+			"closedMandate": {
+				"vct": "mandate.payment.1",
+				"transaction_id": "tx-1",
+				"payee": {
+					"id": "m2",
+					"name": "Other"
+				},
+				"payment_amount": {
+					"amount": 1,
+					"currency": "USD"
+				},
+				"payment_instrument": {
+					"id": "card-1",
+					"type": "card"
+				}
+			},
+			"reasons": ["Payee Other not in allowed list"]
+		},
+		{
+			"label": "together 1",
+			"now": 1796667331,
+			"nonce": "n-6",
+			"presentation": "eyJ0eXAiOiJkYytzZC1qd3QiLCJraWQiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEja2V5LTEiLCJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEiLCJzdWIiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNjFiNWVhYS03ZTJiLTQ0NjItOTY5Yy1jMmZkM2NjYjAxZTIiLCJ2Y3QiOiJtYW5kYXRlLnBheW1lbnQub3Blbi4xIiwiY29uc3RyYWludHMiOlt7InR5cGUiOiJwYXltZW50LmFtb3VudF9yYW5nZSIsImN1cnJlbmN5IjoiVVNEIiwibWF4Ijo1MDAwfSx7InR5cGUiOiJwYXltZW50LmJ1ZGdldCIsImN1cnJlbmN5IjoiVVNEIiwibWF4IjoxMDB9LHsidHlwZSI6InBheW1lbnQuYWxsb3dlZF9wYXllZXMiLCJhbGxvd2VkIjpbeyJpZCI6Im0xIiwibmFtZSI6IkV4YW1wbGUgU2hvcCJ9XX0seyJ0eXBlIjoicGF5bWVudC5hZ2VudF9yZWN1cnJlbmNlIiwiZnJlcXVlbmN5IjoiT05fREVNQU5EIiwibWF4X29jY3VycmVuY2VzIjo0fV0sImNuZiI6eyJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJna2loUnNHNkdkOUlRbnZ1RGZZcnNBYWlJekE0UEhkc1lfT2gtOGl1QV80IiwieSI6ImpPVENfcVljRFdQQlFxUHRNTXBPVWo4YllxM1pDd19zX1Q2andHU0hJelUifX0sImlhdCI6MTc5NjY2NzMyOCwiZXhwIjoxNzk2NzUzNzE5LCJzdGF0dXMiOnsic3RhdHVzX2xpc3QiOnsiaWR4IjowLCJ1cmkiOiJodHRwczovL3Jlc29sdmVyLmNoZXFkLm5ldC8xLjAvaWRlbnRpZmllcnMvZGlkOmNoZXFkOnRlc3RuZXQ6YTRkYzJjMTktN2E3ZC00ZWUwLWI5MGMtNThkNGU2MzE1OGUxP3Jlc291cmNlTmFtZT1hZ2VudC1hdXRob3JpdHktZmRjMmUxMmYmcmVzb3VyY2VUeXBlPVRva2VuU3RhdHVzTGlzdCJ9fX0.Fdd4758urMrqV-9sQuxOVkRJvURHDJYTY1Lyhz4mdpyCnBqa4Q4nGMMP0TjH-4WUulIUt-M_gdVcsVf4qnL6BQ~eyJ0eXAiOiJrYitqd3QiLCJhbGciOiJFUzI1NiJ9.eyJpYXQiOjE3OTY2NjczMzEsImF1ZCI6ImRpZDp3ZWI6bWVyY2hhbnQuZXhhbXBsZSIsIm5vbmNlIjoibi02IiwidHJhbnNhY3Rpb25fZGF0YSI6WyJGSTRfUUNMTkVOU2NfV3lpajV0MDljbjloQ25GTDhpbVluNTVYaG1uN0VjIl0sInNkX2hhc2giOiJEYm5DNnBmcHExb0UyQjR5NzVuR0NQUTNENTZnWDJOV2l6LUxCSWo3RHJnIn0.NKqKggS5fX2wGQFltIKgMEf8bKnGlWdECE-NtBjv3gi5crkeLLdjQMqMELGUvcjUCT7fbRnsJCWFmUXMZbsjow",
+			"closedMandate": {
+				"vct": "mandate.payment.1",
+				"transaction_id": "tx-1",
+				"payee": {
+					"id": "m1",
+					"name": "Example Shop"
+				},
+				"payment_amount": {
+					"amount": 2500,
+					"currency": "USD"
+				},
+				"payment_instrument": {
+					"id": "card-1",
+					"type": "card"
+				}
+			},
+			"reasons": []
+		},
+		{
+			"label": "together 3",
+			"now": 1796667331,
+			"nonce": "n-8",
+			"presentation": "eyJ0eXAiOiJkYytzZC1qd3QiLCJraWQiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEja2V5LTEiLCJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEiLCJzdWIiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNjFiNWVhYS03ZTJiLTQ0NjItOTY5Yy1jMmZkM2NjYjAxZTIiLCJ2Y3QiOiJtYW5kYXRlLnBheW1lbnQub3Blbi4xIiwiY29uc3RyYWludHMiOlt7InR5cGUiOiJwYXltZW50LmFtb3VudF9yYW5nZSIsImN1cnJlbmN5IjoiVVNEIiwibWF4Ijo1MDAwfSx7InR5cGUiOiJwYXltZW50LmJ1ZGdldCIsImN1cnJlbmN5IjoiVVNEIiwibWF4IjoxMDB9LHsidHlwZSI6InBheW1lbnQuYWxsb3dlZF9wYXllZXMiLCJhbGxvd2VkIjpbeyJpZCI6Im0xIiwibmFtZSI6IkV4YW1wbGUgU2hvcCJ9XX0seyJ0eXBlIjoicGF5bWVudC5hZ2VudF9yZWN1cnJlbmNlIiwiZnJlcXVlbmN5IjoiT05fREVNQU5EIiwibWF4X29jY3VycmVuY2VzIjo0fV0sImNuZiI6eyJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJna2loUnNHNkdkOUlRbnZ1RGZZcnNBYWlJekE0UEhkc1lfT2gtOGl1QV80IiwieSI6ImpPVENfcVljRFdQQlFxUHRNTXBPVWo4YllxM1pDd19zX1Q2andHU0hJelUifX0sImlhdCI6MTc5NjY2NzMyOCwiZXhwIjoxNzk2NzUzNzE5LCJzdGF0dXMiOnsic3RhdHVzX2xpc3QiOnsiaWR4IjowLCJ1cmkiOiJodHRwczovL3Jlc29sdmVyLmNoZXFkLm5ldC8xLjAvaWRlbnRpZmllcnMvZGlkOmNoZXFkOnRlc3RuZXQ6YTRkYzJjMTktN2E3ZC00ZWUwLWI5MGMtNThkNGU2MzE1OGUxP3Jlc291cmNlTmFtZT1hZ2VudC1hdXRob3JpdHktZmRjMmUxMmYmcmVzb3VyY2VUeXBlPVRva2VuU3RhdHVzTGlzdCJ9fX0.Fdd4758urMrqV-9sQuxOVkRJvURHDJYTY1Lyhz4mdpyCnBqa4Q4nGMMP0TjH-4WUulIUt-M_gdVcsVf4qnL6BQ~eyJ0eXAiOiJrYitqd3QiLCJhbGciOiJFUzI1NiJ9.eyJpYXQiOjE3OTY2NjczMzEsImF1ZCI6ImRpZDp3ZWI6bWVyY2hhbnQuZXhhbXBsZSIsIm5vbmNlIjoibi04IiwidHJhbnNhY3Rpb25fZGF0YSI6WyJGSTRfUUNMTkVOU2NfV3lpajV0MDljbjloQ25GTDhpbVluNTVYaG1uN0VjIl0sInNkX2hhc2giOiJEYm5DNnBmcHExb0UyQjR5NzVuR0NQUTNENTZnWDJOV2l6LUxCSWo3RHJnIn0.7LyV9Tb6WcYvzBK_TXCiLYDCPdJG-hWwmU_SRE868ulgGxe18llB3mwHRXgTglINdH_UbAOQz7qhIxBuXX2-Ug",
+			"closedMandate": {
+				"vct": "mandate.payment.1",
+				"transaction_id": "tx-1",
+				"payee": {
+					"id": "m1",
+					"name": "Example Shop"
+				},
+				"payment_amount": {
+					"amount": 2500,
+					"currency": "USD"
+				},
+				"payment_instrument": {
+					"id": "card-1",
+					"type": "card"
+				}
+			},
+			"reasons": []
+		},
+		{
+			"label": "together 2",
+			"now": 1796667331,
+			"nonce": "n-7",
+			"presentation": "eyJ0eXAiOiJkYytzZC1qd3QiLCJraWQiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEja2V5LTEiLCJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEiLCJzdWIiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNjFiNWVhYS03ZTJiLTQ0NjItOTY5Yy1jMmZkM2NjYjAxZTIiLCJ2Y3QiOiJtYW5kYXRlLnBheW1lbnQub3Blbi4xIiwiY29uc3RyYWludHMiOlt7InR5cGUiOiJwYXltZW50LmFtb3VudF9yYW5nZSIsImN1cnJlbmN5IjoiVVNEIiwibWF4Ijo1MDAwfSx7InR5cGUiOiJwYXltZW50LmJ1ZGdldCIsImN1cnJlbmN5IjoiVVNEIiwibWF4IjoxMDB9LHsidHlwZSI6InBheW1lbnQuYWxsb3dlZF9wYXllZXMiLCJhbGxvd2VkIjpbeyJpZCI6Im0xIiwibmFtZSI6IkV4YW1wbGUgU2hvcCJ9XX0seyJ0eXBlIjoicGF5bWVudC5hZ2VudF9yZWN1cnJlbmNlIiwiZnJlcXVlbmN5IjoiT05fREVNQU5EIiwibWF4X29jY3VycmVuY2VzIjo0fV0sImNuZiI6eyJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJna2loUnNHNkdkOUlRbnZ1RGZZcnNBYWlJekE0UEhkc1lfT2gtOGl1QV80IiwieSI6ImpPVENfcVljRFdQQlFxUHRNTXBPVWo4YllxM1pDd19zX1Q2andHU0hJelUifX0sImlhdCI6MTc5NjY2NzMyOCwiZXhwIjoxNzk2NzUzNzE5LCJzdGF0dXMiOnsic3RhdHVzX2xpc3QiOnsiaWR4IjowLCJ1cmkiOiJodHRwczovL3Jlc29sdmVyLmNoZXFkLm5ldC8xLjAvaWRlbnRpZmllcnMvZGlkOmNoZXFkOnRlc3RuZXQ6YTRkYzJjMTktN2E3ZC00ZWUwLWI5MGMtNThkNGU2MzE1OGUxP3Jlc291cmNlTmFtZT1hZ2VudC1hdXRob3JpdHktZmRjMmUxMmYmcmVzb3VyY2VUeXBlPVRva2VuU3RhdHVzTGlzdCJ9fX0.Fdd4758urMrqV-9sQuxOVkRJvURHDJYTY1Lyhz4mdpyCnBqa4Q4nGMMP0TjH-4WUulIUt-M_gdVcsVf4qnL6BQ~eyJ0eXAiOiJrYitqd3QiLCJhbGciOiJFUzI1NiJ9.eyJpYXQiOjE3OTY2NjczMzEsImF1ZCI6ImRpZDp3ZWI6bWVyY2hhbnQuZXhhbXBsZSIsIm5vbmNlIjoibi03IiwidHJhbnNhY3Rpb25fZGF0YSI6WyJGSTRfUUNMTkVOU2NfV3lpajV0MDljbjloQ25GTDhpbVluNTVYaG1uN0VjIl0sInNkX2hhc2giOiJEYm5DNnBmcHExb0UyQjR5NzVuR0NQUTNENTZnWDJOV2l6LUxCSWo3RHJnIn0.NG3IhzihoSUwtdXJZTzc5wK2sff-PJKwG6ByzULXoK2Zbnv2UzARpC5qo4kwRGw35XTykMMFdZ5UBs9bm293eA",
+			"closedMandate": {
+				"vct": "mandate.payment.1",
+				"transaction_id": "tx-1",
+				"payee": {
+					"id": "m1",
+					"name": "Example Shop"
+				},
+				"payment_amount": {
+					"amount": 2500,
+					"currency": "USD"
+				},
+				"payment_instrument": {
+					"id": "card-1",
+					"type": "card"
+				}
+			},
+			"reasons": ["Cumulative spend 12500 exceeds budget limit 10000 (past spend: 10000)"]
+		},
+		{
+			"label": "together 4",
+			"now": 1796667331,
+			"nonce": "n-9",
+			"presentation": "eyJ0eXAiOiJkYytzZC1qd3QiLCJraWQiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEja2V5LTEiLCJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEiLCJzdWIiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNjFiNWVhYS03ZTJiLTQ0NjItOTY5Yy1jMmZkM2NjYjAxZTIiLCJ2Y3QiOiJtYW5kYXRlLnBheW1lbnQub3Blbi4xIiwiY29uc3RyYWludHMiOlt7InR5cGUiOiJwYXltZW50LmFtb3VudF9yYW5nZSIsImN1cnJlbmN5IjoiVVNEIiwibWF4Ijo1MDAwfSx7InR5cGUiOiJwYXltZW50LmJ1ZGdldCIsImN1cnJlbmN5IjoiVVNEIiwibWF4IjoxMDB9LHsidHlwZSI6InBheW1lbnQuYWxsb3dlZF9wYXllZXMiLCJhbGxvd2VkIjpbeyJpZCI6Im0xIiwibmFtZSI6IkV4YW1wbGUgU2hvcCJ9XX0seyJ0eXBlIjoicGF5bWVudC5hZ2VudF9yZWN1cnJlbmNlIiwiZnJlcXVlbmN5IjoiT05fREVNQU5EIiwibWF4X29jY3VycmVuY2VzIjo0fV0sImNuZiI6eyJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJna2loUnNHNkdkOUlRbnZ1RGZZcnNBYWlJekE0UEhkc1lfT2gtOGl1QV80IiwieSI6ImpPVENfcVljRFdQQlFxUHRNTXBPVWo4YllxM1pDd19zX1Q2andHU0hJelUifX0sImlhdCI6MTc5NjY2NzMyOCwiZXhwIjoxNzk2NzUzNzE5LCJzdGF0dXMiOnsic3RhdHVzX2xpc3QiOnsiaWR4IjowLCJ1cmkiOiJodHRwczovL3Jlc29sdmVyLmNoZXFkLm5ldC8xLjAvaWRlbnRpZmllcnMvZGlkOmNoZXFkOnRlc3RuZXQ6YTRkYzJjMTktN2E3ZC00ZWUwLWI5MGMtNThkNGU2MzE1OGUxP3Jlc291cmNlTmFtZT1hZ2VudC1hdXRob3JpdHktZmRjMmUxMmYmcmVzb3VyY2VUeXBlPVRva2VuU3RhdHVzTGlzdCJ9fX0.Fdd4758urMrqV-9sQuxOVkRJvURHDJYTY1Lyhz4mdpyCnBqa4Q4nGMMP0TjH-4WUulIUt-M_gdVcsVf4qnL6BQ~eyJ0eXAiOiJrYitqd3QiLCJhbGciOiJFUzI1NiJ9.eyJpYXQiOjE3OTY2NjczMzEsImF1ZCI6ImRpZDp3ZWI6bWVyY2hhbnQuZXhhbXBsZSIsIm5vbmNlIjoibi05IiwidHJhbnNhY3Rpb25fZGF0YSI6WyJGSTRfUUNMTkVOU2NfV3lpajV0MDljbjloQ25GTDhpbVluNTVYaG1uN0VjIl0sInNkX2hhc2giOiJEYm5DNnBmcHExb0UyQjR5NzVuR0NQUTNENTZnWDJOV2l6LUxCSWo3RHJnIn0.xGdTGENvVZolEQAkikdKzNMHBOZKmszTKFuTLPy3NTz0BjkurspcZtxaACO_QtNlGCSOl_IYttxAJENSFAIiDg",
+			"closedMandate": {
+				"vct": "mandate.payment.1",
+				"transaction_id": "tx-1",
+				"payee": {
+					"id": "m1",
+					"name": "Example Shop"
+				},
+				"payment_amount": {
+					"amount": 2500,
+					"currency": "USD"
+				},
+				"payment_instrument": {
+					"id": "card-1",
+					"type": "card"
+				}
+			},
+			"reasons": ["Cumulative spend 12500 exceeds budget limit 10000 (past spend: 10000)"]
+		},
+		{
+			"label": "over the budget",
+			"now": 1796667332,
+			"nonce": "n-10",
+			"presentation": "eyJ0eXAiOiJkYytzZC1qd3QiLCJraWQiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEja2V5LTEiLCJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEiLCJzdWIiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNjFiNWVhYS03ZTJiLTQ0NjItOTY5Yy1jMmZkM2NjYjAxZTIiLCJ2Y3QiOiJtYW5kYXRlLnBheW1lbnQub3Blbi4xIiwiY29uc3RyYWludHMiOlt7InR5cGUiOiJwYXltZW50LmFtb3VudF9yYW5nZSIsImN1cnJlbmN5IjoiVVNEIiwibWF4Ijo1MDAwfSx7InR5cGUiOiJwYXltZW50LmJ1ZGdldCIsImN1cnJlbmN5IjoiVVNEIiwibWF4IjoxMDB9LHsidHlwZSI6InBheW1lbnQuYWxsb3dlZF9wYXllZXMiLCJhbGxvd2VkIjpbeyJpZCI6Im0xIiwibmFtZSI6IkV4YW1wbGUgU2hvcCJ9XX0seyJ0eXBlIjoicGF5bWVudC5hZ2VudF9yZWN1cnJlbmNlIiwiZnJlcXVlbmN5IjoiT05fREVNQU5EIiwibWF4X29jY3VycmVuY2VzIjo0fV0sImNuZiI6eyJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJna2loUnNHNkdkOUlRbnZ1RGZZcnNBYWlJekE0UEhkc1lfT2gtOGl1QV80IiwieSI6ImpPVENfcVljRFdQQlFxUHRNTXBPVWo4YllxM1pDd19zX1Q2andHU0hJelUifX0sImlhdCI6MTc5NjY2NzMyOCwiZXhwIjoxNzk2NzUzNzE5LCJzdGF0dXMiOnsic3RhdHVzX2xpc3QiOnsiaWR4IjowLCJ1cmkiOiJodHRwczovL3Jlc29sdmVyLmNoZXFkLm5ldC8xLjAvaWRlbnRpZmllcnMvZGlkOmNoZXFkOnRlc3RuZXQ6YTRkYzJjMTktN2E3ZC00ZWUwLWI5MGMtNThkNGU2MzE1OGUxP3Jlc291cmNlTmFtZT1hZ2VudC1hdXRob3JpdHktZmRjMmUxMmYmcmVzb3VyY2VUeXBlPVRva2VuU3RhdHVzTGlzdCJ9fX0.Fdd4758urMrqV-9sQuxOVkRJvURHDJYTY1Lyhz4mdpyCnBqa4Q4nGMMP0TjH-4WUulIUt-M_gdVcsVf4qnL6BQ~eyJ0eXAiOiJrYitqd3QiLCJhbGciOiJFUzI1NiJ9.eyJpYXQiOjE3OTY2NjczMzIsImF1ZCI6ImRpZDp3ZWI6bWVyY2hhbnQuZXhhbXBsZSIsIm5vbmNlIjoibi0xMCIsInRyYW5zYWN0aW9uX2RhdGEiOlsiaFVzRFVMU05kX2pfcE1FdDViVlhFeWQ1dnBBeEluaU9Oc2FyQVZTQnZoayJdLCJzZF9oYXNoIjoiRGJuQzZwZnBxMW9FMkI0eTc1bkdDUFEzRDU2Z1gyTldpei1MQklqN0RyZyJ9.7yQCKSuCGYP_UzBlP-mConTEz6QOio36gHcaOPrXsA7ieAtCC85RxXFEl27kNn3SDgtcoXeLRIrSRuMzIePEuw",
+			"closedMandate": {
+				"vct": "mandate.payment.1",
+				"transaction_id": "tx-1",
+				"payee": {
+					"id": "m1",
+					"name": "Example Shop"
+				},
+				"payment_amount": {
+					"amount": 1,
+					"currency": "USD"
+				},
+				"payment_instrument": {
+					"id": "card-1",
+					"type": "card"
+				}
+			},
+			"reasons": ["Cumulative spend 10001 exceeds budget limit 10000 (past spend: 10000)"]
+		},
+		{
+			"label": "last use, zero amount",
+			"now": 1796667332,
+			"nonce": "n-11",
+			"presentation": "eyJ0eXAiOiJkYytzZC1qd3QiLCJraWQiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEja2V5LTEiLCJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEiLCJzdWIiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNjFiNWVhYS03ZTJiLTQ0NjItOTY5Yy1jMmZkM2NjYjAxZTIiLCJ2Y3QiOiJtYW5kYXRlLnBheW1lbnQub3Blbi4xIiwiY29uc3RyYWludHMiOlt7InR5cGUiOiJwYXltZW50LmFtb3VudF9yYW5nZSIsImN1cnJlbmN5IjoiVVNEIiwibWF4Ijo1MDAwfSx7InR5cGUiOiJwYXltZW50LmJ1ZGdldCIsImN1cnJlbmN5IjoiVVNEIiwibWF4IjoxMDB9LHsidHlwZSI6InBheW1lbnQuYWxsb3dlZF9wYXllZXMiLCJhbGxvd2VkIjpbeyJpZCI6Im0xIiwibmFtZSI6IkV4YW1wbGUgU2hvcCJ9XX0seyJ0eXBlIjoicGF5bWVudC5hZ2VudF9yZWN1cnJlbmNlIiwiZnJlcXVlbmN5IjoiT05fREVNQU5EIiwibWF4X29jY3VycmVuY2VzIjo0fV0sImNuZiI6eyJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJna2loUnNHNkdkOUlRbnZ1RGZZcnNBYWlJekE0UEhkc1lfT2gtOGl1QV80IiwieSI6ImpPVENfcVljRFdQQlFxUHRNTXBPVWo4YllxM1pDd19zX1Q2andHU0hJelUifX0sImlhdCI6MTc5NjY2NzMyOCwiZXhwIjoxNzk2NzUzNzE5LCJzdGF0dXMiOnsic3RhdHVzX2xpc3QiOnsiaWR4IjowLCJ1cmkiOiJodHRwczovL3Jlc29sdmVyLmNoZXFkLm5ldC8xLjAvaWRlbnRpZmllcnMvZGlkOmNoZXFkOnRlc3RuZXQ6YTRkYzJjMTktN2E3ZC00ZWUwLWI5MGMtNThkNGU2MzE1OGUxP3Jlc291cmNlTmFtZT1hZ2VudC1hdXRob3JpdHktZmRjMmUxMmYmcmVzb3VyY2VUeXBlPVRva2VuU3RhdHVzTGlzdCJ9fX0.Fdd4758urMrqV-9sQuxOVkRJvURHDJYTY1Lyhz4mdpyCnBqa4Q4nGMMP0TjH-4WUulIUt-M_gdVcsVf4qnL6BQ~eyJ0eXAiOiJrYitqd3QiLCJhbGciOiJFUzI1NiJ9.eyJpYXQiOjE3OTY2NjczMzIsImF1ZCI6ImRpZDp3ZWI6bWVyY2hhbnQuZXhhbXBsZSIsIm5vbmNlIjoibi0xMSIsInRyYW5zYWN0aW9uX2RhdGEiOlsiYndIMEVkcWxzYlAwMlJsSFFDeFhJY1ZEdUI2Q0VKMmRzSlZlOTB4dktCdyJdLCJzZF9oYXNoIjoiRGJuQzZwZnBxMW9FMkI0eTc1bkdDUFEzRDU2Z1gyTldpei1MQklqN0RyZyJ9.msd8ixj7rSDgo8ZY-xN0urQtAfAZPhROsUYkLZbvjU8AcAyxl7AWnVOHOXcoy_sKoeFXSMA5sDldaTIukmBbvA",
+			"closedMandate": {
+				"vct": "mandate.payment.1",
+				"transaction_id": "tx-1",
+				"payee": {
+					"id": "m1",
+					"name": "Example Shop"
+				},
+				"payment_amount": {
+					"amount": 0,
+					"currency": "USD"
+				},
+				"payment_instrument": {
+					"id": "card-1",
+					"type": "card"
+				}
+			},
+			"reasons": []
+		},
+		{
+			"label": "over the count",
+			"now": 1796667332,
+			"nonce": "n-12",
+			"presentation": "eyJ0eXAiOiJkYytzZC1qd3QiLCJraWQiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEja2V5LTEiLCJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEiLCJzdWIiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNjFiNWVhYS03ZTJiLTQ0NjItOTY5Yy1jMmZkM2NjYjAxZTIiLCJ2Y3QiOiJtYW5kYXRlLnBheW1lbnQub3Blbi4xIiwiY29uc3RyYWludHMiOlt7InR5cGUiOiJwYXltZW50LmFtb3VudF9yYW5nZSIsImN1cnJlbmN5IjoiVVNEIiwibWF4Ijo1MDAwfSx7InR5cGUiOiJwYXltZW50LmJ1ZGdldCIsImN1cnJlbmN5IjoiVVNEIiwibWF4IjoxMDB9LHsidHlwZSI6InBheW1lbnQuYWxsb3dlZF9wYXllZXMiLCJhbGxvd2VkIjpbeyJpZCI6Im0xIiwibmFtZSI6IkV4YW1wbGUgU2hvcCJ9XX0seyJ0eXBlIjoicGF5bWVudC5hZ2VudF9yZWN1cnJlbmNlIiwiZnJlcXVlbmN5IjoiT05fREVNQU5EIiwibWF4X29jY3VycmVuY2VzIjo0fV0sImNuZiI6eyJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJna2loUnNHNkdkOUlRbnZ1RGZZcnNBYWlJekE0UEhkc1lfT2gtOGl1QV80IiwieSI6ImpPVENfcVljRFdQQlFxUHRNTXBPVWo4YllxM1pDd19zX1Q2andHU0hJelUifX0sImlhdCI6MTc5NjY2NzMyOCwiZXhwIjoxNzk2NzUzNzE5LCJzdGF0dXMiOnsic3RhdHVzX2xpc3QiOnsiaWR4IjowLCJ1cmkiOiJodHRwczovL3Jlc29sdmVyLmNoZXFkLm5ldC8xLjAvaWRlbnRpZmllcnMvZGlkOmNoZXFkOnRlc3RuZXQ6YTRkYzJjMTktN2E3ZC00ZWUwLWI5MGMtNThkNGU2MzE1OGUxP3Jlc291cmNlTmFtZT1hZ2VudC1hdXRob3JpdHktZmRjMmUxMmYmcmVzb3VyY2VUeXBlPVRva2VuU3RhdHVzTGlzdCJ9fX0.Fdd4758urMrqV-9sQuxOVkRJvURHDJYTY1Lyhz4mdpyCnBqa4Q4nGMMP0TjH-4WUulIUt-M_gdVcsVf4qnL6BQ~eyJ0eXAiOiJrYitqd3QiLCJhbGciOiJFUzI1NiJ9.eyJpYXQiOjE3OTY2NjczMzIsImF1ZCI6ImRpZDp3ZWI6bWVyY2hhbnQuZXhhbXBsZSIsIm5vbmNlIjoibi0xMiIsInRyYW5zYWN0aW9uX2RhdGEiOlsiYndIMEVkcWxzYlAwMlJsSFFDeFhJY1ZEdUI2Q0VKMmRzSlZlOTB4dktCdyJdLCJzZF9oYXNoIjoiRGJuQzZwZnBxMW9FMkI0eTc1bkdDUFEzRDU2Z1gyTldpei1MQklqN0RyZyJ9.laOZk4Zykt3e2ad5ZJl9L0g8TwMy6iRghY2uLrBVSYjLFuvlAhKzyrJgXofMyX9moHCCzlygyKn6wHH9IGyfSw",
+			"closedMandate": {
+				"vct": "mandate.payment.1",
+				"transaction_id": "tx-1",
+				"payee": {
+					"id": "m1",
+					"name": "Example Shop"
+				},
+				"payment_amount": {
+					"amount": 0,
+					"currency": "USD"
+				},
+				"payment_instrument": {
+					"id": "card-1",
+					"type": "card"
+				}
+			},
+			"reasons": ["Maximum occurrences exceeded: 4 >= 4"]
+		},
+		{
+			"label": "revoked",
+			"now": 1796667340,
+			"nonce": "n-13",
+			"presentation": "eyJ0eXAiOiJkYytzZC1qd3QiLCJraWQiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEja2V5LTEiLCJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNGRjMmMxOS03YTdkLTRlZTAtYjkwYy01OGQ0ZTYzMTU4ZTEiLCJzdWIiOiJkaWQ6Y2hlcWQ6dGVzdG5ldDphNjFiNWVhYS03ZTJiLTQ0NjItOTY5Yy1jMmZkM2NjYjAxZTIiLCJ2Y3QiOiJtYW5kYXRlLnBheW1lbnQub3Blbi4xIiwiY29uc3RyYWludHMiOlt7InR5cGUiOiJwYXltZW50LmFtb3VudF9yYW5nZSIsImN1cnJlbmN5IjoiVVNEIiwibWF4Ijo1MDAwfSx7InR5cGUiOiJwYXltZW50LmJ1ZGdldCIsImN1cnJlbmN5IjoiVVNEIiwibWF4IjoxMDB9LHsidHlwZSI6InBheW1lbnQuYWxsb3dlZF9wYXllZXMiLCJhbGxvd2VkIjpbeyJpZCI6Im0xIiwibmFtZSI6IkV4YW1wbGUgU2hvcCJ9XX0seyJ0eXBlIjoicGF5bWVudC5hZ2VudF9yZWN1cnJlbmNlIiwiZnJlcXVlbmN5IjoiT05fREVNQU5EIiwibWF4X29jY3VycmVuY2VzIjo0fV0sImNuZiI6eyJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJna2loUnNHNkdkOUlRbnZ1RGZZcnNBYWlJekE0UEhkc1lfT2gtOGl1QV80IiwieSI6ImpPVENfcVljRFdQQlFxUHRNTXBPVWo4YllxM1pDd19zX1Q2andHU0hJelUifX0sImlhdCI6MTc5NjY2NzMyOCwiZXhwIjoxNzk2NzUzNzE5LCJzdGF0dXMiOnsic3RhdHVzX2xpc3QiOnsiaWR4IjowLCJ1cmkiOiJodHRwczovL3Jlc29sdmVyLmNoZXFkLm5ldC8xLjAvaWRlbnRpZmllcnMvZGlkOmNoZXFkOnRlc3RuZXQ6YTRkYzJjMTktN2E3ZC00ZWUwLWI5MGMtNThkNGU2MzE1OGUxP3Jlc291cmNlTmFtZT1hZ2VudC1hdXRob3JpdHktZmRjMmUxMmYmcmVzb3VyY2VUeXBlPVRva2VuU3RhdHVzTGlzdCJ9fX0.Fdd4758urMrqV-9sQuxOVkRJvURHDJYTY1Lyhz4mdpyCnBqa4Q4nGMMP0TjH-4WUulIUt-M_gdVcsVf4qnL6BQ~eyJ0eXAiOiJrYitqd3QiLCJhbGciOiJFUzI1NiJ9.eyJpYXQiOjE3OTY2NjczNDAsImF1ZCI6ImRpZDp3ZWI6bWVyY2hhbnQuZXhhbXBsZSIsIm5vbmNlIjoibi0xMyIsInRyYW5zYWN0aW9uX2RhdGEiOlsiYndIMEVkcWxzYlAwMlJsSFFDeFhJY1ZEdUI2Q0VKMmRzSlZlOTB4dktCdyJdLCJzZF9oYXNoIjoiRGJuQzZwZnBxMW9FMkI0eTc1bkdDUFEzRDU2Z1gyTldpei1MQklqN0RyZyJ9.F_g_RP-vSTSrB0beIHrnuuKAsc7OLN09FMB8gtA89Hfa2RZvdYJ1rSRmHo_0fKpsZBdsMRnbt78sr7aBZwRn0w",
+			"closedMandate": {
+				"vct": "mandate.payment.1",
+				"transaction_id": "tx-1",
+				"payee": {
+					"id": "m1",
+					"name": "Example Shop"
+				},
+				"payment_amount": {
+					"amount": 0,
+					"currency": "USD"
+				},
+				"payment_instrument": {
+					"id": "card-1",
+					"type": "card"
+				}
+			},
+			"reasons": ["mandate_revoked"]
+		}
+	]
+}
