@@ -48,6 +48,13 @@ export const issuerNotOnAgentEngine = (did: string) =>
 		'issuer_engine_unsupported',
 		`The identifier ${did} was created before Studio moved to Credo, so it cannot sign agent credentials. Use an organisation identifier created since then, or create a new one.`
 	);
+/** KYA-OS verifies EdDSA only, and only with a key the issuer lists for assertions. */
+export const issuerKeyUnsupported = (did: string) =>
+	new AgentServiceError(
+		StatusCodes.CONFLICT,
+		'issuer_key_unsupported',
+		`A KYA-OS delegation must be signed with an Ed25519 key listed under assertionMethod, and ${did} has none. Add one to its DID document, or use another organisation identifier.`
+	);
 /** U-101: a card asked to show who the agent acts for, while the agent has no live acts-for credential. */
 export const actsForMissing = () =>
 	new AgentServiceError(

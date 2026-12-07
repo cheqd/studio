@@ -3,7 +3,14 @@ import type { KeyObject } from 'node:crypto';
 import { v4 as uuidv4 } from 'uuid';
 import type { CustomerEntity } from '../../../src/database/entities/customer.entity.js';
 import type { IdentityEngine } from '../../../src/services/identity/engine/identity-engine.js';
+import { ed25519AssertionKeyId } from '../../../src/services/identity/engine/assertion-key.js';
+import {
+	buildRevocationList,
+	revocationListUri,
+	signRevocationList,
+} from '../../../src/services/identity/engine/credo/bitstring-revocation-list.js';
 import type {
+	EngineBitstringRevocationList,
 	EngineDidDocument,
 	EngineSignRequest,
 	EngineTokenStatusList,
@@ -15,12 +22,13 @@ import type {
 	AgentCardRecord,
 	AgentEventRecord,
 	AgentRecord,
+	AgentStatusListFormat,
+	AgentStatusListRecord,
 	AuthorityGrantRecord,
 	AuthorityGrantWithStatus,
 	IssuedCredentialValue,
 	PaymentAddressBindingRecord,
 	PaymentAddressBindingWithStatus,
-	TokenStatusListRecord,
 } from '../../../src/types/agent.js';
 import type {
 	AgentPatch,
@@ -41,6 +49,8 @@ import { ed25519MultibaseFromPublicKeyHex } from '../../../src/services/agent/ag
 
 export const customerA = { customerId: '11111111-1111-4111-8111-111111111111' } as CustomerEntity;
 export const customerB = { customerId: '22222222-2222-4222-8222-222222222222' } as CustomerEntity;
+
+export const RESOLVER_URL = 'https://resolver.example/1.0/identifiers/';
 
 interface StoredKey {
 	type: string;
@@ -66,6 +76,8 @@ export class World {
 		}
 	>();
 	lists = new Map<string, { entries: number[]; did: string; owner: string }>();
+	/** Bitstring revocation lists by URL: the bits, and the signed credential a verifier would fetch. */
+	bitstringLists = new Map<string, { bits: Uint8Array; did: string; owner: string; published: unknown }>();
 	signCalls: EngineSignRequest[] = [];
 	/** Every DID document the fake ledger was asked to update, with who asked. */
 	didUpdates: Array<{ did: string; doc: EngineDidDocument; owner: string }> = [];
@@ -79,7 +91,7 @@ export class World {
 	failNextDidUpdate: Error | undefined;
 	/** Set to have `updateDid` report a transaction hash (the real Credo engine does not yet). */
 	reportTxHash: string | undefined;
-	/** Set to make the next `setTokenStatus` fail. */
+	/** Set to make the next `setTokenStatus` or `revokeOnBitstringList` fail. */
 	failNextTokenStatus: Error | undefined;
 	/** Switch a reading off to see the verifier fail closed. */
 	unverifiableLists = new Set<string>();
@@ -287,6 +299,41 @@ export class FakeEngine {
 		for (const update of updates) list.entries[update.index] = update.status;
 	}
 
+	/** Signed and published as the Credo engine does it, so the real KYA-OS verifier can read the result. */
+	private async publishBitstringList(did: string, uri: string, bits: Uint8Array, customer: CustomerEntity) {
+		const kid = ed25519AssertionKeyId(this.world.dids.get(did)?.doc as EngineDidDocument) as string;
+		const now = new Date();
+		const published = await signRevocationList(buildRevocationList(uri, did, bits, now), kid, now, (data) =>
+			this.signWithDidKey({ did, kid, alg: 'EdDSA', data }, customer)
+		);
+		this.world.bitstringLists.set(uri, { bits, did, owner: customer.customerId, published });
+	}
+
+	async createBitstringRevocationList(
+		did: string,
+		options: { name: string; size?: number },
+		customer: CustomerEntity
+	): Promise<EngineBitstringRevocationList> {
+		const size = options.size ?? 131072;
+		const uri = revocationListUri(RESOLVER_URL, did, options.name);
+		await this.publishBitstringList(did, uri, new Uint8Array(size / 8), customer);
+		return { uri, name: options.name, size };
+	}
+
+	async revokeOnBitstringList(did: string, listUri: string, indexes: number[], customer: CustomerEntity) {
+		if (this.world.failNextTokenStatus) {
+			const failure = this.world.failNextTokenStatus;
+			this.world.failNextTokenStatus = undefined;
+			throw failure;
+		}
+		const list = this.world.bitstringLists.get(listUri);
+		if (!list || list.owner !== customer.customerId || list.did !== did)
+			throw new Error('status list not found in wallet');
+		const bits = Uint8Array.from(list.bits);
+		for (const index of indexes) bits[index >> 3] = (bits[index >> 3] as number) | (0x80 >> (index % 8));
+		await this.publishBitstringList(did, listUri, bits, customer);
+	}
+
 	async getTokenStatus(listUri: string, index: number): Promise<EngineTokenStatusReading> {
 		const list = this.world.lists.get(listUri);
 		if (!list || this.world.unverifiableLists.has(listUri))
@@ -340,7 +387,7 @@ export class FakeStore implements AgentStore {
 	audit: NewAuditEntry[] = [];
 	/** Set to make event writes fail, to prove the main operation does not depend on them. */
 	failEvents = false;
-	lists = new Map<string, TokenStatusListRecord & { customerId: string }>();
+	lists = new Map<string, AgentStatusListRecord & { customerId: string; format: AgentStatusListFormat }>();
 	/** Every customerId a tenant-scoped method was called with, to prove nothing runs unscoped. */
 	calls: Array<{ method: string; customerId: string | undefined }> = [];
 
@@ -678,11 +725,15 @@ export class FakeStore implements AgentStore {
 			bindingIds: current.flatMap((c) => (c.bindingId ? [c.bindingId] : [])),
 		};
 	}
-	async findOpenStatusList(customerId: string, issuerDid: string) {
+	async findOpenStatusList(customerId: string, issuerDid: string, format: AgentStatusListFormat) {
 		this.note('findOpenStatusList', customerId);
 		return (
 			[...this.lists.values()].find(
-				(l) => l.customerId === customerId && l.issuerDid === issuerDid && l.writeCursor < l.size
+				(l) =>
+					l.customerId === customerId &&
+					l.issuerDid === issuerDid &&
+					l.format === format &&
+					l.writeCursor < l.size
 			) ?? null
 		);
 	}
@@ -695,6 +746,7 @@ export class FakeStore implements AgentStore {
 			name: list.name,
 			size: list.size,
 			writeCursor: 0,
+			format: list.format,
 			customerId: list.customerId,
 		};
 		this.lists.set(record.registryId, record);

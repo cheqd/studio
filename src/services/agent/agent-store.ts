@@ -25,6 +25,8 @@ import type {
 	AgentEventRecord,
 	AgentEventType,
 	AgentRecord,
+	AgentStatusListFormat,
+	AgentStatusListRecord,
 	AuthorityGrantRecord,
 	AuthorityGrantWithStatus,
 	IssuedCredentialValue,
@@ -33,9 +35,9 @@ import type {
 	PaymentAddressBindingWithStatus,
 	StoredAuthorityCredential,
 	StoredCredentialOwners,
-	TokenStatusListRecord,
 } from '../../types/agent.js';
 import { actsForExists, conflict } from './agent-errors.js';
+import { bitstringStatusEntry } from './kya-os-delegation.js';
 
 export interface NewAgent {
 	customerId: string;
@@ -81,6 +83,8 @@ export interface GrantReplacement {
 	statusListId: string;
 	statusIndex: number;
 	statusUri: string;
+	/** The kind of list `statusListId` is. Defaults to a Token Status List. */
+	statusFormat?: AgentStatusListFormat;
 	expiresAt: Date;
 	/** The replacement credential, stored sealed; the grant's previous stored credential is marked superseded. */
 	credential?: IssuedCredentialValue;
@@ -107,6 +111,8 @@ export interface NewGrant {
 	statusListId?: string;
 	statusIndex?: number;
 	statusUri?: string;
+	/** The kind of list `statusListId` is. Defaults to a Token Status List. */
+	statusFormat?: AgentStatusListFormat;
 	expiresAt?: Date;
 	/** Payment mandates only: the non-secret policy summary for the settlement view. */
 	policySummary?: MandatePolicySummary;
@@ -140,6 +146,7 @@ export interface NewStatusList {
 	uri: string;
 	name: string;
 	size: number;
+	format: AgentStatusListFormat;
 }
 
 /**
@@ -229,14 +236,24 @@ export interface AgentStore {
 	/** The grants and bindings of the agent that have a current stored credential. Ids only: nothing is decrypted. */
 	listStoredCredentialOwners(customerId: string, agentId: string): Promise<StoredCredentialOwners>;
 
-	/** An active Token Status List of this issuer with room left, or null. */
-	findOpenStatusList(customerId: string, issuerDid: string): Promise<TokenStatusListRecord | null>;
-	createStatusList(list: NewStatusList): Promise<TokenStatusListRecord>;
+	/** An active status list of this issuer and format with room left, or null. */
+	findOpenStatusList(
+		customerId: string,
+		issuerDid: string,
+		format: AgentStatusListFormat
+	): Promise<AgentStatusListRecord | null>;
+	createStatusList(list: NewStatusList): Promise<AgentStatusListRecord>;
 	/** Hands out the next index of a list atomically, or null when the list is full. */
 	reserveStatusIndex(customerId: string, registryId: string): Promise<number | null>;
 }
 
-const TOKEN_STATUS_LIST = 'TokenStatusList';
+const TOKEN_STATUS_LIST: AgentStatusListFormat = 'TokenStatusList';
+
+/** The credential's own status claim, as issued: `status.status_list`, or a W3C `credentialStatus` entry. */
+const statusClaim = (uri: string, index: number | undefined, format: AgentStatusListFormat) =>
+	format === TOKEN_STATUS_LIST || index === undefined
+		? { status_list: { idx: index, uri } }
+		: bitstringStatusEntry({ uri, index });
 
 /**
  * TypeORM drops a `where` key whose value is `undefined`, which turns "this customer's agent" into "any agent".
@@ -578,6 +595,7 @@ export class TypeormAgentStore implements AgentStore {
 		const sealed = await this.seal(grant.credential);
 		return this.db.transaction(async (manager: EntityManager) => {
 			const now = new Date();
+			const statusFormat = grant.statusFormat ?? TOKEN_STATUS_LIST;
 			if (grant.grantType === 'acts-for') await this.assertNoLiveActsFor(manager, grant, now);
 			const credential = new IssuedCredentialEntity(
 				'studio',
@@ -592,7 +610,7 @@ export class TypeormAgentStore implements AgentStore {
 					statusIndex: grant.statusIndex,
 					expiresAt: grant.expiresAt,
 					credentialStatus: grant.statusUri
-						? { status_list: { idx: grant.statusIndex, uri: grant.statusUri } }
+						? statusClaim(grant.statusUri, grant.statusIndex, statusFormat)
 						: undefined,
 					statusRegistry: grant.statusListId
 						? ({ registryId: grant.statusListId } as StatusRegistryEntity)
@@ -601,7 +619,7 @@ export class TypeormAgentStore implements AgentStore {
 				}
 			);
 			credential.engine = 'credo';
-			credential.statusFormat = grant.statusListId ? TOKEN_STATUS_LIST : undefined;
+			credential.statusFormat = grant.statusListId ? statusFormat : undefined;
 			const savedCredential = await manager.getRepository(IssuedCredentialEntity).save(credential);
 
 			const repository = manager.getRepository(AuthorityGrantEntity);
@@ -828,6 +846,7 @@ export class TypeormAgentStore implements AgentStore {
 		const sealed = await this.seal(replacement.credential);
 		await this.db.transaction(async (manager: EntityManager) => {
 			const now = new Date();
+			const statusFormat = replacement.statusFormat ?? TOKEN_STATUS_LIST;
 			const credential = new IssuedCredentialEntity(
 				'studio',
 				replacement.format,
@@ -840,13 +859,13 @@ export class TypeormAgentStore implements AgentStore {
 					subjectId: replacement.subjectDid,
 					statusIndex: replacement.statusIndex,
 					expiresAt: replacement.expiresAt,
-					credentialStatus: { status_list: { idx: replacement.statusIndex, uri: replacement.statusUri } },
+					credentialStatus: statusClaim(replacement.statusUri, replacement.statusIndex, statusFormat),
 					statusRegistry: { registryId: replacement.statusListId } as StatusRegistryEntity,
 					metadata: { agentId, grantType: grant.grantType, replaces: grant.issuedCredentialId ?? undefined },
 				}
 			);
 			credential.engine = 'credo';
-			credential.statusFormat = TOKEN_STATUS_LIST;
+			credential.statusFormat = statusFormat;
 			const saved = await manager.getRepository(IssuedCredentialEntity).save(credential);
 			await manager.getRepository(AuthorityGrantEntity).update(
 				{ id: grantId, agent: { agentId }, customer: { customerId } },
@@ -1033,13 +1052,17 @@ export class TypeormAgentStore implements AgentStore {
 		return { items: rows.map((row) => toEvent(row, agentId, customerId)), total };
 	}
 
-	async findOpenStatusList(customerId: string, issuerDid: string): Promise<TokenStatusListRecord | null> {
-		need(customerId, issuerDid);
+	async findOpenStatusList(
+		customerId: string,
+		issuerDid: string,
+		format: AgentStatusListFormat
+	): Promise<AgentStatusListRecord | null> {
+		need(customerId, issuerDid, format);
 		const rows = await this.db.getRepository(StatusRegistryEntity).find({
 			where: {
 				customer: { customerId },
 				identifier: { did: issuerDid },
-				registryType: TOKEN_STATUS_LIST,
+				registryType: format,
 				state: StatusRegistryState.Active,
 				deprecated: false,
 			},
@@ -1059,12 +1082,12 @@ export class TypeormAgentStore implements AgentStore {
 			: null;
 	}
 
-	async createStatusList(list: NewStatusList): Promise<TokenStatusListRecord> {
+	async createStatusList(list: NewStatusList): Promise<AgentStatusListRecord> {
 		need(list.customerId, list.issuerDid);
 		const repository = this.db.getRepository(StatusRegistryEntity);
 		const entity = new StatusRegistryEntity({
 			uri: list.uri,
-			registryType: TOKEN_STATUS_LIST,
+			registryType: list.format,
 			registryName: list.name,
 			credentialCategory: CredentialCategory.CREDENTIAL,
 			version: 0,
@@ -1076,7 +1099,7 @@ export class TypeormAgentStore implements AgentStore {
 			customer: { customerId: list.customerId } as CustomerEntity,
 		});
 		entity.engine = 'credo';
-		entity.listFormat = TOKEN_STATUS_LIST;
+		entity.listFormat = list.format;
 		const saved = await repository.save(entity);
 		await recordActivation(list.customerId, 'first_status_list_created');
 		return {

@@ -972,14 +972,15 @@ describe('PATCH /agents/{id}/authority/{grantId}', () => {
 		expect(result.body.grant.summary).toBe(`Acts for ${organisation}`);
 	});
 
-	it('answers 409 for a KYA-OS delegation (no status list entry) and for older grants whose claims were not kept', async () => {
+	it('reissues a KYA-OS delegation, and answers 409 for older grants whose claims were not kept', async () => {
 		const { agent } = await newAgent();
 		const delegation = await grant(agent.agentId, { grantType: 'delegation', scopes: ['x'] });
 		const legacy = await grant(agent.agentId, { grantType: 'tool-scope', tools: ['a'] });
 		store.grants.get(legacy.grant.id)!.claims = null;
 		const a = await patch({ agentId: agent.agentId, grantId: delegation.grant.id }, { expiresAt: NEW_EXPIRY });
 		const b = await patch({ agentId: agent.agentId, grantId: legacy.grant.id }, { expiresAt: NEW_EXPIRY });
-		expect([a.status, b.status]).toEqual([409, 409]);
+		expect([a.status, b.status]).toEqual([200, 409]);
+		expect(a.body.credential).toMatchObject({ format: 'jwt', value: expect.stringMatching(/^ey.*\..*\./) });
 		expect(b.body.error).toMatch(/grant again/);
 	});
 

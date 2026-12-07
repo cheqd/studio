@@ -131,20 +131,39 @@ Key events and expiry changes before the migration were never recorded and canno
 
 `PATCH /agents/{id}/authority/{grantId}` takes `{ expiresAt }` (ISO 8601) and answers
 `{ grant, credential }`. The grant keeps its `id`. Studio signs a replacement credential with the new expiry and a
-new status list entry, revokes the old entry on the Token Status List, then switches its record over. The
+new status list entry, revokes the old entry on its status list, then switches its record over. The
 replacement credential is returned once, like a new grant.
 
 - 400: not a date, in the past, or later than the platform maximum (365 days from now; set
   `AGENT_GRANT_MAX_LIFETIME_DAYS` to change it).
-- 409: the grant is revoked or expired; the agent is not active; a change to this grant is already in progress; the
-  grant is a KYA-OS delegation (it has no status list entry, so the old credential cannot be superseded); or a
+- 409: the grant is revoked or expired; the agent is not active; a change to this grant is already in progress; or a
   tool-scope or mandate grant made before Studio kept its claims (revoke it and grant again).
+- 403: the grant is a KYA-OS delegation and `ENABLE_KYA_OS_DELEGATIONS` is not `true`. Revoking one always works.
 - Order of operations is chosen to fail closed: if the ledger revocation of the old entry fails nothing changes in
   Studio; if the final database switch fails after the ledger write, neither credential is valid until the grant is
   made again.
 
 Studio now keeps each new grant's non-secret claims (tool names, scopes, mandate constraints; never `cnf` or the
 signed credential) in `authorityGrant.claims` so the replacement can be built.
+
+## KYA-OS delegations
+
+Off unless `ENABLE_KYA_OS_DELEGATIONS=true`. A `delegation` grant is a KYA-OS `DelegationCredential` as a compact
+VC-JWT, signed with an Ed25519 key the organisation DID lists under `assertionMethod` (409 `issuer_key_unsupported`
+without one). Its `credentialStatus` is a `BitstringStatusListEntry` on a list of at least 131,072 one-bit entries,
+which Studio publishes under the organisation DID as a plain `BitstringStatusListCredential` with an `eddsa-jcs-2022`
+proof, and signs again on every revocation. These lists are separate from the ones `/credential-status` writes.
+
+What a relying party using `@kya-os/mcp` (checked with 1.23.0) has to configure:
+
+- its did:cheqd resolver (`cheqdResolver` from `@kya-os/mcp/cheqd`) and the organisation DID in `trustedRootIssuers`;
+- a `statusListResolver` built from `createRevocationChecker` and `createStatusListProofVerifier`
+  (`@kya-os/mcp/card`). The library's `CheqdStatusListResolver` reads StatusList2021 lists only and refuses these;
+- its own check of who is calling. `holderBinding` covers did:key subjects only, so for a did:cheqd agent the library
+  accepts the credential from anyone who holds it. `tests/unit/agent/kya-os-delegation.test.ts` shows the check.
+
+Studio never issues a re-delegation. Whether the agent may re-delegate is the relying party's decision
+(`maxChainLength`).
 
 ## A missing Credo tenant
 

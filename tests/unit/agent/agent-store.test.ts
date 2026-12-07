@@ -148,7 +148,7 @@ describe('TypeormAgentStore', () => {
 		await store.getGrant(customerId, agentId, grantId);
 		await store.listLiveGrants(customerId, agentId);
 		await store.markGrantRevoked(customerId, agentId, grantId);
-		await store.findOpenStatusList(customerId, 'did:cheqd:testnet:org');
+		await store.findOpenStatusList(customerId, 'did:cheqd:testnet:org', 'TokenStatusList');
 		await store.countOwnedDids(customerId, 'did:cheqd:testnet:org');
 		await store.isAgentDid(customerId, 'did:cheqd:testnet:org');
 		rows.PaymentAddressBindingEntity = {

@@ -606,7 +606,7 @@ describe('authority grants', () => {
 		});
 	});
 
-	describe('KYA-OS delegation (gated, untested)', () => {
+	describe('KYA-OS delegation (off by default)', () => {
 		it('is refused while the flag is off', async () => {
 			const { agent } = await setup();
 			expect(
@@ -616,7 +616,7 @@ describe('authority grants', () => {
 			).toBe(403);
 		});
 
-		it('is issued, labelled untested, with no status entry when the flag is on', async () => {
+		it('is issued, labelled untested, with a status entry that a revocation sets when the flag is on', async () => {
 			kyaOs = true;
 			const { agent } = await setup();
 			const issued = await service.grantAuthority(customerA, agent.agentId, {
@@ -624,9 +624,12 @@ describe('authority grants', () => {
 				scopes: ['read'],
 			});
 			expect(issued.label).toBe('untested');
-			expect(issued.grant.statusListId).toBeNull();
+			expect(issued.grant).toMatchObject({ statusIndex: 0, claims: { scopes: ['read'] } });
+			const [list] = [...world.bitstringLists.keys()];
+			expect(world.bitstringLists.get(list as string)?.bits[0]).toBe(0);
 			const revoked = await service.revokeAuthority(customerA, agent.agentId, issued.grant.id);
 			expect(revoked.revokedAt).toBeInstanceOf(Date);
+			expect(world.bitstringLists.get(list as string)?.bits[0]).toBe(0x80);
 		});
 	});
 });

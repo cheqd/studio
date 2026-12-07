@@ -363,7 +363,7 @@ import type { CallContext } from '../../services/agent/agent-service.js';
  *               type: string
  *               enum: [sd-jwt-vc, jwt]
  *             value:
- *               description: The compact SD-JWT VC or JWT (a string), or the credential object for a delegation, exactly as returned when it was issued.
+ *               description: The compact SD-JWT VC or VC-JWT (a string), exactly as returned when it was issued.
  *         issuedAt:
  *           type: string
  *           format: date-time
@@ -1208,12 +1208,12 @@ export class AgentController {
 	 *     tags: [ Agents ]
 	 *     summary: Grant authority to an agent.
 	 *     description: |
-	 *       Issues an authority credential to the agent, signed by one of your DIDs, with an entry in a Token Status List so it can be revoked. The credential is returned once, in this response.
+	 *       Issues an authority credential to the agent, signed by one of your DIDs, with an entry in a status list so it can be revoked (a Token Status List, or a Bitstring Status List for `delegation`). The credential is returned once, in this response.
 	 *
 	 *       - `acts-for`: an SD-JWT VC saying the agent acts for the issuer. An agent has at most one active or suspended `acts-for` grant: a second is refused with 409 `acts_for_exists` until the first is revoked or has expired.
 	 *       - `tool-scope`: an SD-JWT VC listing the tools the agent may call (`tools`).
 	 *       - `mandate`: an AP2 open mandate as an SD-JWT VC, bound to the agent's P-256 key (`mandate`). **Single hop only**: re-delegation to sub-agents is not supported and any such field is refused.
-	 *       - `delegation`: a KYA-OS delegation (`scopes`). **Untested** (gate T9) and switched off unless the server sets `ENABLE_KYA_OS_DELEGATIONS`; it has no status list entry, so revoking it does not reach verifiers.
+	 *       - `delegation`: a KYA-OS delegation (`scopes`, matched exactly) as a VC-JWT, signed with an Ed25519 key the issuer lists under `assertionMethod`. Switched off unless the server sets `ENABLE_KYA_OS_DELEGATIONS`, and labelled `untested`. The credential names the agent but does not prove who presents it: KYA-OS does not yet check that for did:cheqd agents, so treat it as a bearer credential and give it a short expiry.
 	 *     parameters:
 	 *       - name: agentId
 	 *         in: path
@@ -1304,7 +1304,7 @@ export class AgentController {
 	 *                       type: string
 	 *                       enum: [sd-jwt-vc, jwt]
 	 *                     value:
-	 *                       description: The compact SD-JWT VC (a string), or the credential for a delegation.
+	 *                       description: The compact SD-JWT VC, or the compact VC-JWT for a delegation (a string).
 	 *                 label:
 	 *                   type: string
 	 *                   enum: [untested]
@@ -1317,14 +1317,14 @@ export class AgentController {
 	 *       404:
 	 *         description: No such agent in your account, or issuerDid is not a DID in your account.
 	 *       409:
-	 *         description: The agent is not active, the issuer DID is deactivated, or the issuer DID was created before Studio moved to Credo and cannot sign agent credentials (code `issuer_engine_unsupported`).
+	 *         description: The agent is not active, the issuer DID is deactivated, or the issuer DID was created before Studio moved to Credo and cannot sign agent credentials (code `issuer_engine_unsupported`). For `delegation`, also when the issuer DID has no Ed25519 key under `assertionMethod` (code `issuer_key_unsupported`).
 	 *       501:
 	 *         description: The identity engine for this account cannot serve the agent endpoints yet. They need the Credo engine.
 	 * /agents/{agentId}/authority/{grantId}:
 	 *   delete:
 	 *     tags: [ Agents ]
 	 *     summary: Revoke an authority grant.
-	 *     description: Sets the grant's entry in its Token Status List to revoked, then records the revocation. Revoking a grant that is already revoked changes nothing and is refused with 409 `already_revoked`, as for credentials. The response is the grant itself, in the same shape as `grant` on the grant and expiry-change responses (with `status` and `summary`).
+	 *     description: Sets the grant's entry in its status list to revoked, then records the revocation. Revoking a grant that is already revoked changes nothing and is refused with 409 `already_revoked`, as for credentials. The response is the grant itself, in the same shape as `grant` on the grant and expiry-change responses (with `status` and `summary`).
 	 *     parameters:
 	 *       - name: agentId
 	 *         in: path
@@ -1407,9 +1407,9 @@ export class AgentController {
 	 *     tags: [ Agents ]
 	 *     summary: Change the expiry of an authority grant.
 	 *     description: |
-	 *       Changes a grant's expiry without revoking it. Grants are signed credentials, so Studio issues a replacement credential with the new expiry and, in the same operation, revokes the old one on its Token Status List. The grant keeps its `id`. The replacement credential is returned once, in this response. Honours `Idempotency-Key`.
+	 *       Changes a grant's expiry without revoking it. Grants are signed credentials, so Studio issues a replacement credential with the new expiry and, in the same operation, revokes the old one on its status list. The grant keeps its `id`. The replacement credential is returned once, in this response. Honours `Idempotency-Key`.
 	 *
-	 *       Refused with 409 for a grant that is revoked or expired, for a KYA-OS delegation (no status list entry, so the old credential cannot be superseded), and for a tool-scope or mandate grant made before Studio kept its claims. 400 when the new expiry is in the past or later than the platform maximum (365 days from now unless the server sets `AGENT_GRANT_MAX_LIFETIME_DAYS`). Ownership: a grant or agent that is not yours is a 404.
+	 *       Refused with 409 for a grant that is revoked or expired, and for a tool-scope or mandate grant made before Studio kept its claims. A KYA-OS delegation is refused with 403 while delegations are switched off. 400 when the new expiry is in the past or later than the platform maximum (365 days from now unless the server sets `AGENT_GRANT_MAX_LIFETIME_DAYS`). Ownership: a grant or agent that is not yours is a 404.
 	 *     parameters:
 	 *       - name: agentId
 	 *         in: path
