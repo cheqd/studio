@@ -6,6 +6,35 @@ import type { Case } from './cases.js';
 import { credentialFor } from './cases.js';
 import type { Harness, Tenant } from './harness/app.js';
 import { expect } from '@jest/globals';
+import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
+import bs58 from 'bs58';
+
+/** A private key per tenant and purpose, the same on every call. */
+const derivedKey = (t: Tenant, purpose: string) => createHash('sha256').update(`${purpose} ${t.kid}`).digest('hex');
+const importKeyOf = (t: Tenant) => derivedKey(t, 'did import');
+
+function publicKeyOf(privateKeyHex: string): Buffer {
+	const pkcs8 = Buffer.concat([
+		Buffer.from('302e020100300506032b657004220420', 'hex'),
+		Buffer.from(privateKeyHex, 'hex'),
+	]);
+	const spki = createPublicKey(createPrivateKey({ key: pkcs8, format: 'der', type: 'pkcs8' })).export({
+		format: 'der',
+		type: 'spki',
+	});
+	return spki.subarray(-32);
+}
+
+const keyImport = (t: Tenant) => ({
+	method: 'POST',
+	path: '/key/import',
+	body: {
+		type: 'Ed25519',
+		encrypted: false,
+		privateKeyHex: derivedKey(t, 'key import'),
+		alias: `imported-${t.kid}`,
+	},
+});
 
 const fakeResponse = (body: unknown) => ({
 	ok: true,
@@ -150,13 +179,13 @@ export const extraCases: Case[] = [
 	},
 	{
 		route: 'POST /did/import',
-		title: 'import a DID that another tenant already holds',
+		title: 'import a DID that another tenant already holds, with a key that really controls it',
 		request: (t) => ({
 			method: 'POST',
 			path: '/did/import',
-			body: { did: t.did, keys: [{ privateKeyHex: 'ab'.repeat(32), type: 'Ed25519', encrypted: false }] },
+			body: { did: t.did, keys: [{ privateKeyHex: importKeyOf(t), type: 'Ed25519', encrypted: false }] },
 		}),
-		prepare: (h, t) => {
+		prepare: (h, t) =>
 			h.stubVeramo('resolveDid', {
 				didDocument: {
 					'@context': ['https://www.w3.org/ns/did/v1'],
@@ -167,15 +196,14 @@ export const extraCases: Case[] = [
 							id: `${t.did}#key-1`,
 							type: 'Ed25519VerificationKey2018',
 							controller: t.did,
-							publicKeyBase58: '6QN8DfuN9hjgHgPvLXqgzqYE3jRRGRrmJQZkd5tL8paR',
+							publicKeyBase58: bs58.encode(publicKeyOf(importKeyOf(t))),
 						},
 					],
+					authentication: [`${t.did}#key-1`],
 				},
 				didDocumentMetadata: {},
 				didResolutionMetadata: {},
-			});
-			h.stubVeramo('importDid', { did: t.did, provider: 'did:cheqd:testnet', keys: [], services: [] });
-		},
+			}),
 		oracle: { kind: 'read-one' },
 		twin: false,
 		extraAssert: async (h: Harness, _attacker: Tenant, victim: Tenant) => {
@@ -186,18 +214,19 @@ export const extraCases: Case[] = [
 	{
 		route: 'POST /key/import',
 		title: 'import a key that another tenant already holds',
-		request: (t) => ({
-			method: 'POST',
-			path: '/key/import',
-			body: { type: 'Ed25519', encrypted: false, privateKeyHex: 'cd'.repeat(32), alias: `taken-${t.name}` },
-		}),
-		prepare: (h, t) =>
-			h.stubVeramo('importKey', { kid: t.kid, kms: 'postgres', type: 'Ed25519', publicKeyHex: t.publicKeyHex }),
+		request: keyImport,
+		// The target holds the key first; the control is then the owner importing its own key again
+		prepare: async (h, t) => {
+			const { method, path, body } = keyImport(t);
+			expect((await h.request(method, path, { as: t, body })).status).toBe(200);
+		},
 		oracle: { kind: 'read-one' },
 		twin: false,
 		extraAssert: async (h: Harness, _attacker: Tenant, victim: Tenant) => {
-			const [row] = await h.query('SELECT "customerId" FROM "key" WHERE "kid" = $1', [victim.kid]);
-			expect(row.customerId).toBe(victim.customerId);
+			const rows = await h.query('SELECT "customerId" FROM "key" WHERE "publicKeyAlias" = $1', [
+				keyImport(victim).body.alias,
+			]);
+			expect(rows).toEqual([{ customerId: victim.customerId }]);
 		},
 	},
 	{

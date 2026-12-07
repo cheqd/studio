@@ -10,28 +10,13 @@ export type KnownBug = {
 	summary: string;
 };
 
-/** Every known defect. A test tied to one runs as `it.failing`: it passes while the bug exists and fails once fixed. */
-export const KNOWN_BUGS: Record<string, KnownBug> = {
-	'A-057': {
-		id: 'A-057',
-		action: 'A-057',
-		summary:
-			'The M2M auth path trusts the `customer-id` header after verifying only that the bearer token is signed by the trusted issuer, so any signed user token can act as any customer. Fix is tracked as A-057 (F-07) on a separate branch; these cases pass once it lands.',
-	},
+/**
+ * Every known defect, by id. A test tied to one runs as `it.failing`: it passes while the bug exists and fails once fixed.
+ * Empty: there are none. CI enforces every case, so adding an entry here does not let a failing case through.
+ */
+export const KNOWN_BUGS: Record<string, KnownBug> = {};
 
-	'ISO-009': {
-		id: 'ISO-009',
-		summary:
-			'DELETE /admin/subscription/cancel is registered in app.ts but its auth rule is registered for POST, so the guard answers 400 "No auth rules" and a customer can never cancel their own subscription. It also means the cross-tenant cancel is only blocked by accident.',
-	},
-	'ISO-008': {
-		id: 'ISO-008',
-		summary:
-			'API key expiry is never enforced: APIKeyService.get() only rejects revoked keys although its comment says it validates expiry.',
-	},
-};
-
-export type BugId = 'A-057' | 'ISO-008' | 'ISO-009';
+export type BugId = string;
 
 /** `it` for a normal case, `it.failing` for a case whose assertions fail today because of a known bug. */
 export function itFor(test: any, bug?: BugId) {
@@ -41,7 +26,7 @@ export function itFor(test: any, bug?: BugId) {
 
 /**
  * Set ISOLATION_ENFORCE_KNOWN_BUGS=1 to run the known-bug cases as ordinary tests. On a branch that fixes a bug they
- * must then pass; on main they fail, which is how you see each bug's actual failure message.
+ * must then pass; elsewhere they fail, which is how you see each bug's actual failure message. CI always sets it.
  */
 export const ENFORCE_KNOWN_BUGS = process.env.ISOLATION_ENFORCE_KNOWN_BUGS === '1';
 

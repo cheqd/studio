@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { startHarness, type Harness } from './harness/app.js';
 import { ledgerCases, readCases, type Case } from './cases.js';
 import { extraCases } from './cases-extra.js';
+import { agentCases } from './cases-agents.js';
 import { bugLabel, callsTo, expectNoLeak, expectNotSuccessful, itFor, mentions, normaliseEchoes } from './helpers.js';
 
 let h: Harness;
@@ -35,12 +36,12 @@ function authorised(c: Case, status: number, text: string, victimOrOwner: { mark
 	}
 }
 
-describe.each([...ledgerCases, ...readCases, ...extraCases])('$route: $title', (c) => {
+describe.each([...ledgerCases, ...readCases, ...extraCases, ...agentCases])('$route: $title', (c) => {
 	it(`[${c.route}] control: the owner is authorised`, async () => {
 		const owner = h.tenantB;
-		c.prepare?.(h, owner);
+		await c.prepare?.(h, owner);
 		const req = c.request(owner, h);
-		const res = await h.request(req.method, req.path, { ...req, as: owner });
+		const res = await h.request(req.method, req.path, { ...req, as: owner, mode: c.mode });
 		// eslint-disable-next-line no-console
 		console.info(
 			`control ${c.route} -> ${res.status} ${res.text.slice(0, 160)} calls=${h.allWrites().map((x) => x.method)}`
@@ -60,10 +61,10 @@ describe.each([...ledgerCases, ...readCases, ...extraCases])('$route: $title', (
 		async () => {
 			const victim = h.tenantA;
 			const attacker = h.tenantB;
-			c.prepare?.(h, victim);
+			await c.prepare?.(h, victim);
 			const before = await h.snapshot(victim);
 			const req = c.request(victim, h);
-			const res = await h.request(req.method, req.path, { ...req, as: attacker });
+			const res = await h.request(req.method, req.path, { ...req, as: attacker, mode: c.mode });
 			// eslint-disable-next-line no-console
 			console.info(`attack ${c.route} -> ${res.status} ${res.text.slice(0, 160)}`);
 
@@ -84,21 +85,31 @@ describe.each([...ledgerCases, ...readCases, ...extraCases])('$route: $title', (
 
 	// "Not found" and "not yours" must be indistinguishable: same status, same body (identifiers the caller sent aside).
 	if (c.oracle.kind !== 'implicit' && c.twin !== false) {
-		itFor(it, c.knownBug)(
-			`[${c.route}] a missing artefact and another tenant's artefact get the same 404 and body${bugLabel(c.knownBug)}`,
-			async () => {
+		// On both engines: which one answers for another tenant's DID must not show.
+		itFor(it, c.knownBug).each(['veramo', 'credo'])(
+			`[${c.route}] a missing artefact and another tenant's on %s get the same 404 and body${bugLabel(c.knownBug)}`,
+			async (engine: string) => {
 				const victim = h.tenantA;
+				await h.query('UPDATE "identifier" SET "engine" = $1 WHERE "did" = $2', [engine, victim.did]);
 				const attacker = h.tenantB;
 				const ghost = h.ghost();
 
-				c.prepare?.(h, victim);
+				await c.prepare?.(h, victim);
 				const notYours = c.request(victim, h);
-				const refused = await h.request(notYours.method, notYours.path, { ...notYours, as: attacker });
+				const refused = await h.request(notYours.method, notYours.path, {
+					...notYours,
+					as: attacker,
+					mode: c.mode,
+				});
 
 				h.resetRecorders();
-				c.prepare?.(h, ghost);
+				await c.prepare?.(h, ghost);
 				const missing = c.request(ghost, h);
-				const absent = await h.request(missing.method, missing.path, { ...missing, as: attacker });
+				const absent = await h.request(missing.method, missing.path, {
+					...missing,
+					as: attacker,
+					mode: c.mode,
+				});
 
 				expect(absent.status).toBe(404);
 				expect(refused.status).toBe(absent.status);

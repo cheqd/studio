@@ -33,6 +33,8 @@
 		"lint": "eslint --max-warnings=0 src && prettier --check '**/*.{js,ts,cjs,mjs,json}'",
 		"test": "npm run test:unit && npm run test:e2e",
 		"test:unit": "cross-env NODE_OPTIONS='--experimental-vm-modules' jest --verbose",
+		"test:isolation": "cross-env NODE_OPTIONS='--experimental-vm-modules' jest -c tests/tenant-isolation/jest.config.cjs",
+		"test:contract": "cross-env NODE_OPTIONS='--experimental-vm-modules' jest -c tests/contract/jest.config.cjs",
 		"test:e2e": "TEST_MODE_PARALLEL=true npx playwright test -c playwright.config.ts && npx playwright test -c playwright.config.ts",
 		"typeorm": "typeorm-ts-node-esm  -d ./dist/database/ormconfig.js",
 		"add:to:types": "tsx src/database/scripts/add-migration-to-types.ts",
