@@ -18,6 +18,8 @@ beforeEach(() => h.resetRecorders());
 type SelfScoped = {
 	route: string;
 	path: string;
+	/** How the caller authenticates; an API key when not given. */
+	mode?: RequestOptions['mode'];
 	query?: Record<string, string>;
 	/** The caller's own identifier that the response should contain, when the route returns tenant data. */
 	own?: (t: Tenant) => string;
@@ -33,8 +35,9 @@ const selfScoped: SelfScoped[] = [
 	{ route: 'GET /account/analytics', path: '/account/analytics' },
 	{ route: 'GET /account/balances', path: '/account/balances' },
 	{ route: 'GET /admin/organisation/get', path: '/admin/organisation/get', own: (t) => `Tenant ${t.name}` },
-	{ route: 'GET /admin/api-key/list', path: '/admin/api-key/list', own: (t) => t.apiKey },
-	{ route: 'GET /admin/api-key/get', path: '/admin/api-key/get', own: (t) => t.spareApiKey },
+	{ route: 'GET /admin/api-key/list', path: '/admin/api-key/list', mode: 'portal', own: (t) => t.apiKey },
+	{ route: 'GET /admin/api-key/get', path: '/admin/api-key/get', mode: 'portal', own: (t) => t.spareApiKey },
+	{ route: 'GET /admin/api-key/get', path: '/admin/api-key/get', own: (t) => t.apiKey },
 	{ route: 'GET /providers/activated', path: '/providers/activated', own: (t) => t.providerTenantId },
 	{ route: 'GET /credentials/offers', path: '/credentials/offers', own: (t) => t.offerId },
 	{ route: 'GET /credentials/received', path: '/credentials/received' },
@@ -62,6 +65,7 @@ describe.each(selfScoped)('$route', (r) => {
 		const before = await h.snapshot(victim);
 		const res = await h.request('GET', r.path, {
 			as: attacker,
+			mode: r.mode,
 			...hint.options,
 			query: { ...r.query, ...hint.options.query },
 		});

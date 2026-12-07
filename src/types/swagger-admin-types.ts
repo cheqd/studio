@@ -41,6 +41,22 @@
  *         type: string
  *         enum: [agents, people, unclassified, all]
  *         default: all
+ *   responses:
+ *     APIKeyNotAllowed:
+ *       description: >-
+ *         The caller authenticated with an API key and asked for more than that key allows (`code` is
+ *         `api_key_not_allowed`), or the account lacks the scope (`forbidden`).
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               error:
+ *                 type: string
+ *                 example: An API key can only read or revoke itself. Sign in to the cheqd Studio portal to manage API keys.
+ *               code:
+ *                 type: string
+ *                 enum: [api_key_not_allowed, forbidden]
  *   schemas:
  *     AdminDayCount:
  *       type: object

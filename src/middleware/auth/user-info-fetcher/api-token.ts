@@ -62,6 +62,8 @@ export class APITokenUserInfoFetcher extends UserInfoHelper implements IUserInfo
 			response.locals.customer = customerEntity;
 			// Lets handlers say who acted (the agent activity feed shows `api-key`, never an email).
 			response.locals.authMethod = 'api-key';
+			// Which key it was, so the key routes can tell the presented key from the customer's others
+			response.locals.apiKeyFingerprint = apiEntity.fingerprint;
 			return;
 		} catch (error) {
 			const failure = apiKeyVerificationFailure(error);

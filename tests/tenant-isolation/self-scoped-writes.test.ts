@@ -50,9 +50,10 @@ describe('POST /admin/api-key/create', () => {
 		const f = forged();
 		const res = await h.request('POST', '/admin/api-key/create', {
 			as: h.tenantB,
+			mode: 'portal',
 			body: { name: 'forged', ...f.body },
 			query: f.query,
-			headers: f.headers,
+			// Without the forged headers: a session that also sends `customer-id` is refused outright
 		});
 		expect(res.status).toBe(201);
 		await expectVictimUntouched(before);

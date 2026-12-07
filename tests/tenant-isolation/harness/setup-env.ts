@@ -15,6 +15,7 @@ const defaults: Record<string, string> = {
 	LOGTO_M2M_APP_ID: 'test-m2m-id',
 	LOGTO_M2M_APP_SECRET: 'test-m2m-secret',
 	LOGTO_CLI_APP_IDS: '',
+	LOGTO_DEFAULT_RESOURCE_URL: 'http://studio.invalid',
 	LOGTO_DEFAULT_ROLE_ID: 'test-default-role',
 	LOGTO_TESTNET_ROLE_ID: 'test-testnet-role',
 	LOGTO_MAINNET_ROLE_ID: 'test-mainnet-role',

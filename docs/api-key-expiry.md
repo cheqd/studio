@@ -17,6 +17,13 @@ An API key sent in the `x-api-key` header is valid until it is revoked or its ex
 - `expiresAt` is a non-nullable `timestamptz` column, so there is no "never expires" key. A key created without
   `expiresAt` gets a default of 30 days from creation.
 
+## What an API key can do to API keys
+
+A caller that authenticates with `x-api-key` can read and revoke that same key (`GET /admin/api-key/get`,
+`DELETE /admin/api-key/revoke`). Listing keys, creating or updating a key (its own expiry included), and reading or
+revoking another key answer `403` with `code: "api_key_not_allowed"`, whether or not the other key exists. Managing keys
+needs a signed-in user: use the portal.
+
 ## Create and update
 
 `POST /admin/api-key/create` and `POST /admin/api-key/update` accept an optional `expiresAt` (ISO 8601). It must be in
