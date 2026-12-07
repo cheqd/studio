@@ -144,7 +144,7 @@ describe.each(['revoke', 'suspend', 'reinstate'] as const)('POST /trust-registry
 		statusChange.mockRejectedValue(new CredoOwnershipError(ISSUER));
 		const response = await run();
 		expect(response.statusCode).toBe(404);
-		expect(response.body).toMatchObject({ code: 'not_found' });
+		expect(response.body).toEqual({ error: 'Not found' });
 	});
 
 	it('answers 503 with Retry-After when the ledger is busy', async () => {
