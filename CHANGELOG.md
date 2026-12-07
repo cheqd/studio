@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.21.0-develop.21](https://github.com/cheqd/studio/compare/3.21.0-develop.20...3.21.0-develop.21) (2026-12-07)
+
+### Bug Fixes
+
+* **credentials:** usable Bitstring lists and clear context errors ([f8455c4](https://github.com/cheqd/studio/commit/f8455c470a96a7ff89f286a4e7abcf07d0adfd21)), closes [#945](https://github.com/cheqd/studio/issues/945) [#944](https://github.com/cheqd/studio/issues/944)
+* **credentials:** usable Bitstring lists and clear context errors ([#949](https://github.com/cheqd/studio/issues/949)) ([4036b3a](https://github.com/cheqd/studio/commit/4036b3a75c0d9c5cc8f1c3c6948080b7d418b192)), closes [#944](https://github.com/cheqd/studio/issues/944) [#945](https://github.com/cheqd/studio/issues/945) [#944](https://github.com/cheqd/studio/issues/944) [#945](https://github.com/cheqd/studio/issues/945)
+
 ## [3.21.0-develop.20](https://github.com/cheqd/studio/compare/3.21.0-develop.19...3.21.0-develop.20) (2026-12-07)
 
 ### Bug Fixes
