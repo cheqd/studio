@@ -17,8 +17,10 @@
  * `LockDataSource` whose connections come from a dedicated pool (`createPayerLockSource`), never the main pool:
  * the write itself needs the main pool, so locks taken from it can exhaust it and stall the service. With the
  * dedicated pool, a write that finds every lock connection busy keeps retrying within its bounded wait, then
- * fails with `LedgerUnavailableError`.
+ * fails with `LedgerUnavailableError`. Which customer may take one is decided first, in memory (`lock-admission.ts`).
  */
+
+import type { LockAdmission, LockHolder } from './lock-admission.js';
 
 /** The part of a TypeORM `EntityManager` this helper needs. */
 export interface LockManager {
@@ -31,6 +33,8 @@ export interface LockDataSource {
 	transaction<T>(work: (manager: LockManager) => Promise<T>): Promise<T>;
 	/** A dedicated connection for a session-level lock. Optional so test doubles for other paths need not supply it. */
 	createQueryRunner?(): LockRunner;
+	/** Shares the lock connections between customers. Absent when there is no pool to share. */
+	readonly admission?: LockAdmission;
 }
 
 /** The part of a TypeORM `QueryRunner` the session lock needs: one connection, held until `release`. */
@@ -46,6 +50,8 @@ export interface AdvisoryLockOptions {
 }
 
 export interface PayerLockOptions extends AdvisoryLockOptions {
+	/** Whose ledger write this is. Every ledger write gives it; a lock for anything else leaves it out. */
+	holder?: LockHolder;
 	/** First pause between attempts at the database lock, in milliseconds (doubles up to `retryMaxMs`). */
 	retryInitialMs?: number;
 	retryMaxMs?: number;
@@ -152,6 +158,11 @@ const unavailable = (payerAddress: string, waitedMs: number) =>
 		`The ledger write for payer ${payerAddress} could not start within ${waitedMs}ms: another write for the same payer is still running`
 	);
 
+const noPlace = (waitedMs: number) =>
+	new LedgerUnavailableError(
+		`The ledger write could not start within ${waitedMs}ms: too many other ledger writes are running`
+	);
+
 /** Takes this payer's in-process slot, waiting in memory (no connection) until `deadline`. Returns the release function. */
 function acquireQueueSlot(
 	payerAddress: string,
@@ -200,43 +211,35 @@ function acquireQueueSlot(
 /**
  * Takes the session-level lock on a dedicated connection, retrying with backoff until `deadline`. The
  * connection is returned to the pool between attempts, so a long wait for another instance holds none.
- * Returns the runner that owns the lock; the caller must call `unlockPayer` with it.
+ * The same goes for the customer's place in the pool. Returns the runner that owns the lock; the caller must call
+ * `unlockPayer` with it, and then `leave`.
  */
 async function acquireSessionLock(
 	dataSource: LockDataSource,
 	payerAddress: string,
 	deadline: number,
-	options: Required<Pick<PayerLockOptions, 'now' | 'sleep' | 'retryInitialMs' | 'retryMaxMs'>>,
+	options: Required<Pick<PayerLockOptions, 'now' | 'sleep' | 'retryInitialMs' | 'retryMaxMs'>> &
+		Pick<PayerLockOptions, 'holder'>,
 	startedAt: number
-): Promise<LockRunner> {
+): Promise<{ runner: LockRunner; leave: () => void }> {
 	if (!dataSource.createQueryRunner) throw new Error('This data source cannot provide a dedicated connection');
 	let pause = options.retryInitialMs;
 	for (;;) {
-		const runner = dataSource.createQueryRunner();
-		let locked = false;
-		try {
-			await runner.connect();
-		} catch (error) {
-			await runner.release().catch(() => undefined);
-			if (!(error instanceof LockPoolBusyError)) throw error;
-			// No lock connection is free: wait and retry like a lock held elsewhere, within the same deadline
-			const remaining = deadline - options.now();
-			if (remaining <= 0) throw unavailable(payerAddress, options.now() - startedAt);
-			await options.sleep(Math.min(remaining, Math.round(pause * (0.5 + Math.random()))));
-			pause = Math.min(options.retryMaxMs, pause * 2);
-			continue;
+		let leave: () => void = () => undefined;
+		if (dataSource.admission && options.holder) {
+			const place = await dataSource.admission.acquire(options.holder, deadline - options.now());
+			if (!place) throw noPlace(options.now() - startedAt);
+			leave = place;
 		}
+		let runner: LockRunner | null;
 		try {
-			const rows = (await runner.query(`SELECT pg_try_advisory_lock(hashtext($1)) AS locked`, [
-				payerAddress,
-			])) as { locked: boolean }[];
-			locked = rows?.[0]?.locked === true;
+			runner = await tryLock(dataSource.createQueryRunner(), payerAddress);
 		} catch (error) {
-			await runner.release();
+			leave();
 			throw error;
 		}
-		if (locked) return runner;
-		await runner.release();
+		if (runner) return { runner, leave };
+		leave();
 
 		const remaining = deadline - options.now();
 		if (remaining <= 0) throw unavailable(payerAddress, options.now() - startedAt);
@@ -245,6 +248,27 @@ async function acquireSessionLock(
 		await options.sleep(wait);
 		pause = Math.min(options.retryMaxMs, pause * 2);
 	}
+}
+
+/** One attempt: the runner when it now owns the lock, or null when no connection is free or the lock is held elsewhere. */
+async function tryLock(runner: LockRunner, payerAddress: string): Promise<LockRunner | null> {
+	try {
+		await runner.connect();
+	} catch (error) {
+		await runner.release().catch(() => undefined);
+		if (error instanceof LockPoolBusyError) return null;
+		throw error;
+	}
+	let locked = false;
+	try {
+		const rows = (await runner.query(`SELECT pg_try_advisory_lock(hashtext($1)) AS locked`, [payerAddress])) as {
+			locked: boolean;
+		}[];
+		locked = rows?.[0]?.locked === true;
+	} finally {
+		if (!locked) await runner.release();
+	}
+	return locked ? runner : null;
 }
 
 async function unlockPayer(runner: LockRunner, payerAddress: string): Promise<void> {
@@ -291,13 +315,14 @@ export async function withPayerLock<T>(
 		const releaseSlot = await acquireQueueSlot(payerAddress, deadline, { now }, startedAt);
 		try {
 			if (dataSource.options.type !== 'postgres') return await work();
-			const runner = await acquireSessionLock(
+			const { runner, leave } = await acquireSessionLock(
 				dataSource,
 				payerAddress,
 				deadline,
 				{
 					now,
 					sleep,
+					holder: options.holder,
 					retryInitialMs: options.retryInitialMs ?? DEFAULT_RETRY_INITIAL_MS,
 					retryMaxMs: options.retryMaxMs ?? DEFAULT_RETRY_MAX_MS,
 				},
@@ -306,7 +331,7 @@ export async function withPayerLock<T>(
 			try {
 				return await work();
 			} finally {
-				await unlockPayer(runner, payerAddress);
+				await unlockPayer(runner, payerAddress).finally(leave);
 			}
 		} finally {
 			releaseSlot();

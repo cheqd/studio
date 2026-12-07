@@ -118,7 +118,7 @@ export function createCredoEngine(): CredoEngine {
 	return new CredoEngine({
 		store,
 		runtime,
-		withPayerLock: (address, work) => withPayerLock(sharedPayerLockSource(), address, work),
+		withPayerLock: (address, work, holder) => withPayerLock(sharedPayerLockSource(), address, work, { holder }),
 		resolverUrl: process.env.RESOLVER_URL,
 		statusListOwnership: new TypeOrmStatusListOwnership(dataSource),
 	});

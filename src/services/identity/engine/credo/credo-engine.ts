@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { LockHolder } from '../../lock-admission.js';
 import type { CustomerEntity } from '../../../../database/entities/customer.entity.js';
 import type { KeyEntity } from '../../../../database/entities/key.entity.js';
 import type { ExportDidResponse, ListDIDRequestOptions, ListDidsResponseBody } from '../../../../types/did.js';
@@ -74,7 +75,7 @@ export interface CredoEngineDependencies {
 	store: CredoEngineStore;
 	runtime: CredoRuntime;
 	/** Runs `work` while holding the ledger lock for this payer address (see `ledger-lock.ts`). */
-	withPayerLock: <T>(payerAddress: string, work: () => Promise<T>) => Promise<T>;
+	withPayerLock: <T>(payerAddress: string, work: () => Promise<T>, holder: LockHolder) => Promise<T>;
 	resolverUrl?: string;
 	fetch?: typeof fetch;
 	/** The shared internal-destination block; for status lists hosted outside did:cheqd and Token Status Lists */
@@ -384,10 +385,13 @@ export class CredoEngine implements IdentityEngine {
 			];
 		}
 
-		const result = await this.withPayerLock(payerAddress, () =>
-			this.runtime.withTenant(tenantId, (session) =>
-				session.createDid({ didDocument: document, network, keys: links })
-			)
+		const result = await this.withPayerLock(
+			payerAddress,
+			() =>
+				this.runtime.withTenant(tenantId, (session) =>
+					session.createDid({ didDocument: document, network, keys: links })
+				),
+			{ customerId, network }
 		);
 		if (result.state !== 'finished')
 			throw new Error(`Failed to create ${document.id}: ${result.reason ?? result.state}`);
@@ -431,8 +435,10 @@ export class CredoEngine implements IdentityEngine {
 
 		this.assertNoExtraSigners(publicKeyHexs, didDocument, previous.didDocument);
 
-		const result = await this.withPayerLock(payerAddress, () =>
-			this.runtime.withTenant(tenantId, (session) => session.updateDid({ did, didDocument, keys: links }))
+		const result = await this.withPayerLock(
+			payerAddress,
+			() => this.runtime.withTenant(tenantId, (session) => session.updateDid({ did, didDocument, keys: links })),
+			{ customerId, network }
 		);
 		if (result.state !== 'finished') throw new Error(`Failed to update ${did}: ${result.reason ?? result.state}`);
 
@@ -470,8 +476,10 @@ export class CredoEngine implements IdentityEngine {
 		const gasLimit = deactivationGasLimit({ didDocument: resolved.didDocument, versionCount });
 
 		const payerAddress = await this.payerFor(customerId, network);
-		const result = await this.withPayerLock(payerAddress, () =>
-			this.runtime.withTenant(tenantId, (session) => session.deactivateDid(did, { gasLimit }))
+		const result = await this.withPayerLock(
+			payerAddress,
+			() => this.runtime.withTenant(tenantId, (session) => session.deactivateDid(did, { gasLimit })),
+			{ customerId, network }
 		);
 		if (result.state !== 'finished')
 			throw new Error(`Failed to deactivate ${did}: ${result.reason ?? result.state}`);
@@ -525,17 +533,20 @@ export class CredoEngine implements IdentityEngine {
 		if (publicKeyHexs?.length)
 			this.assertNoExtraSigners(publicKeyHexs, (await this.runtime.resolveDid(did)).didDocument);
 
-		const result = await this.withPayerLock(payerAddress, () =>
-			this.runtime.withTenant(tenantId, (session) =>
-				session.createResource(did, {
-					id: payload.id ?? randomUUID(),
-					name: payload.name,
-					resourceType: payload.resourceType,
-					version: payload.version,
-					alsoKnownAs: payload.alsoKnownAs as { uri: string; description: string }[] | undefined,
-					data: payload.data as Uint8Array | string,
-				})
-			)
+		const result = await this.withPayerLock(
+			payerAddress,
+			() =>
+				this.runtime.withTenant(tenantId, (session) =>
+					session.createResource(did, {
+						id: payload.id ?? randomUUID(),
+						name: payload.name,
+						resourceType: payload.resourceType,
+						version: payload.version,
+						alsoKnownAs: payload.alsoKnownAs as { uri: string; description: string }[] | undefined,
+						data: payload.data as Uint8Array | string,
+					})
+				),
+			{ customerId, network }
 		);
 		if (result.state !== 'finished') {
 			throw new Error(`Failed to create the resource on ${did}: ${result.reason ?? result.state}`);
