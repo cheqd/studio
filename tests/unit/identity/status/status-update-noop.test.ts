@@ -4,8 +4,9 @@
  * engine's own reads are exercised in tests/unit/identity/credo-engine/status-lists.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { Cheqd } from '@cheqd/did-provider-cheqd';
+import { Cheqd, setOutboundFetch } from '@cheqd/did-provider-cheqd';
 import { createBitstring, encodeBitstring, setBitstringStatus } from '@credo-ts/cheqd';
+import { guardedFetch } from '../../../../src/helpers/guarded-fetch.js';
 import { Veramo } from '../../../../src/services/identity/providers/studio/agent.js';
 import {
 	statusTransitionConflict,
@@ -71,13 +72,10 @@ function veramoReader() {
 }
 
 describe('no-op status changes on the Veramo engine (Bitstring, real plugin read)', () => {
-	let fetchSpy: ReturnType<typeof jest.spyOn>;
 	beforeEach(() => {
-		fetchSpy = jest
-			.spyOn(globalThis, 'fetch')
-			.mockImplementation(async () => new Response(JSON.stringify(publishedList()), { status: 200 }));
+		setOutboundFetch(async () => new Response(JSON.stringify(publishedList()), { status: 200 }));
 	});
-	afterEach(() => fetchSpy.mockRestore());
+	afterEach(() => setOutboundFetch(guardedFetch));
 
 	it.each<[StatusUpdateAction, number, string | null]>([
 		['revoke', 5, 'already_revoked'],

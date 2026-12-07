@@ -9,6 +9,7 @@ import { OperationCategoryNameEnum, OperationNameEnum } from '../../types/consta
 import { IResourceTrack, ITrackOperation } from '../../types/track.js';
 import { eventTracker } from '../track/tracker.js';
 import { DefaultResolverUrl, DIDMetadataDereferencingResult } from '@cheqd/did-provider-cheqd';
+import { guardedFetch } from '../../helpers/guarded-fetch.js';
 dotenv.config();
 
 /**
@@ -60,7 +61,7 @@ export class ResourceConnector {
 				`${process.env.RESOLVER_URL || DefaultResolverUrl}${did}?` +
 					`resourceId=${resourcePayload.id}&resourceMetadata=true`
 			);
-			const didDereferencing = (await (await fetch(url)).json()) as DIDMetadataDereferencingResult;
+			const didDereferencing = (await (await guardedFetch(url)).json()) as DIDMetadataDereferencingResult;
 			const resource = didDereferencing.contentMetadata.linkedResourceMetadata[0];
 
 			// track resource creation

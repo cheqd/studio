@@ -34,6 +34,7 @@ import {
 	Cheqd,
 	getResolver as CheqdDidResolver,
 	DefaultResolverUrl,
+	setOutboundFetch,
 	type ResourcePayload,
 	type ICheqdBroadcastStatusListArgs,
 	type ICheqdCheckCredentialStatusWithStatusListArgs,
@@ -91,8 +92,10 @@ import {
 	VC_REMOVE_ORIGINAL_FIELDS,
 } from '../../../../types/constants.js';
 import { toCoin, toDefaultDkg, toMinimalDenom } from '../../../../helpers/helpers.js';
+import { guardedFetch } from '../../../../helpers/guarded-fetch.js';
 import { LdStatusContexts } from '../../../../helpers/ld-status-contexts.js';
 import { withNormalisedBitstringStatusPurpose } from './bitstring-status-purpose.js';
+import { withGuardedDocumentLoader } from './guarded-document-loader.js';
 import { jwtDecode } from 'jwt-decode';
 import type {
 	BitstringStatusListEntry as BitstringStatusListEntryType,
@@ -114,6 +117,17 @@ import { countDidVersions, deactivationGasLimit } from '../../engine/deactivatio
 // dynamic import to avoid circular dependency
 const VeridaResolver =
 	process.env.ENABLE_VERIDA_CONNECTOR === 'true' ? (await import('@verida/vda-did-resolver')).getResolver : undefined;
+
+// Status list URLs and DIDs come from callers: the cheqd plugin and resolver send every request through the guard
+// (patches/@cheqd+did-provider-cheqd)
+setOutboundFetch(guardedFetch);
+
+/** Reads a DID document from an endpoint named in a did:vda record (patches/@verida+vda-did-resolver). */
+export async function getVeridaDocument(endpoint: string): Promise<{ data: unknown }> {
+	const response = await guardedFetch(endpoint);
+	if (!response.ok) throw new Error('The DID document could not be fetched');
+	return { data: await response.json() };
+}
 
 export class Veramo {
 	static instance = new Veramo();
@@ -165,7 +179,9 @@ export class Veramo {
 
 			// handle optional dependencies
 			if (VeridaResolver) {
-				const veridaResolver = VeridaResolver();
+				const veridaResolver = VeridaResolver({ get: getVeridaDocument } as Parameters<
+					typeof VeridaResolver
+				>[0]);
 
 				// add verida resolver to resolver map
 				Object.assign(resolvers, veridaResolver);
@@ -181,15 +197,17 @@ export class Veramo {
 		if (enableCredential) {
 			plugins.push(
 				new CredentialPlugin(),
-				new CredentialIssuerLD({
-					// Veramo reads contexts only from these maps; status-list contexts are not in its defaults (U-50)
-					contextMaps: [LdDefaultContexts, LdStatusContexts],
-					suites: [
-						new VeramoJsonWebSignature2020(),
-						new VeramoEd25519Signature2018(),
-						new VeramoEd25519Signature2020(),
-					],
-				}),
+				withGuardedDocumentLoader(
+					new CredentialIssuerLD({
+						// Bundled contexts; status-list contexts are not in Veramo's defaults (U-50)
+						contextMaps: [LdDefaultContexts, LdStatusContexts],
+						suites: [
+							new VeramoJsonWebSignature2020(),
+							new VeramoEd25519Signature2018(),
+							new VeramoEd25519Signature2020(),
+						],
+					})
+				),
 				new DataStore(dbConnection),
 				new DataStoreORM(dbConnection)
 			);
@@ -321,7 +339,7 @@ export class Veramo {
 		}
 
 		// TODO replace with CheqdDidResolver.resolve() after new release
-		return fetch(`${process.env.RESOLVER_URL || DefaultResolverUrl}/${didUrl}`, {
+		return guardedFetch(`${process.env.RESOLVER_URL || DefaultResolverUrl}/${didUrl}`, {
 			headers: header,
 			keepalive: true,
 		});
@@ -1198,7 +1216,7 @@ export class Veramo {
 		try {
 			// fetch resource metadata
 			const resourceMetadataVersioned = (await (
-				await fetch(url, {
+				await guardedFetch(url, {
 					headers: {
 						Accept: 'application/ld+json;profile=https://w3id.org/did-resolution',
 					},
@@ -1233,7 +1251,9 @@ export class Veramo {
 			url.searchParams.delete('resourceMetadata');
 
 			// fetch resource
-			const resource = (await (await fetch(url)).json()) as StatusList2021Revocation | StatusList2021Suspension;
+			const resource = (await (await guardedFetch(url)).json()) as
+				| StatusList2021Revocation
+				| StatusList2021Suspension;
 
 			// return result
 			return {
