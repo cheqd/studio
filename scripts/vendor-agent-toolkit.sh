@@ -10,7 +10,7 @@
 # `@cheqd/agent-identity` dependency of the AP2 package follows), so the commit is visible in the tarball name.
 #
 # Usage: scripts/vendor-agent-toolkit.sh <path-to-agent-toolkit-checkout> <commit>
-# Example: scripts/vendor-agent-toolkit.sh ../agent-toolkit a831d48
+# Example: scripts/vendor-agent-toolkit.sh ../agent-toolkit 1f59549
 set -euo pipefail
 
 TOOLKIT_REPO="${1:?path to the agent-toolkit checkout}"
