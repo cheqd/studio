@@ -8,12 +8,15 @@ import {
 } from '@cheqd/agent-identity-ap2';
 import type {
 	CheckoutMandate,
+	MandateConsumptionStore,
+	MandateContext,
 	OpenCheckoutMandate,
 	OpenPaymentMandate,
 	PaymentMandate,
 	VerifiedOpenMandatePresentation,
 } from '@cheqd/agent-identity-ap2';
 import { VCT } from '../../types/agent.js';
+import type { EngineTokenStatusReading } from '../identity/engine/types.js';
 import type { PublicJwk } from './agent-keys.js';
 
 /**
@@ -171,52 +174,65 @@ export interface MandateVerificationInput {
 	nonce: string;
 	/** The issuer's public key, resolved from the issuer DID by the caller, never read from the token. */
 	issuerPublicJwk: Record<string, unknown>;
-	/** The agent's keys from its DID document: the mandate's `cnf` must be one of them. */
+	/** The agent's current keys from its DID document: the mandate's `cnf` must be one of them. */
 	agentKeys: PublicJwk[];
 	/** Epoch seconds, for tests. */
 	now?: number;
-	/** A closed mandate to check against the open one (one transaction). */
-	closedMandate?: PaymentMandate | CheckoutMandate;
+	/** The one transaction being authorised. Required: an open mandate on its own authorises no payment. */
+	closedMandate: PaymentMandate | CheckoutMandate;
 	/** The merchant-signed checkout JWT, for a checkout mandate chain. */
 	checkoutJwt?: string;
+	/** Marks the nonce used. Must be atomic, and answer false when it was used before. */
+	consumeNonce: (nonce: string) => Promise<boolean>;
+	/** Reads the mandate's Token Status List entry (the engine's `getTokenStatus`). */
+	readStatus: (uri: string, index: number) => Promise<EngineTokenStatusReading>;
+	/**
+	 * Checks the running totals and records the use in one atomic step, per mandate. The toolkit's own store does that
+	 * within one process only: a verifier with more than one replica needs a database behind this.
+	 */
+	consumption: Pick<MandateConsumptionStore, 'checkAndRecordUse'>;
 }
 
 export interface MandateVerification {
 	ok: boolean;
 	reasons: string[];
 	vct?: string;
-	/** `status.status_list` of the open mandate, for the caller to read against the list. */
+	/** `status.status_list` of the open mandate. */
 	status?: { idx: number; uri: string };
 	issuer?: string;
 	subject?: string;
 }
 
 /**
- * Verifies a presented open mandate with the toolkit: SD-JWT VC signature against the pinned issuer key, Key
- * Binding JWT (audience, nonce, `cnf`), key continuity with the agent's DID document, and, when a closed mandate
- * is given, the transaction binding and every constraint. Consumption (budget and recurrence totals) is not
- * tracked here: the toolkit's store is file-based and Studio runs more than one replica.
+ * Verifies a presented open mandate for one transaction and, when everything holds, records the use. The toolkit
+ * checks the SD-JWT VC signature against the pinned issuer key, the Key Binding JWT (audience, nonce, age, `cnf`), key
+ * continuity with the agent's DID document, the transaction binding and the constraints. What it leaves to its caller
+ * is checked here: that the presentation is a single hop, that `transaction_data` covers the closed mandate, that the
+ * mandate is not revoked, that the nonce is new, and that the running totals allow the payment.
+ *
+ * Nothing is recorded for a refused presentation, except that a nonce is spent once everything before the totals
+ * holds. Studio has no endpoint that calls this yet: a mandate is verified by whoever is being paid.
  */
 export async function verifyOpenMandate(input: MandateVerificationInput): Promise<MandateVerification> {
-	const verify = (token: string, vct: string | undefined) => {
+	const vct = peekVct(input.presentation);
+	if (vct !== VCT.paymentOpenMandate && vct !== VCT.checkoutOpenMandate)
+		return { ok: false, reasons: ['unsupported_vct'] };
+	// AP2 joins the hops of a delegation chain with `~~`. The toolkit does not implement chains and does not name them
+	if (input.presentation.includes('~~')) return { ok: false, reasons: ['chained_mandate_not_supported'], vct };
+
+	let verified: VerifiedOpenMandatePresentation<OpenPaymentMandate | OpenCheckoutMandate>;
+	try {
 		const options = {
-			token,
+			token: input.presentation,
 			issuerPublicJwk: input.issuerPublicJwk,
 			expectedAudience: input.audience,
 			expectedNonce: input.nonce,
 			...(input.now !== undefined ? { currentDate: input.now } : {}),
 		};
-		return vct === VCT.checkoutOpenMandate
-			? verifyOpenCheckoutMandatePresentation(options)
-			: verifyOpenPaymentMandatePresentation(options);
-	};
-	const vct = peekVct(input.presentation);
-	if (vct !== VCT.paymentOpenMandate && vct !== VCT.checkoutOpenMandate)
-		return { ok: false, reasons: ['unsupported_vct'] };
-
-	let verified: VerifiedOpenMandatePresentation<OpenPaymentMandate | OpenCheckoutMandate>;
-	try {
-		verified = await verify(input.presentation, vct);
+		verified =
+			vct === VCT.checkoutOpenMandate
+				? await verifyOpenCheckoutMandatePresentation(options)
+				: await verifyOpenPaymentMandatePresentation(options);
 	} catch (error) {
 		return {
 			ok: false,
@@ -225,32 +241,22 @@ export async function verifyOpenMandate(input: MandateVerificationInput): Promis
 		};
 	}
 
+	const payload = verified.payload as unknown as Record<string, unknown>;
+	const status = readStatusClaim(payload);
 	const reasons: string[] = [];
 	const continuity = await Promise.all(input.agentKeys.map((key) => verifySameKeyContinuity(verified.cnfJwk, key)));
 	if (!continuity.some((result) => result.ok)) reasons.push('cnf_not_an_agent_key');
+	if (!verified.keyBinding.transaction_data?.length) reasons.push('transaction_data_required');
+	else if (!verifyTransactionDataBinding(verified.keyBinding, input.closedMandate))
+		reasons.push('closed_mandate_not_bound_by_kb_jwt');
+	const statusProblem = await mandateStatusProblem(status, input.readStatus);
+	if (statusProblem) reasons.push(statusProblem);
 
-	if (input.closedMandate) {
-		if (!verifyTransactionDataBinding(verified.keyBinding, input.closedMandate))
-			reasons.push('closed_mandate_not_bound_by_kb_jwt');
-		if (vct === VCT.paymentOpenMandate) {
-			const chain = PaymentMandateChain.parse([
-				verified.payload as OpenPaymentMandate,
-				input.closedMandate as PaymentMandate,
-			]);
-			reasons.push(...chain.verify());
-		} else if (input.checkoutJwt) {
-			const chain = CheckoutMandateChain.parse([
-				verified.payload as OpenCheckoutMandate,
-				input.closedMandate as CheckoutMandate,
-			]);
-			reasons.push(...chain.verify(input.checkoutJwt));
-		} else {
-			reasons.push('checkout_jwt_required');
-		}
+	if (reasons.length === 0 && status) {
+		if (await input.consumeNonce(input.nonce))
+			reasons.push(...(await reserveUse(input, verified.payload, vct, status)));
+		else reasons.push('nonce_already_used');
 	}
-
-	const payload = verified.payload as unknown as Record<string, unknown>;
-	const status = readStatusClaim(payload);
 	return {
 		ok: reasons.length === 0,
 		reasons,
@@ -259,6 +265,52 @@ export async function verifyOpenMandate(input: MandateVerificationInput): Promis
 		...(typeof payload.iss === 'string' ? { issuer: payload.iss } : {}),
 		...(typeof payload.sub === 'string' ? { subject: payload.sub } : {}),
 	};
+}
+
+/** Every Studio mandate has a status entry, so one without, or one that cannot be read and verified, is refused. */
+async function mandateStatusProblem(
+	status: { idx: number; uri: string } | undefined,
+	readStatus: MandateVerificationInput['readStatus']
+): Promise<string | undefined> {
+	if (!status) return 'mandate_status_missing';
+	const reading = await readStatus(status.uri, status.idx).catch(() => undefined);
+	if (!reading?.verified) return 'mandate_status_unverified';
+	if (reading.status === 0) return undefined;
+	return reading.status === 1 ? 'mandate_revoked' : 'mandate_not_valid';
+}
+
+/** Evaluates every constraint against the totals so far and records this use, under the store's lock for the mandate. */
+async function reserveUse(
+	input: MandateVerificationInput,
+	open: OpenPaymentMandate | OpenCheckoutMandate,
+	vct: string,
+	status: { idx: number; uri: string }
+): Promise<string[]> {
+	const payment = vct === VCT.paymentOpenMandate;
+	const amount: unknown = payment ? (input.closedMandate as PaymentMandate).payment_amount?.amount : 0;
+	if (!isNonNegInt(amount)) return ['Malformed payment_amount: expected a non-negative integer amount'];
+	if (!payment && !input.checkoutJwt) return ['checkout_jwt_required'];
+	// Without a budget or a recurrence the mandate covers one transaction
+	const repeatable = open.constraints.some((c) =>
+		['payment.budget', 'payment.agent_recurrence'].includes((c as { type: string }).type)
+	);
+	const check = (context: MandateContext): string[] => {
+		const violations = payment
+			? PaymentMandateChain.parse([open as OpenPaymentMandate, input.closedMandate as PaymentMandate]).verify({
+					mandateContext: context,
+				})
+			: CheckoutMandateChain.parse([open as OpenCheckoutMandate, input.closedMandate as CheckoutMandate]).verify(
+					input.checkoutJwt as string
+				);
+		return !repeatable && context.total_uses > 0 ? [...violations, 'mandate_already_used'] : violations;
+	};
+	try {
+		// The status entry is unique to the credential, so it names the mandate
+		const used = await input.consumption.checkAndRecordUse(`${status.uri}#${status.idx}`, amount as number, check);
+		return used.ok ? [] : [...used.violations];
+	} catch (error) {
+		return [`consumption_unavailable: ${error instanceof Error ? error.message : 'unknown'}`];
+	}
 }
 
 function peekVct(presentation: string): string | undefined {

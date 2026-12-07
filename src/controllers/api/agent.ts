@@ -1261,14 +1261,14 @@ export class AgentController {
 	 *                       Payment mandates (`type: payment`):
 	 *                       - `payment.amount_range`: `currency` (ISO 4217, for example `USD`), `max` and optional `min`, whole numbers in MINOR units (cents): `max: 5000` is 50.00 USD. Limits each payment.
 	 *                       - `payment.budget`: `currency` and `max` in MAJOR units (`max: 200` is 200.00 USD). The total across payments.
-	 *                       - `payment.allowed_payees`: `allowed`, a list of merchants, each `{ "name": "Example Shop" }`.
-	 *                       - `payment.agent_recurrence`: `frequency`, one of ON_DEMAND, DAILY, WEEKLY, BIWEEKLY, MONTHLY, QUARTERLY, ANNUALLY, and optional `max_occurrences` (a whole number). The merchant, not Studio, tracks spend per period.
+	 *                       - `payment.allowed_payees`: `allowed`, a list of merchants, each with a `name` and either `id` or `website`. AP2 matches a payee by `id`, or by `name` and `website` together: one with a `name` alone is accepted here but matches no payee, so every payment is refused.
+	 *                       - `payment.agent_recurrence`: `frequency`, one of ON_DEMAND, DAILY, WEEKLY, BIWEEKLY, MONTHLY, QUARTERLY, ANNUALLY, and optional `max_occurrences` (a whole number). AP2 verifiers refuse it unless the mandate also has `payment.amount_range` and `payment.budget`. The merchant, not Studio, tracks spend per period.
 	 *                       - `payment.execution_date`: `not_before` and/or `not_after`, ISO 8601 dates.
 	 *                       - `payment.allowed_payment_instruments`: `allowed`, a list of `{ "id", "type" }`.
 	 *                       - `payment.allowed_pisps`: `allowed`, a list of `{ "legal_name", "brand_name", "domain_name" }`.
 	 *                       - `payment.reference`: `conditional_transaction_id`.
 	 *                       Checkout mandates (`type: checkout`):
-	 *                       - `checkout.allowed_merchants`: `allowed`, a list of `{ "name" }`.
+	 *                       - `checkout.allowed_merchants`: `allowed`, a list of merchants, matched as for `payment.allowed_payees`.
 	 *                       - `checkout.line_items`: `items`, a list of `{ "id", "quantity", "acceptable_items": [{ "id", "title" }] }`.
 	 *                     items:
 	 *                       type: object
@@ -1285,6 +1285,10 @@ export class AgentController {
 	 *                       - type: payment.allowed_payees
 	 *                         allowed:
 	 *                           - name: Example Shop
+	 *                             website: https://shop.example
+	 *                       - type: payment.budget
+	 *                         currency: USD
+	 *                         max: 200
 	 *                       - type: payment.agent_recurrence
 	 *                         frequency: WEEKLY
 	 *     responses:

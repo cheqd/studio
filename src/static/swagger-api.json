@@ -6172,7 +6172,7 @@
                       },
                       "constraints": {
                         "type": "array",
-                        "description": "AP2 constraints, at least one. Each is an object with `type` and only the fields below; any other field is refused with 400.\nPayment mandates (`type: payment`):\n- `payment.amount_range`: `currency` (ISO 4217, for example `USD`), `max` and optional `min`, whole numbers in MINOR units (cents): `max: 5000` is 50.00 USD. Limits each payment.\n- `payment.budget`: `currency` and `max` in MAJOR units (`max: 200` is 200.00 USD). The total across payments.\n- `payment.allowed_payees`: `allowed`, a list of merchants, each `{ \"name\": \"Example Shop\" }`.\n- `payment.agent_recurrence`: `frequency`, one of ON_DEMAND, DAILY, WEEKLY, BIWEEKLY, MONTHLY, QUARTERLY, ANNUALLY, and optional `max_occurrences` (a whole number). The merchant, not Studio, tracks spend per period.\n- `payment.execution_date`: `not_before` and/or `not_after`, ISO 8601 dates.\n- `payment.allowed_payment_instruments`: `allowed`, a list of `{ \"id\", \"type\" }`.\n- `payment.allowed_pisps`: `allowed`, a list of `{ \"legal_name\", \"brand_name\", \"domain_name\" }`.\n- `payment.reference`: `conditional_transaction_id`.\nCheckout mandates (`type: checkout`):\n- `checkout.allowed_merchants`: `allowed`, a list of `{ \"name\" }`.\n- `checkout.line_items`: `items`, a list of `{ \"id\", \"quantity\", \"acceptable_items\": [{ \"id\", \"title\" }] }`.\n",
+                        "description": "AP2 constraints, at least one. Each is an object with `type` and only the fields below; any other field is refused with 400.\nPayment mandates (`type: payment`):\n- `payment.amount_range`: `currency` (ISO 4217, for example `USD`), `max` and optional `min`, whole numbers in MINOR units (cents): `max: 5000` is 50.00 USD. Limits each payment.\n- `payment.budget`: `currency` and `max` in MAJOR units (`max: 200` is 200.00 USD). The total across payments.\n- `payment.allowed_payees`: `allowed`, a list of merchants, each with a `name` and either `id` or `website`. AP2 matches a payee by `id`, or by `name` and `website` together: one with a `name` alone is accepted here but matches no payee, so every payment is refused.\n- `payment.agent_recurrence`: `frequency`, one of ON_DEMAND, DAILY, WEEKLY, BIWEEKLY, MONTHLY, QUARTERLY, ANNUALLY, and optional `max_occurrences` (a whole number). AP2 verifiers refuse it unless the mandate also has `payment.amount_range` and `payment.budget`. The merchant, not Studio, tracks spend per period.\n- `payment.execution_date`: `not_before` and/or `not_after`, ISO 8601 dates.\n- `payment.allowed_payment_instruments`: `allowed`, a list of `{ \"id\", \"type\" }`.\n- `payment.allowed_pisps`: `allowed`, a list of `{ \"legal_name\", \"brand_name\", \"domain_name\" }`.\n- `payment.reference`: `conditional_transaction_id`.\nCheckout mandates (`type: checkout`):\n- `checkout.allowed_merchants`: `allowed`, a list of merchants, matched as for `payment.allowed_payees`.\n- `checkout.line_items`: `items`, a list of `{ \"id\", \"quantity\", \"acceptable_items\": [{ \"id\", \"title\" }] }`.\n",
                         "items": {
                           "type": "object",
                           "required": [
@@ -6207,9 +6207,15 @@
                             "type": "payment.allowed_payees",
                             "allowed": [
                               {
-                                "name": "Example Shop"
+                                "name": "Example Shop",
+                                "website": "https://shop.example"
                               }
                             ]
+                          },
+                          {
+                            "type": "payment.budget",
+                            "currency": "USD",
+                            "max": 200
                           },
                           {
                             "type": "payment.agent_recurrence",
