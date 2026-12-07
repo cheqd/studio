@@ -48,3 +48,74 @@ export function issuanceStatus<T>(credentialStatus: T): T {
 	}
 	return credentialStatus;
 }
+
+const DEFAULT_BITSTRING_MESSAGES = [
+	{ status: '0x0', message: 'valid' },
+	{ status: '0x1', message: 'revoked' },
+	{ status: '0x2', message: 'suspended' },
+	{ status: '0x3', message: 'unknown' },
+];
+/** Bits per entry for a number of messages (2^bits), for the sizes a Bitstring list can have. */
+const SIZE_FOR_MESSAGES: Record<number, number> = { 2: 1, 4: 2, 16: 4, 256: 8 };
+
+export interface BitstringListRequest {
+	statusPurpose?: string | string[];
+	statusSize?: number;
+	statusMessages?: { status: string; message: string }[];
+}
+
+const purposesOf = (value: unknown): string[] =>
+	(Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : [])
+		.map((purpose) => String(purpose).trim())
+		.filter((purpose) => purpose !== '');
+
+/**
+ * What to create a Bitstring Status List with, so that credentials can be issued against it. Issuing uses the `message`
+ * purpose, so a list asked for with only `revocation` or `suspension` could be created and then never used (#945).
+ * `message` is added to what the caller asked for, with two bits an entry (valid, revoked, suspended, unknown) unless
+ * the caller chose. Lists that already name `message`, and `refresh` lists, are left as asked.
+ */
+export function usableBitstringList(request: BitstringListRequest): BitstringListRequest {
+	const purposes = purposesOf(request.statusPurpose);
+	const revocable = purposes.includes('revocation') || purposes.includes('suspension');
+	if (!revocable || purposes.includes('message')) {
+		// One purpose stays a string, as it is published today; `a,b` becomes the array the engines read
+		return purposes.length > 1 ? { ...request, statusPurpose: purposes } : request;
+	}
+	const { statusMessages } = request;
+	const statusSize = request.statusSize ?? (statusMessages ? SIZE_FOR_MESSAGES[statusMessages.length] : 2);
+	return {
+		statusPurpose: ['message', ...purposes],
+		statusSize,
+		statusMessages: statusMessages ?? (Number(statusSize) === 2 ? DEFAULT_BITSTRING_MESSAGES : undefined),
+	};
+}
+
+/** Why a new Bitstring list could not hold the statuses it is for, or undefined when it can. */
+export function unusableBitstringList(request: BitstringListRequest): string | undefined {
+	if (!purposesOf(request.statusPurpose).includes('suspension') || Number(request.statusSize) !== 1) return undefined;
+	return 'statusSize: a list for suspension needs 2 or more, because 1 bit can only say valid or revoked. Leave statusSize out to use 2';
+}
+
+/** A credential was asked for against a status list that cannot be issued against. The caller's to fix: 400. */
+export class UnusableStatusListError extends Error {
+	readonly code = 'unusable_status_list';
+	constructor(listName: string, listPurposes: string[]) {
+		super(
+			`Status list '${listName}' was created for ${listPurposes.join(', ')} only, and credentials are issued against a Bitstring list with the message purpose. Nothing was issued. Create a new list (statusPurpose=revocation or suspension now includes message) and issue with that`
+		);
+		this.name = 'UnusableStatusListError';
+	}
+}
+
+/** Throws when a stored Bitstring list does not have the purpose being issued with. Unknown purposes are let through. */
+export function assertIssuableList(
+	listName: string,
+	listPurpose: unknown,
+	issuing: { statusListType?: string; statusPurpose?: string }
+): void {
+	if (issuing.statusListType !== StatusListType.Bitstring) return;
+	const purposes = purposesOf(listPurpose);
+	if (purposes.length === 0 || purposes.includes(issuing.statusPurpose ?? 'message')) return;
+	throw new UnusableStatusListError(listName, purposes);
+}

@@ -1,5 +1,6 @@
 import type { Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
+import { UnusableStatusListError } from './issuance-status.js';
 import { LedgerUnavailableError } from '../services/identity/ledger-lock.js';
 import { EngineNotImplementedError } from '../services/identity/engine/credo-engine.js';
 import { EngineGoneError, EngineRoutingUnavailableError } from '../services/identity/engine/errors.js';
@@ -12,6 +13,17 @@ import {
 	CredoUndefinedTermsError,
 	NotImplementedByEngineError,
 } from '../services/identity/engine/credo/errors.js';
+
+/**
+ * The answer when a JSON-LD `@context` could not be loaded, for both engines: each wraps the JSON-LD library's error in
+ * its own, so the text is what they share (#944). Says nothing about why, which could describe an internal address.
+ */
+function unloadableContext(error: unknown): string | undefined {
+	const message = error instanceof Error ? error.message : '';
+	if (!message.includes('Dereferencing a URL did not result in a valid JSON-LD object')) return undefined;
+	const url = /URL: \\?"(https?:\/\/[^"\\\s]+)/.exec(message)?.[1];
+	return `A JSON-LD @context could not be loaded${url ? `: ${url}` : ''}. Check that every address in '@context' exists and returns JSON-LD (for example "https://schema.org"), or issue the credential in the 'jwt' format. Nothing was issued.`;
+}
 
 /** What a typed engine failure becomes on the wire. `error` is safe to show: no stack, no internal text. */
 export interface MappedEngineError {
@@ -36,6 +48,8 @@ export interface MappedEngineError {
  *   CredoOwnershipError                           -> 404 (the same answer for "not yours" and "does not exist")
  *   CredoExtraSignersNotSupported                 -> 400 (publicKeyHexs on a Credo DID)
  *   CredoUndefinedTerms                           -> 400 (JSON-LD attributes no @context defines)
+ *   UnusableStatusList                            -> 400 (a list that cannot be issued against)
+ *   JSON-LD context that cannot be loaded         -> 400, naming it when the library does
  *   CredoConfigurationError                       -> 503, without the variable names (they are logged)
  *   CredoTenantMissing                            -> 500, as before
  */
@@ -77,6 +91,11 @@ export function mapEngineError(error: unknown, options: { log?: boolean } = {}):
 	if (error instanceof CredoUndefinedTermsError) {
 		return { status: StatusCodes.BAD_REQUEST, code: error.code, error: error.message };
 	}
+	if (error instanceof UnusableStatusListError) {
+		return { status: StatusCodes.BAD_REQUEST, code: error.code, error: error.message };
+	}
+	const context = unloadableContext(error);
+	if (context) return { status: StatusCodes.BAD_REQUEST, code: 'context_unavailable', error: context };
 	if (error instanceof CredoOwnershipError) {
 		return { status: StatusCodes.NOT_FOUND, code: 'not_found', error: error.message };
 	}

@@ -234,3 +234,27 @@ describe('mapEngineError and engineErrorResponse', () => {
 		expect(engineErrorResponse(respond(), null)).toBeUndefined();
 	});
 });
+
+describe('errors a caller can fix when issuing', () => {
+	const jsonld =
+		'Dereferencing a URL did not result in a valid JSON-LD object. Possible causes are an inaccessible URL perhaps due to a same-origin policy, too many redirects, a non-JSON response.';
+
+	it('names a JSON-LD context that could not be loaded, from either engine (#944)', () => {
+		const credo = mapEngineError(
+			new Error(`Error issuing W3C JSON-LD VC. ${jsonld} URL: "https://schema.org/schema.jsonld".`)
+		);
+		expect(credo).toMatchObject({ status: 400, code: 'context_unavailable' });
+		expect(credo?.error).toContain('could not be loaded: https://schema.org/schema.jsonld.');
+		const veramo = mapEngineError(new Error(`Error: jsonld.InvalidUrl: ${jsonld}`));
+		expect(veramo).toMatchObject({ status: 400, code: 'context_unavailable' });
+		expect(mapEngineError(new Error('some other failure'))).toBeUndefined();
+	});
+
+	it('answers 400 for a status list that cannot be issued against (#945)', async () => {
+		const { UnusableStatusListError } = await import('../../../../src/helpers/issuance-status.js');
+		expect(mapEngineError(new UnusableStatusListError('old', ['revocation']))).toMatchObject({
+			status: 400,
+			code: 'unusable_status_list',
+		});
+	});
+});

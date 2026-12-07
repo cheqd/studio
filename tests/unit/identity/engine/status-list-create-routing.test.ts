@@ -12,6 +12,7 @@ const did = 'did:cheqd:testnet:5f3b3b2e-0000-4000-8000-000000000001';
 
 let built: string[];
 let recorded: string | null | undefined;
+let bitstringOptions: Record<string, unknown> | undefined;
 
 const stubEngine = (name: 'veramo' | 'credo') =>
 	({
@@ -19,13 +20,19 @@ const stubEngine = (name: 'veramo' | 'credo') =>
 		createUnencryptedStatusList2021: async () => {
 			throw new Error('stop after routing');
 		},
-		createUnencryptedBitstringStatusList: async () => {
+		createUnencryptedBitstringStatusList: async (
+			_did: string,
+			_resource: unknown,
+			options: Record<string, unknown>
+		) => {
+			bitstringOptions = options;
 			throw new Error('stop after routing');
 		},
 	}) as unknown as IdentityEngine;
 
 beforeEach(() => {
 	built = [];
+	bitstringOptions = undefined;
 	jest.spyOn(console, 'info').mockImplementation(() => undefined);
 	jest.spyOn(console, 'error').mockImplementation(() => undefined);
 	const router = new EngineRouter(
@@ -86,5 +93,25 @@ describe('creating an unencrypted status list follows the engine that holds its 
 			await create(listType, purpose);
 			expect(built).toEqual([expected]);
 		}
+	});
+});
+
+describe('creating a Bitstring list for revocation or suspension (#945)', () => {
+	it.each(['veramo', 'credo'])('asks the %s engine for a list credentials can be issued against', async (engine) => {
+		recorded = engine;
+		await create('BitstringStatusList', 'revocation');
+		expect(bitstringOptions).toMatchObject({ statusPurpose: ['message', 'revocation'], size: 2 });
+		expect(bitstringOptions?.statusMessages).toHaveLength(4);
+	});
+
+	it('refuses a one-bit suspension list before reaching an engine', async () => {
+		recorded = 'credo';
+		const result = await new CredentialStatusService().createUnencryptedStatusList(
+			{ did, statusListName: 'list', statusSize: 1 } as never,
+			{ listType: 'BitstringStatusList', statusPurpose: 'suspension' } as never,
+			customer
+		);
+		expect(result).toMatchObject({ success: false, statusCode: 400 });
+		expect(built).toEqual([]);
 	});
 });

@@ -44,7 +44,7 @@
  *           type: array
  *           items:
  *             type: string
- *           example: [https://schema.org/schema.jsonld, https://veramo.io/contexts/profile/v1]
+ *           example: [https://schema.org, https://veramo.io/contexts/profile/v1]
  *         type:
  *           description: Optional properties to be included in the `type` property of the credential.
  *           type: array
@@ -474,7 +474,7 @@
  *           type: array
  *           items:
  *             type: string
- *           example: [https://schema.org/schema.jsonld, https://veramo.io/contexts/profile/v1]
+ *           example: [https://schema.org, https://veramo.io/contexts/profile/v1]
  *         type:
  *           description: Optional properties to be included in the `type` property of the credential.
  *           type: array
@@ -624,7 +624,7 @@
  *           type: array
  *           items:
  *             type: string
- *           example: [https://schema.org/schema.jsonld, https://veramo.io/contexts/profile/v1]
+ *           example: [https://schema.org, https://veramo.io/contexts/profile/v1]
  *         parentAccreditation:
  *           description: DID URL of the parent Verifiable Accreditation, required for accredit/attest operation.
  *           type: string
