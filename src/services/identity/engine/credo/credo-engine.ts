@@ -120,6 +120,21 @@ function relativeMethodId(did: string, id: string): string {
 }
 
 /**
+ * The create and update answers as documented for `POST /did/create` and `POST /did/update`: each key with its
+ * controller, plus the keys that signed (`controllerKeyRefs`, `controllerKeys`). Public key information only.
+ */
+function withControllerKeys(identifier: EngineIdentifier, links: DidKeyLink[]): EngineIdentifier {
+	const keys = (identifier.keys ?? []).map((key) => ({ ...key, controller: identifier.did }));
+	const controllerKeyRefs = links.map((link) => link.kmsKeyId);
+	return {
+		...identifier,
+		keys,
+		controllerKeyRefs,
+		controllerKeys: keys.filter((key) => controllerKeyRefs.includes(key.kid)),
+	};
+}
+
+/**
  * The Credo implementation of `IdentityEngine` (migration plan, section 3, "Rules for the Credo engine").
  *
  * - One Credo tenant per Studio customer, created on the customer's first operation and recorded in
@@ -377,13 +392,14 @@ export class CredoEngine implements IdentityEngine {
 		if (result.state !== 'finished')
 			throw new Error(`Failed to create ${document.id}: ${result.reason ?? result.state}`);
 
-		return this.store.saveIdentifier(customerId, {
+		const saved = await this.store.saveIdentifier(customerId, {
 			did: document.id,
 			provider: `did:cheqd:${network}`,
 			controllerKeyId: links[0].kmsKeyId,
 			keyIds: links.map((link) => link.kmsKeyId),
 			services: (document.service as Record<string, unknown>[]) ?? [],
 		});
+		return withControllerKeys(saved, links);
 	}
 
 	async updateDid(
@@ -429,7 +445,8 @@ export class CredoEngine implements IdentityEngine {
 			services: (didDocument.service as Record<string, unknown>[]) ?? [],
 		});
 		// The ledger transaction of this update, for callers that report it (agent key rotation, U-86)
-		return result.txHash ? { ...saved, txHash: result.txHash } : saved;
+		const identifier = withControllerKeys(saved, links);
+		return result.txHash ? { ...identifier, txHash: result.txHash } : identifier;
 	}
 
 	async deactivateDid(did: string, customer: CustomerEntity, publicKeyHexs?: string[]): Promise<boolean> {

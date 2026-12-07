@@ -275,6 +275,19 @@ describe('createDid', () => {
 		expect(identifier.controllerKeyId).toBe(input.keys[0].kmsKeyId); // P-256 is the default signing key
 	});
 
+	it('answers create and update with the documented controller key fields, public parts only', async () => {
+		const key = await aliceKey(h);
+		const document = documentFor(`${DID_NS}a`, key.publicKeyHex, 'Ed25519VerificationKey2018');
+		const created = await h.engine.createDid('testnet', document, alice);
+		const updated = await h.engine.updateDid(document, alice);
+		for (const identifier of [created, updated]) {
+			expect(identifier.controllerKeyRefs).toEqual([key.kid]);
+			expect(identifier.controllerKeys).toMatchObject([{ kid: key.kid, controller: document.id }]);
+			expect(identifier.keys).toMatchObject([{ kid: key.kid, controller: document.id }]);
+			expect(JSON.stringify(identifier)).not.toContain('privateKeyHex');
+		}
+	});
+
 	it('takes the payer lock before the ledger call and releases it after', async () => {
 		const key = await aliceKey(h);
 		h.events.length = 0;

@@ -1,5 +1,5 @@
 diff --git a/node_modules/@credo-ts/cheqd/build/dids/CheqdDidRegistrar.mjs b/node_modules/@credo-ts/cheqd/build/dids/CheqdDidRegistrar.mjs
-index 7a0f150..eff8a10 100644
+index 7a0f150..016920c 100644
 --- a/node_modules/@credo-ts/cheqd/build/dids/CheqdDidRegistrar.mjs
 +++ b/node_modules/@credo-ts/cheqd/build/dids/CheqdDidRegistrar.mjs
 @@ -373,7 +373,7 @@ var CheqdDidRegistrar = class {
@@ -10,6 +10,21 @@ index 7a0f150..eff8a10 100644
 +			const response = await cheqdLedgerService.deactivate(agentContext, didDocument, signInputs, versionId, options.options?.fee, options.options?.feeOptions);
  			assertTxSucceeded(response);
  			await didRepository.update(agentContext, didRecord);
+ 			return {
+@@ -427,7 +427,13 @@ var CheqdDidRegistrar = class {
+ 			});
+ 			const payloadToSign = MsgCreateResourcePayload.encode(resourcePayload).finish();
+ 			const didDocumentInstance = JsonTransformer.fromJSON(didDocument, DidDocument);
+-			const signInputs = await this.signPayload(agentContext, payloadToSign, didDocumentInstance.verificationMethod, didRecord.keys);
++			// Studio patch: sign with the DID's authentication keys this wallet holds, not with every verification method. A
++			// DID may list keys held elsewhere (for example an assertion key of the customer's own). The ledger needs at least
++			// one signature per controller, and every signature sent must be valid.
++			const authentication = didDocumentInstance.findVerificationMethodsByPurpose(["authentication"]) ?? [];
++			const held = authentication.filter((method) => didRecord.keys?.some((key) => method.id === `${did}${key.didDocumentRelativeKeyId}` || method.id === key.didDocumentRelativeKeyId));
++			const signers = held.length > 0 ? held : authentication.length > 0 ? authentication : didDocumentInstance.verificationMethod;
++			const signInputs = await this.signPayload(agentContext, payloadToSign, signers, didRecord.keys);
+ 			const response = await cheqdLedgerService.createResource(agentContext, did, resourcePayload, signInputs, resource.fee, resource.feeOptions);
+ 			assertTxSucceeded(response);
  			return {
 diff --git a/node_modules/@credo-ts/cheqd/build/ledger/CheqdLedgerService.mjs b/node_modules/@credo-ts/cheqd/build/ledger/CheqdLedgerService.mjs
 index 60ac547..43861ff 100644
