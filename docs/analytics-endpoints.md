@@ -100,8 +100,10 @@ lower bound.
 Operation: Studio has no scheduler, so a batch of at most `LEDGER_INDEXER_BATCH_SIZE` addresses is started in the
 background by a faucet request or a staff view of this route, at most once per `LEDGER_INDEXER_RUN_INTERVAL_MINUTES` per
 process. Unchecked addresses go first, then the stalest (`LEDGER_INDEXER_RECHECK_HOURS`). A failed lookup is retried with
-backoff and never stored as "no writes"; three failed addresses in a row end the run. Rows are replaced whole, so
-repeated or overlapping runs are safe. Logs carry counts only.
+backoff and never stored as "no writes"; three failed addresses in a row end the run. A row the database refuses is
+skipped and the run goes on. A failed or refused address is left out for an hour. Rows are replaced whole, so repeated or
+overlapping runs are safe. Logs carry counts and error codes only. The source must be an `https` URL on a public
+address; redirects and pages over 2 MiB are refused.
 
 The other Admin Analytics tabs use existing routes: Overview (`/admin/analytics/overview`, `/funnels`) and Usage
 (`/endpoints`, `/top-accounts`, `/plan-mix`). The funnels lack the portal-event steps; plan mix has no segment filter.
