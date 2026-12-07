@@ -731,6 +731,8 @@ describe('methods another agent will build', () => {
 			'createTokenStatusList',
 			'setTokenStatus',
 			'getTokenStatus',
+			'createBitstringRevocationList',
+			'revokeOnBitstringList',
 		];
 		const proto = Object.getOwnPropertyNames(Object.getPrototypeOf(engine)).filter(
 			(name) =>

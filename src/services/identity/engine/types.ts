@@ -228,6 +228,14 @@ export interface EngineTokenStatusList {
 	resourceId?: string;
 }
 
+/** A W3C Bitstring Status List credential for revocation, one bit per entry, signed with `eddsa-jcs-2022`. */
+export interface EngineBitstringRevocationList {
+	/** The list's URL: its `id`, and the `statusListCredential` of the credentials on it. */
+	uri: string;
+	name: string;
+	size: number;
+}
+
 export interface EngineTokenStatusUpdate {
 	index: number;
 	status: EngineTokenStatus;

@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from '@jest/globals';
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
+import type { KeyObject } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
+import { createRevocationChecker, createStatusListProofVerifier } from '@kya-os/mcp/card';
 import {
 	createBitstring,
 	encodeBitstring,
@@ -43,6 +45,8 @@ class StatusRuntime extends FakeRuntime {
 	tokenLists = new Map<string, string>(); // `${did}|${name}`
 	didDocuments = new Map<string, Record<string, unknown>>();
 	signed: unknown[] = [];
+	/** The private key behind `session.sign`, for tests that check a real signature. */
+	signingKey?: KeyObject;
 	written: {
 		did: string;
 		resource: { id: string; name: string; resourceType: string; data: unknown; version?: string };
@@ -80,6 +84,9 @@ class StatusRuntime extends FakeRuntime {
 		return super.withTenant(tenantId, (session) =>
 			work({
 				...session,
+				...(this.signingKey
+					? { sign: async ({ data }) => new Uint8Array(sign(null, data, this.signingKey as KeyObject)) }
+					: {}),
 				createResource: async (did, resource) => {
 					this.written.push({ did, resource: resource as never });
 					const result = await session.createResource(did, resource);
@@ -1050,5 +1057,135 @@ describe('status changes that would change nothing, read through the Credo engin
 				alice
 			)
 		).toMatchObject({ statusCode: 409, code: 'not_suspended' });
+	});
+});
+
+describe('signed Bitstring revocation lists (for KYA-OS)', () => {
+	const uri = `${URL_BASE}${DID}?resourceName=revocations&resourceType=BitstringStatusListCredential`;
+	let h: Harness;
+	beforeEach(() => {
+		h = harness();
+		const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+		const jwk = publicKey.export({ format: 'jwk' }) as { x: string };
+		h.runtime.signingKey = privateKey;
+		h.store.keys.push({
+			kid: 'ed-key',
+			type: 'Ed25519',
+			publicKeyHex: Buffer.from(jwk.x, 'base64url').toString('hex'),
+			customerId: 'alice',
+		} as never);
+		h.runtime.didDocuments.set(DID, {
+			id: DID,
+			verificationMethod: [
+				{
+					id: `${DID}#key-1`,
+					type: 'JsonWebKey2020',
+					controller: DID,
+					publicKeyJwk: { kty: 'EC', crv: 'P-256' },
+				},
+				{ id: `${DID}#key-2`, type: 'JsonWebKey2020', controller: DID, publicKeyJwk: jwk },
+			],
+			authentication: [`${DID}#key-1`, `${DID}#key-2`],
+			assertionMethod: [`${DID}#key-1`, `${DID}#key-2`],
+		});
+	});
+
+	const latest = () =>
+		JSON.parse(new TextDecoder().decode(h.runtime.written.at(-1)?.resource.data as Uint8Array)) as Record<
+			string,
+			any
+		>;
+	/** The KYA-OS status checker, with the list's proof required. */
+	const check = (index: number) =>
+		createRevocationChecker({
+			fetch: async (url: string) => ({ ok: url === uri, status: 200, json: async () => latest() }) as never,
+			verifyStatusList: createStatusListProofVerifier({
+				didResolver: { resolve: async (did: string) => h.runtime.didDocuments.get(did) as never },
+			}),
+		})(
+			{
+				type: 'BitstringStatusListEntry',
+				statusPurpose: 'revocation',
+				statusListIndex: String(index),
+				statusListCredential: uri,
+			} as never,
+			{ credentialIssuer: DID }
+		);
+
+	it('publishes the credential itself, signed with the Ed25519 assertion key, under the payer lock', async () => {
+		const list = await h.engine.createBitstringRevocationList(DID, { name: 'revocations' }, alice);
+		expect(list).toEqual({ uri, name: 'revocations', size: 131072 });
+		expect(h.runtime.written[0].resource.resourceType).toBe('BitstringStatusListCredential');
+		expect(latest()).toMatchObject({ id: uri, issuer: DID, proof: { verificationMethod: `${DID}#key-2` } });
+		expect(decodeBitstring(latest().credentialSubject.encodedList)).toHaveLength(16384);
+		expect(h.events.indexOf('lock:cheqd1alice')).toBeLessThan(h.events.indexOf('createResource'));
+		expect(await check(0)).toEqual({ revoked: false, fresh: true });
+	});
+
+	it('revokes entries in one write and keeps earlier revocations; KYA-OS and Studio both read them', async () => {
+		await h.engine.createBitstringRevocationList(DID, { name: 'revocations' }, alice);
+		await h.engine.revokeOnBitstringList(DID, uri, [3], alice);
+		await h.engine.revokeOnBitstringList(DID, uri, [9, 131071], alice);
+		expect(h.runtime.written).toHaveLength(3);
+		for (const index of [3, 9, 131071])
+			expect(await check(index)).toMatchObject({ revoked: true, code: 'delegation_revoked' });
+		for (const index of [2, 4, 8, 10]) expect(await check(index)).toEqual({ revoked: false, fresh: true });
+		const entry = (statusListIndex: string) => ({
+			statusListCredential: uri,
+			statusPurpose: 'revocation',
+			statusListIndex,
+		});
+		expect(await h.engine.checkBitstringStatusList(DID, entry('3'), alice)).toMatchObject({ valid: false });
+		expect(await h.engine.checkBitstringStatusList(DID, entry('4'), alice)).toMatchObject({ valid: true });
+	});
+
+	it('refuses another customer, another DID, an index off the list, a name in use and a short list', async () => {
+		await expect(h.engine.createBitstringRevocationList(DID, { name: 'x', size: 1024 }, alice)).rejects.toThrow(
+			/at least 131072/
+		);
+		await expect(h.engine.createBitstringRevocationList(DID, { name: 'x' }, bob)).rejects.toThrow(
+			/not found in wallet/
+		);
+		await h.engine.createBitstringRevocationList(DID, { name: 'revocations' }, alice);
+		await expect(h.engine.createBitstringRevocationList(DID, { name: 'revocations' }, alice)).rejects.toThrow(
+			/already exists/
+		);
+		await expect(h.engine.revokeOnBitstringList(DID, uri, [1], bob)).rejects.toThrow(/not found in wallet/);
+		await expect(h.engine.revokeOnBitstringList(DID, uri.replace(DID, OTHER_DID), [1], alice)).rejects.toThrow(
+			/not found in wallet/
+		);
+		await expect(h.engine.revokeOnBitstringList(DID, uri, [131072], alice)).rejects.toThrow(/out of range/);
+		expect(h.runtime.written).toHaveLength(1);
+	});
+
+	it('refuses to sign when the DID lists its Ed25519 key only for authentication', async () => {
+		h.runtime.didDocuments.get(DID)!.assertionMethod = [`${DID}#key-1`];
+		await expect(h.engine.createBitstringRevocationList(DID, { name: 'revocations' }, alice)).rejects.toThrow(
+			/no Ed25519 key under assertionMethod/
+		);
+		expect(h.runtime.written).toHaveLength(0);
+	});
+
+	it('is not rewritten by the credential-status update, which would drop the proof', async () => {
+		await h.engine.createBitstringRevocationList(DID, { name: 'revocations' }, alice);
+		await expect(
+			h.engine.updateUnencryptedStatusList(
+				DID,
+				'BitstringStatusList',
+				{ indices: [1], statusListName: 'revocations', statusAction: 1 },
+				alice
+			)
+		).rejects.toThrow();
+		expect(h.runtime.written).toHaveLength(1);
+	});
+
+	it('does not touch an enveloped Studio list of the same type', async () => {
+		h.runtime.put(DID, 'revocations', 'BitstringStatusListCredential', {
+			bitstringStatusListCredential: {
+				credentialSubject: { encodedList: encodeBitstring(createBitstring(8, 1)) },
+			},
+		});
+		await expect(h.engine.revokeOnBitstringList(DID, uri, [1], alice)).rejects.toThrow(/not found/);
+		expect(h.runtime.written).toHaveLength(0);
 	});
 });

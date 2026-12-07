@@ -60,6 +60,7 @@ import { CredoStatusLists, type StatusListOwnership } from './status-lists.js';
 import { deactivationGasLimit } from '../deactivation-gas.js';
 import type { EngineAccreditationOutcome, EngineAccreditationVerifyRequest } from '../types.js';
 import type {
+	EngineBitstringRevocationList,
 	EngineTokenStatusList,
 	EngineTokenStatusListOptions,
 	EngineTokenStatusReading,
@@ -187,6 +188,7 @@ export class CredoEngine implements IdentityEngine {
 			withPayerLock: dependencies.withPayerLock,
 			ensureTenant: (customerId) => this.ensureTenant(customerId),
 			safeFetch: dependencies.safeFetch ?? defaultSafeFetch,
+			signWithDidKey: (request, customer) => this.signer.signWithDidKey(request, customer),
 			resolverUrl: this.resolverUrl,
 		});
 		this.accreditations = new CredoAccreditations({
@@ -894,6 +896,16 @@ export class CredoEngine implements IdentityEngine {
 	}
 	getTokenStatus(listUri: string, index: number): Promise<EngineTokenStatusReading> {
 		return this.statusLists.getTokenStatus(listUri, index);
+	}
+	createBitstringRevocationList(
+		did: string,
+		options: { name: string; size?: number },
+		customer: CustomerEntity
+	): Promise<EngineBitstringRevocationList> {
+		return this.statusLists.createBitstringRevocationList(did, options, customer);
+	}
+	revokeOnBitstringList(did: string, listUri: string, indexes: number[], customer: CustomerEntity): Promise<void> {
+		return this.statusLists.revokeOnBitstringList(did, listUri, indexes, customer);
 	}
 	remunerateStatusList2021(
 		_options: EngineFeePaymentOptions,

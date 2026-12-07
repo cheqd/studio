@@ -14,10 +14,13 @@ import {
 import type { CustomerEntity } from '../../../../database/entities/customer.entity.js';
 import type { SafeFetch } from '../../../../helpers/safe-fetch.js';
 import { STATUS_LIST_MAX_LENGTH } from '../../../../types/constants.js';
+import { ed25519AssertionKeyId } from '../assertion-key.js';
 import { EngineGoneError } from '../errors.js';
 import type {
+	EngineBitstringRevocationList,
 	EngineResourcePayload,
 	EngineSignedInput,
+	EngineSignRequest,
 	EngineStatusListOptions,
 	EngineStatusResult,
 	EngineTokenStatusList,
@@ -26,6 +29,14 @@ import type {
 	EngineTokenStatusUpdate,
 	JsonObject,
 } from '../types.js';
+import {
+	BITSTRING_LIST_MIN_ENTRIES,
+	buildRevocationList,
+	isSignedRevocationList,
+	revocationListBytes,
+	revocationListUri,
+	signRevocationList,
+} from './bitstring-revocation-list.js';
 import { encodeLegacyBitstring as encodeBitstring } from './status-list-codec.js';
 import { CredoOwnershipError, NotImplementedByEngineError } from './errors.js';
 import type { CredoEngineStore, CredoRuntime } from './ports.js';
@@ -91,6 +102,8 @@ export interface StatusListDependencies {
 	withPayerLock: <T>(payerAddress: string, work: () => Promise<T>) => Promise<T>;
 	ensureTenant: (customerId: string) => Promise<string>;
 	safeFetch: SafeFetch;
+	/** Raw signatures with a customer's DID key; checks the customer owns the DID and the key. */
+	signWithDidKey: (request: EngineSignRequest, customer: CustomerEntity) => Promise<Uint8Array>;
 	/** Base of the public resolver, ending in `/identifiers/`; builds the `uri` of a Token Status List. */
 	resolverUrl: string;
 	now?: () => Date;
@@ -726,6 +739,17 @@ export class CredoStatusLists {
 					? await this.readByUrl(parsed.did, `${parsed.did}/resources/${parsed.resourceId}`)
 					: await this.readLatest(parsed.did, parsed.name, parsed.resourceType);
 			if (!found.found) throw new Error('[credo]: STATUS_RETRIEVAL_ERROR');
+			if (isSignedRevocationList(found.resource)) {
+				const list = found.resource;
+				return {
+					format: 'BitstringStatusList',
+					data: list as unknown as Record<string, any>,
+					bits: decodeBitstring(list.credentialSubject.encodedList),
+					statusSize: 1,
+					purposes: ['revocation'],
+					encoding: 'base64url',
+				};
+			}
 			return this.parse(found.resource, 'checkBitstringStatusList');
 		}
 		let body: unknown;
@@ -888,6 +912,93 @@ export class CredoStatusLists {
 		);
 		const key = { revoke: 'revoked', suspend: 'suspended', reinstate: 'unsuspended' }[action];
 		return many || result.error ? result : { ...result, [key]: (result[key] as boolean[])[0] };
+	}
+
+	// ------------------------------------------------------------------- signed Bitstring revocation list
+
+	async createBitstringRevocationList(
+		did: string,
+		options: { name: string; size?: number },
+		customer: CustomerEntity
+	): Promise<EngineBitstringRevocationList> {
+		const customerId = this.customerId(customer);
+		const network = this.network(did);
+		if (!options.name) throw new Error('A Bitstring revocation list needs a name');
+		const size = options.size ?? BITSTRING_LIST_MIN_ENTRIES;
+		assertListLengthWithinLimit(size, 'size');
+		if (size < BITSTRING_LIST_MIN_ENTRIES)
+			throw new Error(`size must be at least ${BITSTRING_LIST_MIN_ENTRIES} entries`);
+		await this.assertOwnsList(customerId, did, options.name);
+		// A second list of the same name would be a new version of the first and clear its revocations
+		if ((await this.readLatest(did, options.name, BITSTRING_TYPE)).found)
+			throw new Error(`A Bitstring list named '${options.name}' already exists under ${did}`);
+
+		const uri = revocationListUri(this.deps.resolverUrl, did, options.name);
+		await this.deps.withPayerLock(await this.payerFor(customerId, network), () =>
+			this.publishRevocationList(did, options.name, uri, createBitstring(size, 1), customer)
+		);
+		return { uri, name: options.name, size };
+	}
+
+	async revokeOnBitstringList(
+		did: string,
+		listUri: string,
+		indexes: number[],
+		customer: CustomerEntity
+	): Promise<void> {
+		const customerId = this.customerId(customer);
+		const network = this.network(did);
+		const parsed = parseLegacyStatusListUri(listUri);
+		if (!parsed || !('name' in parsed) || parsed.did !== did || parsed.resourceType !== BITSTRING_TYPE)
+			throw new CredoOwnershipError(`Status list ${listUri}`);
+		await this.assertOwnsList(customerId, did, parsed.name);
+
+		// Read, change and write inside the payer lock, so two updates to one list cannot overwrite each other
+		await this.deps.withPayerLock(await this.payerFor(customerId, network), async () => {
+			const found = await this.readLatest(did, parsed.name, BITSTRING_TYPE);
+			if (!found.found || !isSignedRevocationList(found.resource))
+				throw new Error(`Bitstring revocation list ${listUri} not found`);
+			const bits = decodeBitstring(found.resource.credentialSubject.encodedList);
+			for (const index of indexes) setBitstringStatus(bits, index, 1, 1);
+			// The `id` the list was published with, which is what the credentials on it name
+			await this.publishRevocationList(did, parsed.name, found.resource.id, bits, customer);
+		});
+	}
+
+	/** Signs and writes one version. The caller holds the payer lock. */
+	private async publishRevocationList(
+		did: string,
+		name: string,
+		uri: string,
+		bits: Uint8Array,
+		customer: CustomerEntity
+	): Promise<void> {
+		const customerId = this.customerId(customer);
+		const kid = await this.ed25519AssertionKey(did);
+		const now = this.now();
+		const list = await signRevocationList(buildRevocationList(uri, did, bits, now), kid, now, (data) =>
+			this.deps.signWithDidKey({ did, kid, alg: 'EdDSA', data }, customer)
+		);
+		const tenantId = await this.deps.ensureTenant(customerId);
+		const result = await this.deps.runtime.withTenant(tenantId, (session) =>
+			session.createResource(did, {
+				id: randomUUID(),
+				name,
+				resourceType: BITSTRING_TYPE,
+				version: now.toISOString(),
+				data: revocationListBytes(list),
+			})
+		);
+		if (result.state !== 'finished')
+			throw new Error(`Failed to publish the Bitstring revocation list: ${result.reason ?? result.state}`);
+	}
+
+	/** Verifiers accept the proof only from an Ed25519 key listed under `assertionMethod`, so nothing else will do. */
+	private async ed25519AssertionKey(did: string): Promise<string> {
+		const { didDocument } = await this.deps.runtime.resolveDid(did);
+		const kid = didDocument ? ed25519AssertionKeyId(didDocument) : undefined;
+		if (!kid) throw new Error(`${did} has no Ed25519 key under assertionMethod to sign a Bitstring list with`);
+		return kid;
 	}
 
 	// ----------------------------------------------------------------------------- token status list
