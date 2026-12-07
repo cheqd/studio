@@ -19,6 +19,7 @@ async function start() {
 	const app = express();
 	app.use(refuseRepeatedQueryParameters);
 	app.get('/admin/customers', CustomersAdminController.listValidator, controller.list.bind(controller));
+	app.post('/credential-status/create/unencrypted', (request, response) => void response.json(request.query));
 	server = await new Promise<Server>((resolve) => {
 		const s = app.listen(0, '127.0.0.1', () => resolve(s));
 	});
@@ -40,6 +41,19 @@ describe('repeated query parameters', () => {
 	it.each(['', '?q=a&status=active', '?q=a,b', '?q='])('lets %p through', async (query) => {
 		const { base } = await start();
 		expect((await fetch(`${base}${query}`)).status).toBe(200);
+	});
+
+	it('lets a status list be created for several purposes, and nothing else be repeated there', async () => {
+		const { base } = await start();
+		const create = new URL('/credential-status/create/unencrypted', base).href;
+		const purposes = 'statusPurpose=message&statusPurpose=revocation&statusPurpose=suspension';
+		expect(
+			await (await fetch(`${create}?listType=BitstringStatusList&${purposes}`, { method: 'POST' })).json()
+		).toEqual({
+			listType: 'BitstringStatusList',
+			statusPurpose: ['message', 'revocation', 'suspension'],
+		});
+		expect((await fetch(`${create}?${purposes}&listType=a&listType=b`, { method: 'POST' })).status).toBe(400);
 	});
 
 	it('is mounted in the app before authentication and the routes', () => {
