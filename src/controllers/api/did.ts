@@ -20,7 +20,6 @@ import type {
 	DeactivateDidResponseBody,
 	ListDidsResponseBody,
 	QueryDidResponseBody,
-	ResolveDidResponseBody,
 	UnsuccessfulCreateDidResponseBody,
 	UnsuccessfulDeactivateDidResponseBody,
 	UnsuccessfulGetDidResponseBody,
@@ -49,6 +48,7 @@ import { validate } from '../validator/decorator.js';
 import { query } from 'express-validator';
 import { DockIdentityService } from '../../services/identity/providers/index.js';
 import { unfundedPayerFailure } from '../../helpers/ledger-errors.js';
+import { sendResolverContent } from '../../helpers/resolver-content.js';
 import { ledgerErrorCode, recordFailedLedgerWrite } from '../../helpers/ledger-write-failure.js';
 import { engineErrorResponse } from '../../helpers/engine-errors.js';
 import { respondWithEncryptedExport } from '../../helpers/key-export.js';
@@ -1122,13 +1122,7 @@ export class DIDController {
 					request.params.did + getQueryParams(request.query)
 				);
 
-				const contentType = res.headers.get('Content-Type') || 'application/octet-stream';
-				const body = new TextDecoder().decode(await res.arrayBuffer());
-
-				return response
-					.setHeader('Content-Type', contentType)
-					.status(res.status)
-					.send(body satisfies ResolveDidResponseBody);
+				return await sendResolverContent(response, res);
 			} else {
 				return response.status(StatusCodes.BAD_REQUEST).json({
 					error: 'The DIDUrl parameter is empty.',

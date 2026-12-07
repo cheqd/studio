@@ -14,7 +14,6 @@ import type {
 	CreateResourceRequestBody,
 	CreateResourceResponseBody,
 	ListResourceOptions,
-	QueryResourceResponseBody,
 	SearchResourceRequestParams,
 	UnsuccessfulCreateResourceResponseBody,
 	UnsuccessfulQueryResourceResponseBody,
@@ -25,6 +24,7 @@ import { validate } from '../validator/decorator.js';
 import { UnsuccessfulGetDidResponseBody } from '../../types/did.js';
 import { CheqdNetwork } from '@cheqd/sdk';
 import { unfundedPayerFailure } from '../../helpers/ledger-errors.js';
+import { sendResolverContent } from '../../helpers/resolver-content.js';
 import { ledgerErrorCode, recordFailedLedgerWrite } from '../../helpers/ledger-write-failure.js';
 import { engineErrorResponse } from '../../helpers/engine-errors.js';
 import { RESOLUTION_WITH_METADATA } from '../../helpers/did-deactivation.js';
@@ -413,13 +413,7 @@ export class ResourceController {
 			if (did) {
 				res = await identityServiceStrategySetup.agent.resolve(did + getQueryParams(request.query));
 
-				const contentType = res.headers.get('Content-Type') || 'application/octet-stream';
-				const body = new TextDecoder().decode(await res.arrayBuffer());
-
-				return response
-					.setHeader('Content-Type', contentType)
-					.status(res.status)
-					.send(body satisfies QueryResourceResponseBody);
+				return await sendResolverContent(response, res);
 			} else {
 				return response.status(StatusCodes.BAD_REQUEST).json({
 					error: 'The DID parameter is empty.',
