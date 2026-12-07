@@ -1,7 +1,7 @@
+// First: refuses an insecure production configuration before app.js, when it loads, connects to the database
+import './helpers/assert-secure-startup.js';
 import * as http from 'http';
 import App, { dbReady } from './app.js';
-import * as dotenv from 'dotenv';
-import { assertSecureStartup } from './helpers/startup-guard.js';
 import { createGracefulShutdown, shutdownGraceSeconds } from './helpers/graceful-shutdown.js';
 import { Connection } from './database/connection/connection.js';
 import { shutdownCredoRuntime } from './services/identity/engine/credo/index.js';
@@ -11,8 +11,6 @@ import { flushAnalytics } from './services/analytics/posthog.js';
 import { enforceAskarNative } from './services/identity/engine/credo/askar-native.js';
 import { enforceCredoRuntime } from './services/identity/engine/credo/boot.js';
 
-dotenv.config();
-assertSecureStartup();
 // Fail on boot, not on the first Credo request, if Askar's native library is missing or incompatible: importing the
 // package is lazy and does not open the library, so this calls into it
 await enforceAskarNative();
