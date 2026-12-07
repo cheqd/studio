@@ -879,6 +879,35 @@ describe('Token Status List', () => {
 		expect(h.events.indexOf('lock:cheqd1alice')).toBeLessThan(h.events.indexOf('createResource'));
 	});
 
+	it('signs every kind of list with a key Studio holds when the DID lists an outside key first', async () => {
+		const jwk = (type: 'ec' | 'ed25519') => {
+			const { publicKey } =
+				type === 'ec' ? generateKeyPairSync('ec', { namedCurve: 'P-256' }) : generateKeyPairSync('ed25519');
+			return publicKey.export({ format: 'jwk' });
+		};
+		const method = (id: string, publicKeyJwk: object) => ({
+			id: `${DID}#${id}`,
+			type: 'JsonWebKey2020',
+			controller: DID,
+			publicKeyJwk,
+		});
+		const held = jwk('ed25519');
+		h.runtime.didDocuments.set(DID, {
+			id: DID,
+			verificationMethod: [method('own-ec', jwk('ec')), method('own-ed', jwk('ed25519')), method('key-1', held)],
+			assertionMethod: [`${DID}#own-ec`, `${DID}#own-ed`, `${DID}#key-1`],
+			authentication: [`${DID}#key-1`],
+		});
+		const publicKeyHex = Buffer.from(String(held.x), 'base64url').toString('hex');
+		h.store.keys.push({ kid: publicKeyHex, type: 'Ed25519', publicKeyHex, customerId: 'alice' } as never);
+
+		await h.engine.createTokenStatusList(DID, { name: 'new' }, alice);
+		h.runtime.tokenLists.set(`${DID}|tsl`, signedToken({ alg: 'EdDSA' }).jwt);
+		await h.engine.setTokenStatus!(DID, uri, [{ index: 5, status: 1 }], alice);
+		expect(h.runtime.signed).toHaveLength(2);
+		for (const signed of h.runtime.signed) expect(signed).toMatchObject({ didUrl: `${DID}#key-1`, alg: 'EdDSA' });
+	});
+
 	it('never undoes a revocation: a later suspension or reactivation of that entry is left out', async () => {
 		h.runtime.tokenLists.set(`${DID}|tsl`, signedToken({ alg: 'ES256' }).jwt); // 3 revoked, 4 suspended
 		await h.engine.setTokenStatus!(DID, uri, [{ index: 3, status: 0 }], alice);

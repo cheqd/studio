@@ -28,6 +28,7 @@ import type {
 	EngineTokenStatusUpdate,
 	JsonObject,
 } from '../types.js';
+import { publicKeyHexFromVerificationMethod } from './key-material.js';
 import { encodeLegacyBitstring as encodeBitstring } from './status-list-codec.js';
 import { CredoOwnershipError, NotImplementedByEngineError } from './errors.js';
 import type { CredoEngineStore, CredoRuntime } from './ports.js';
@@ -61,6 +62,14 @@ const BITSTRING_TYPE = 'BitstringStatusListCredential';
 const BITSTRING_PURPOSES = ['revocation', 'suspension', 'message', 'refresh'];
 const DEFAULT_TSL_SIZE = 131072;
 const DEFAULT_TSL_BITS = 2;
+interface SigningMethod {
+	id: string;
+	type?: string;
+	publicKeyJwk?: { crv?: string };
+}
+const curveOf = (method: SigningMethod): string | undefined =>
+	method.type?.startsWith('Ed25519') ? 'Ed25519' : method.publicKeyJwk?.crv;
+
 const TOKEN_STATUS_REVOKED = 1;
 /** About three blocks, which is far more than a healthy node lags. */
 const STALE_READ_ATTEMPTS = 10;
@@ -103,7 +112,7 @@ export interface StatusListOwnership {
 }
 
 export interface StatusListDependencies {
-	store: Pick<CredoEngineStore, 'isDidOwned' | 'findPayerAccount'>;
+	store: Pick<CredoEngineStore, 'isDidOwned' | 'findPayerAccount' | 'findOwnedKey'>;
 	runtime: CredoRuntime;
 	ownership?: StatusListOwnership;
 	versions?: StatusListVersions;
@@ -323,7 +332,7 @@ export class CredoStatusLists {
 		assertListLengthWithinLimit(entries);
 		await this.assertOwnsList(customerId, did, resource.name);
 
-		const signerDidUrl = await this.signerFor(did);
+		const signerDidUrl = await this.signerFor(customerId, did);
 		const tenantId = await this.deps.ensureTenant(customerId);
 		// Whole seconds: the JWT carries the date as `nbf`, and a verifier rebuilds the credential from the JWT and
 		// requires it to equal the published one, so a fractional second here fails that check (U-53).
@@ -369,20 +378,34 @@ export class CredoStatusLists {
 	}
 
 	/** Veramo-compatible and Ed25519 first (the plugin's own validator reads those), else the first usable key. */
-	private async signerFor(did: string): Promise<string> {
+	private async signerFor(customerId: string, did: string): Promise<string> {
+		const usable = await this.signingMethods(customerId, did);
+		const choice = usable.find((m) => curveOf(m) === 'Ed25519') ?? usable[0];
+		if (!choice) throw new Error(`${did} has no authentication or assertion key to sign the status list with`);
+		return choice.id;
+	}
+
+	/**
+	 * The DID's assertion and authentication methods in document order, those whose key the customer holds in Studio
+	 * first. A DID can list a key of the customer's own ahead of Studio's, and Studio cannot sign with that one.
+	 */
+	private async signingMethods(customerId: string, did: string): Promise<SigningMethod[]> {
 		const { didDocument } = await this.deps.runtime.resolveDid(did);
 		if (!didDocument) throw new Error(`${did} could not be resolved`);
 		const doc = didDocument as unknown as Record<string, any>;
 		const listed: (string | { id: string })[] = [...(doc.assertionMethod ?? []), ...(doc.authentication ?? [])];
-		const ids = listed.map((entry) => (typeof entry === 'string' ? entry : entry.id));
-		const methods: { id: string; type?: string; publicKeyJwk?: { crv?: string } }[] = doc.verificationMethod ?? [];
-		const usable = ids
+		const methods: SigningMethod[] = doc.verificationMethod ?? [];
+		const usable = listed
+			.map((entry) => (typeof entry === 'string' ? entry : entry.id))
 			.map((id) => methods.find((m) => m.id === (id.startsWith('#') ? `${did}${id}` : id)))
-			.filter((m): m is NonNullable<typeof m> => !!m);
-		const isEd = (m: (typeof usable)[number]) => m.type?.startsWith('Ed25519') || m.publicKeyJwk?.crv === 'Ed25519';
-		const choice = usable.find(isEd) ?? usable[0];
-		if (!choice) throw new Error(`${did} has no authentication or assertion key to sign the status list with`);
-		return choice.id;
+			.filter((m): m is SigningMethod => !!m);
+		const held = await Promise.all(
+			usable.map(async (method) => {
+				const publicKeyHex = publicKeyHexFromVerificationMethod(method as unknown as Record<string, unknown>);
+				return !!publicKeyHex && (await this.deps.store.findOwnedKey(customerId, { publicKeyHex })) !== null;
+			})
+		);
+		return held.includes(true) ? usable.filter((_, i) => held[i]) : usable;
 	}
 
 	/** Publishes one version under the payer lock and returns the resolver-shaped metadata of what was written. */
@@ -938,7 +961,7 @@ export class CredoStatusLists {
 			throw new Error(`A Token Status List named '${options.name}' already exists under ${did}`);
 		}
 
-		const { didUrl, alg } = await this.tokenSigner(did);
+		const { didUrl, alg } = await this.tokenSigner(customerId, did);
 		const uri = getTokenStatusListUri({ did, name: options.name, resolverUrl: this.deps.resolverUrl });
 		const tenantId = await this.deps.ensureTenant(customerId);
 		const payer = await this.payerFor(customerId, network);
@@ -985,7 +1008,7 @@ export class CredoStatusLists {
 		await this.assertOwnsList(customerId, did, parsed.name);
 		if (!this.deps.runtime.readTokenStatusList)
 			throw new NotImplementedByEngineError(ENGINE, 'readTokenStatusList');
-		const { didUrl, alg } = await this.tokenSigner(did);
+		const { didUrl, alg } = await this.tokenSigner(customerId, did);
 		const tenantId = await this.deps.ensureTenant(customerId);
 		const payer = await this.payerFor(customerId, network);
 		const read = this.deps.runtime.readTokenStatusList.bind(this.deps.runtime);
@@ -1105,18 +1128,11 @@ export class CredoStatusLists {
 	}
 
 	/** The signing key of a DID for Token Status Lists: its first assertion or authentication key. */
-	private async tokenSigner(did: string): Promise<{ didUrl: string; alg: TokenStatusListAlg }> {
-		const { didDocument } = await this.deps.runtime.resolveDid(did);
-		if (!didDocument) throw new Error(`${did} could not be resolved`);
-		const doc = didDocument as unknown as Record<string, any>;
-		const listed: (string | { id: string })[] = [...(doc.assertionMethod ?? []), ...(doc.authentication ?? [])];
-		for (const entry of listed) {
-			const id = typeof entry === 'string' ? entry : entry.id;
-			const absoluteId = id.startsWith('#') ? `${did}${id}` : id;
-			const method = (doc.verificationMethod ?? []).find((m: { id: string }) => m.id === absoluteId);
-			const crv = method?.publicKeyJwk?.crv;
-			if (crv === 'P-256') return { didUrl: absoluteId, alg: 'ES256' };
-			if (crv === 'Ed25519' || method?.type?.startsWith('Ed25519')) return { didUrl: absoluteId, alg: 'EdDSA' };
+	private async tokenSigner(customerId: string, did: string): Promise<{ didUrl: string; alg: TokenStatusListAlg }> {
+		for (const method of await this.signingMethods(customerId, did)) {
+			const curve = curveOf(method);
+			if (curve === 'P-256') return { didUrl: method.id, alg: 'ES256' };
+			if (curve === 'Ed25519') return { didUrl: method.id, alg: 'EdDSA' };
 		}
 		throw new Error(`${did} has no P-256 or Ed25519 key to sign a Token Status List with`);
 	}

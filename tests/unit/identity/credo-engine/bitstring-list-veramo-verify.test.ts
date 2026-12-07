@@ -38,6 +38,7 @@ async function createWithCredo(options: Record<string, any>): Promise<any> {
 	const written: Uint8Array[] = [];
 	const lists = new CredoStatusLists({
 		store: { isDidOwned: async () => true, findPayerAccount: async () => ({ address: 'cheqd1x', kid: 'k' }) },
+		findOwnedKey: async () => null,
 		runtime: {
 			resolveDid: async () => ({ didDocument, didDocumentMetadata: {}, didResolutionMetadata: {} }),
 			withTenant: async (_tenant: string, work: any) =>
