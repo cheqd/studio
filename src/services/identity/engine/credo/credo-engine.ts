@@ -56,7 +56,7 @@ import {
 import type { CredoEngineStore, CredoRuntime, DidKeyLink, StoredKey } from './ports.js';
 import { CredoSigner } from './signing.js';
 import { safeFetch as defaultSafeFetch, type SafeFetch } from '../../../../helpers/safe-fetch.js';
-import { CredoStatusLists, type StatusListOwnership } from './status-lists.js';
+import { CredoStatusLists, type StatusListOwnership, type StatusListVersions } from './status-lists.js';
 import { deactivationGasLimit } from '../deactivation-gas.js';
 import type { EngineAccreditationOutcome, EngineAccreditationVerifyRequest } from '../types.js';
 import type {
@@ -80,6 +80,9 @@ export interface CredoEngineDependencies {
 	/** The shared internal-destination block; for status lists hosted outside did:cheqd and Token Status Lists */
 	safeFetch?: SafeFetch;
 	statusListOwnership?: StatusListOwnership;
+	statusListVersions?: StatusListVersions;
+	/** Injected by tests. */
+	statusListSleep?: (ms: number) => Promise<void>;
 }
 
 function didNetwork(did: string): string {
@@ -184,6 +187,8 @@ export class CredoEngine implements IdentityEngine {
 			store: dependencies.store,
 			runtime: this.runtime,
 			ownership: dependencies.statusListOwnership,
+			versions: dependencies.statusListVersions,
+			sleep: dependencies.statusListSleep,
 			withPayerLock: dependencies.withPayerLock,
 			ensureTenant: (customerId) => this.ensureTenant(customerId),
 			safeFetch: dependencies.safeFetch ?? defaultSafeFetch,
