@@ -1,5 +1,6 @@
 import type { CustomerEntity } from '../../../../database/entities/customer.entity.js';
 import type { EngineDidDocument, EngineSignRequest, EngineSigningAlg } from '../types.js';
+import { ed25519AssertionKeyIds } from '../assertion-key.js';
 import { CredoOwnershipError } from './errors.js';
 import { publicKeyHexFromVerificationMethod } from './key-material.js';
 import type { CredoEngineStore, CredoRuntime } from './ports.js';
@@ -88,6 +89,16 @@ export class CredoSigner {
 		if (!resolution.didDocument) throw new Error(`Could not resolve ${did}`);
 		if (resolution.didDocumentMetadata?.deactivated) throw new Error(`${did} is deactivated and cannot sign`);
 		return resolution.didDocument;
+	}
+
+	/**
+	 * The first Ed25519 key the DID lists under `assertionMethod` that this customer holds. A customer's DID can also
+	 * list keys kept outside Studio, in any order.
+	 */
+	async ed25519AssertionKey(did: string, customer: CustomerEntity): Promise<string | undefined> {
+		const document = await this.resolveActiveDocument(did);
+		const held = await ownedSigningKeys(this.store, customer.customerId, document, 'assertionMethod');
+		return ed25519AssertionKeyIds(document).find((id) => held.some((key) => key.verificationMethod === id));
 	}
 
 	/** Signs `data` with the key behind `kmsKeyId`, which the caller has already proved is the customer's. */

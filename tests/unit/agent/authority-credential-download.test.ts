@@ -167,6 +167,7 @@ describe('GET /agents/{agentId}/authority/{grantId}/credential', () => {
 		const issued = await agents.grantAuthority(customerA, agent.agentId, {
 			grantType: 'delegation',
 			scopes: ['read'],
+			expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
 		});
 		const result = await download(agent.agentId, issued.grant.id);
 		expect(result.status).toBe(200);

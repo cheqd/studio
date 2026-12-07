@@ -11,6 +11,7 @@ import {
 	CredoOwnershipError,
 	CredoTenantMissingError,
 	CredoUndefinedTermsError,
+	ManagedStatusListError,
 	NotImplementedByEngineError,
 } from '../services/identity/engine/credo/errors.js';
 
@@ -49,6 +50,7 @@ export interface MappedEngineError {
  *   CredoExtraSignersNotSupported                 -> 400 (publicKeyHexs on a Credo DID)
  *   CredoUndefinedTerms                           -> 400 (JSON-LD attributes no @context defines)
  *   UnusableStatusList                            -> 400 (a list that cannot be issued against)
+ *   ManagedStatusList                             -> 409 (the name of a list kept for agent credentials)
  *   JSON-LD context that cannot be loaded         -> 400, naming it when the library does
  *   CredoConfigurationError                       -> 503, without the variable names (they are logged)
  *   CredoTenantMissing                            -> 500, as before
@@ -93,6 +95,9 @@ export function mapEngineError(error: unknown, options: { log?: boolean } = {}):
 	}
 	if (error instanceof UnusableStatusListError) {
 		return { status: StatusCodes.BAD_REQUEST, code: error.code, error: error.message };
+	}
+	if (error instanceof ManagedStatusListError) {
+		return { status: StatusCodes.CONFLICT, code: error.code, error: error.message };
 	}
 	const context = unloadableContext(error);
 	if (context) return { status: StatusCodes.BAD_REQUEST, code: 'context_unavailable', error: context };

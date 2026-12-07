@@ -14,6 +14,16 @@ export class NotImplementedByEngineError extends Error {
 	}
 }
 
+/** The name belongs to a status list Studio keeps for agent credentials: another write would clear its revocations. */
+export class ManagedStatusListError extends Error {
+	readonly code = 'status_list_managed';
+
+	constructor(name: string) {
+		super(`'${name}' is a status list Studio keeps for agent credentials. Nothing was written; use another name.`);
+		this.name = 'ManagedStatusList';
+	}
+}
+
 /**
  * The engine does not support what was asked for, and says exactly what. Unlike `NotImplementedByEngine` (not built
  * yet), this is a decision: the answer is `NotSupported` (HTTP 501, engine spec 3.3) until the decision changes.

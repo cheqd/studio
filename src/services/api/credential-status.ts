@@ -1378,7 +1378,7 @@ export class CredentialStatusService {
 
 			if (listType) {
 				if (listType === StatusListType.Bitstring) {
-					where.registryType = Like('%Bitstring%');
+					where.registryType = Like('BitstringStatusList%');
 				} else {
 					where.registryType = Like('%StatusList2021%');
 				}

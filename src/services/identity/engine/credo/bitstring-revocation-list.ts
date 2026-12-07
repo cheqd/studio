@@ -1,8 +1,11 @@
-import { createHash } from 'node:crypto';
+import { createHash, verify as cryptoVerify } from 'node:crypto';
 import { canonicalize } from 'json-canonicalize';
 import { concat, fromString } from 'uint8arrays';
 import { base58btc } from 'multiformats/bases/base58';
+import { ed25519AssertionKeyIds } from '../assertion-key.js';
+import type { EngineDidDocument } from '../types.js';
 import { encodeLegacyBitstring } from './status-list-codec.js';
+import { findSigningMethod, publicKeyOf } from './token-status-list.js';
 
 /**
  * A W3C Bitstring Status List v1.0 credential for revocation: one bit per entry, signed as a whole with a
@@ -67,6 +70,24 @@ export function isSignedRevocationList(value: unknown): value is SignedRevocatio
 
 const sha256 = (text: string) => new Uint8Array(createHash('sha256').update(text, 'utf8').digest());
 
+const signedBytes = (list: UnsignedRevocationList, proof: Record<string, string>) =>
+	concat([sha256(canonicalize({ ...proof, '@context': list['@context'] })), sha256(canonicalize(list))]);
+
+/** Whether the list's proof holds under an Ed25519 key its issuer's DID document lists for assertions today. */
+export function isSignedByCurrentKey(list: SignedRevocationList, document: EngineDidDocument): boolean {
+	try {
+		const { proof, ...unsigned } = list;
+		const { proofValue, ...options } = proof;
+		const kid = options.verificationMethod;
+		if (list.issuer !== document.id || !ed25519AssertionKeyIds(document).includes(kid)) return false;
+		const method = findSigningMethod(document as never, document.id, kid);
+		const key = method ? publicKeyOf(method) : null;
+		return !!key && cryptoVerify(null, signedBytes(unsigned, options), key, base58btc.decode(proofValue));
+	} catch {
+		return false;
+	}
+}
+
 /** W3C Data Integrity `eddsa-jcs-2022`: Ed25519 over SHA-256(JCS(proof options)) then SHA-256(JCS(document)). */
 export async function signRevocationList(
 	list: UnsignedRevocationList,
@@ -81,8 +102,7 @@ export async function signRevocationList(
 		verificationMethod,
 		proofPurpose: 'assertionMethod',
 	};
-	const options = { ...proof, '@context': list['@context'] };
-	const signature = await sign(concat([sha256(canonicalize(options)), sha256(canonicalize(list))]));
+	const signature = await sign(signedBytes(list, proof));
 	return { ...list, proof: { ...proof, proofValue: base58btc.encode(signature) } };
 }
 

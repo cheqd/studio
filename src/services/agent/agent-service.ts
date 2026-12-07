@@ -23,7 +23,6 @@ import type {
 	StoredAuthorityCredential,
 } from '../../types/agent.js';
 import { AGENT_SETTABLE_STATUSES, CAPABILITY_NAMES, VCT, defaultCapabilities } from '../../types/agent.js';
-import { ed25519AssertionKeyId } from '../identity/engine/assertion-key.js';
 import type { IdentityEngine } from '../identity/engine/identity-engine.js';
 import { buildAgentDidDocument, documentWithNewKey, nextKeyFragment } from './agent-keys.js';
 import { viewKeys } from './agent-key-view.js';
@@ -1583,6 +1582,9 @@ export class AgentService {
 		indexes: number[]
 	): Promise<void> {
 		if (list.format === 'SignedBitstringStatusList') {
+			// A list that was already there may have been signed by a key the issuer has since replaced
+			else if (format === 'SignedBitstringStatusList')
+				await engineMethod(engine, 'refreshBitstringList')(issuerDid, list.uri, customer);
 			await engineMethod(engine, 'revokeOnBitstringList')(list.issuerDid, list.uri, indexes, customer);
 			return;
 		}
@@ -1722,11 +1724,18 @@ export class AgentService {
 		now: Date,
 		expiresAt: Date | undefined
 	) {
-		requireCapabilities(engine, 'signWithDidKey', 'createBitstringRevocationList', 'revokeOnBitstringList');
+		requireCapabilities(
+			engine,
+			'signWithDidKey',
+			'ed25519AssertionKey',
+			'createBitstringRevocationList',
+			'refreshBitstringList',
+			'revokeOnBitstringList'
+		);
 		// The key first: an issuer KYA-OS would refuse costs no ledger write and no index
 		const issuer = await resolveDidKeys(engine, issuerDid);
 		if (issuer.deactivated) throw conflict('The issuer DID is deactivated');
-		const kid = ed25519AssertionKeyId(issuer.document);
+		const kid = await engineMethod(engine, 'ed25519AssertionKey')(issuerDid, customer);
 		const key = issuer.keys.find((candidate) => candidate.kid === kid);
 		if (!key) throw issuerKeyUnsupported(issuerDid);
 
@@ -1790,3 +1799,5 @@ export class AgentService {
 		return { grant: { ...grant, issuerDid }, credential: signed.credential, label: 'untested' };
 	}
 }
+		// Anyone who holds a delegation may be able to use it, so it must not last for ever
+		if (!expiresAt) throw badRequest('expiresAt is required for a KYA-OS delegation');

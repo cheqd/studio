@@ -173,14 +173,14 @@ describe('overlapping changes to one grant (Postgres)', { skip }, () => {
 		const [list] = await db.query<{ issuerId: string; registryName: string }>(
 			`SELECT "issuerId", "registryName" FROM "statusRegistry" ORDER BY "createdAt" DESC LIMIT 1`
 		);
-		assert.equal(await versions.last(list.issuerId, list.registryName), undefined);
+		assert.equal(await versions.last(list.issuerId, list.registryName, 'TokenStatusList'), undefined);
 		await db.query(`UPDATE "statusRegistry" SET "metadata" = '{"kept": true}' WHERE "registryName" = $1`, [
 			list.registryName,
 		]);
 		for (const resourceId of ['a', 'b']) {
 			const written = { resourceId, version: new Date().toISOString() };
-			await versions.record(list.issuerId, list.registryName, written);
-			assert.deepEqual(await versions.last(list.issuerId, list.registryName), written);
+			await versions.record(list.issuerId, list.registryName, 'TokenStatusList', written);
+			assert.deepEqual(await versions.last(list.issuerId, list.registryName, 'TokenStatusList'), written);
 		}
 		const [row] = await db.query<{ metadata: { kept: boolean } }>(
 			`SELECT "metadata" FROM "statusRegistry" WHERE "registryName" = $1`,

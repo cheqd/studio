@@ -154,7 +154,10 @@ Off unless `ENABLE_KYA_OS_DELEGATIONS=true`. A `delegation` grant is a KYA-OS `D
 VC-JWT, signed with an Ed25519 key the organisation DID lists under `assertionMethod` (409 `issuer_key_unsupported`
 without one). Its `credentialStatus` is a `BitstringStatusListEntry` on a list of at least 131,072 one-bit entries,
 which Studio publishes under the organisation DID as a plain `BitstringStatusListCredential` with an `eddsa-jcs-2022`
-proof, and signs again on every revocation. These lists are separate from the ones `/credential-status` writes.
+proof, and signs again on every revocation. These lists are separate from the ones `/credential-status` writes, and no other
+route can write to them (409 `status_list_managed`; the same holds for the Token Status Lists of agent credentials). If
+the organisation has replaced its key, the list is signed again before the next delegation goes on it. `expiresAt` is
+required.
 
 What a relying party using `@kya-os/mcp` (checked with 1.23.0) has to configure:
 

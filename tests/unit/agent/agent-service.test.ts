@@ -622,6 +622,7 @@ describe('authority grants', () => {
 			const issued = await service.grantAuthority(customerA, agent.agentId, {
 				grantType: 'delegation',
 				scopes: ['read'],
+				expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
 			});
 			expect(issued.label).toBe('untested');
 			expect(issued.grant).toMatchObject({ statusIndex: 0, claims: { scopes: ['read'] } });

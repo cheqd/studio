@@ -137,7 +137,7 @@ describe('GET /agents with q, authoritySummary and capabilities', () => {
 		const revoked = await grant(agent.agentId, { grantType: 'tool-scope', tools: ['b'] });
 		await agents.revokeAuthority(customerA, agent.agentId, revoked.grant.id);
 		await grant(agent.agentId, { grantType: 'tool-scope', tools: ['c'], expiresAt: '2026-11-21T10:00:00Z' });
-		await grant(agent.agentId, { grantType: 'delegation', scopes: ['x'] });
+		await grant(agent.agentId, { grantType: 'delegation', scopes: ['x'], expiresAt: '2027-03-01T00:00:00Z' });
 		now = new Date('2026-11-22T10:00:00Z'); // the third tool-scope grant has now expired
 		void params;
 
@@ -338,7 +338,7 @@ describe('GET /agents/{id}/authority: summary, expiry and status', () => {
 				],
 			},
 		});
-		await grant(agent.agentId, { grantType: 'delegation', scopes: ['x'] });
+		await grant(agent.agentId, { grantType: 'delegation', scopes: ['x'], expiresAt: '2027-03-01T00:00:00Z' });
 		const listed = await call({ handler: 'listAuthority', validators: V.idValidator, params, customer: customerA });
 		const summaries = Object.fromEntries(listed.body.grants.map((g: any) => [g.grantType, g.summary]));
 		expect(summaries).toEqual({
@@ -974,7 +974,11 @@ describe('PATCH /agents/{id}/authority/{grantId}', () => {
 
 	it('reissues a KYA-OS delegation, and answers 409 for older grants whose claims were not kept', async () => {
 		const { agent } = await newAgent();
-		const delegation = await grant(agent.agentId, { grantType: 'delegation', scopes: ['x'] });
+		const delegation = await grant(agent.agentId, {
+			grantType: 'delegation',
+			scopes: ['x'],
+			expiresAt: NEW_EXPIRY,
+		});
 		const legacy = await grant(agent.agentId, { grantType: 'tool-scope', tools: ['a'] });
 		store.grants.get(legacy.grant.id)!.claims = null;
 		const a = await patch({ agentId: agent.agentId, grantId: delegation.grant.id }, { expiresAt: NEW_EXPIRY });

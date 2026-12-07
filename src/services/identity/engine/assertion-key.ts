@@ -20,19 +20,19 @@ function isEd25519(method: Method): boolean {
 }
 
 /**
- * The first Ed25519 key a DID lists under `assertionMethod` and controls itself, as a full DID URL.
+ * The Ed25519 keys a DID lists under `assertionMethod` and controls itself, as full DID URLs, in document order.
  *
  * Stricter than the agent service's `assertionKeys`, which falls back to other keys when there is no such list: a
  * KYA-OS verifier refuses a credential or status list signed by a key the issuer lists only for authentication.
  */
-export function ed25519AssertionKeyId(document: EngineDidDocument): string | undefined {
+export function ed25519AssertionKeyIds(document: EngineDidDocument): string[] {
 	const did = document.id;
 	const absolute = (id: unknown) => (typeof id === 'string' && id.startsWith('#') ? `${did}${id}` : id);
 	const methods = (document.verificationMethod as Method[] | undefined) ?? [];
 	const listed = Array.isArray(document.assertionMethod) ? (document.assertionMethod as (string | Method)[]) : [];
-	for (const entry of listed) {
+	return listed.flatMap((entry) => {
 		const method = typeof entry === 'string' ? methods.find((m) => absolute(m.id) === absolute(entry)) : entry;
-		if (method && method.controller === did && isEd25519(method)) return absolute(method.id) as string;
-	}
-	return undefined;
+		if (method && method.controller === did && isEd25519(method)) return [absolute(method.id) as string];
+		return [];
+	});
 }

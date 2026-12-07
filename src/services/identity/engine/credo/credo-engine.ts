@@ -178,6 +178,7 @@ export class CredoEngine implements IdentityEngine {
 			signer: this.signer,
 			ensureTenant: (customerId) => this.ensureTenant(customerId),
 			resolveUrl: (didUrl) => this.resolve(didUrl),
+			checkRevocationList: (issuer, entry) => this.statusLists.checkRevocationList(issuer, entry),
 			statusEntries: {
 				resolverUrl: this.resolverUrl,
 				readStatusList: (did, name, listType, purpose) =>
@@ -193,6 +194,7 @@ export class CredoEngine implements IdentityEngine {
 			withPayerLock: dependencies.withPayerLock,
 			ensureTenant: (customerId) => this.ensureTenant(customerId),
 			safeFetch: dependencies.safeFetch ?? defaultSafeFetch,
+			ed25519AssertionKey: (did, customer) => this.signer.ed25519AssertionKey(did, customer),
 			signWithDidKey: (request, customer) => this.signer.signWithDidKey(request, customer),
 			resolverUrl: this.resolverUrl,
 		});
@@ -523,6 +525,7 @@ export class CredoEngine implements IdentityEngine {
 		if (!payload.collectionId) throw new Error('collectionId is required to create a resource');
 		const did = `did:cheqd:${network}:${payload.collectionId}`;
 		if (!(await this.store.isDidOwned(customerId, did))) throw new Error(`${did} not found in wallet`);
+		await this.statusLists.assertNotManaged(did, payload.name, payload.resourceType);
 		await this.assertPublicKeysOwned(customerId, publicKeyHexs);
 
 		const tenantId = await this.ensureTenant(customerId);
@@ -908,6 +911,12 @@ export class CredoEngine implements IdentityEngine {
 		customer: CustomerEntity
 	): Promise<EngineBitstringRevocationList> {
 		return this.statusLists.createBitstringRevocationList(did, options, customer);
+	}
+	refreshBitstringList(did: string, listUri: string, customer: CustomerEntity): Promise<void> {
+		return this.statusLists.refreshBitstringList(did, listUri, customer);
+	}
+	ed25519AssertionKey(did: string, customer: CustomerEntity): Promise<string | undefined> {
+		return this.signer.ed25519AssertionKey(did, customer);
 	}
 	revokeOnBitstringList(did: string, listUri: string, indexes: number[], customer: CustomerEntity): Promise<void> {
 		return this.statusLists.revokeOnBitstringList(did, listUri, indexes, customer);

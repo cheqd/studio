@@ -13,6 +13,8 @@ export type AgentCapability =
 	| 'setTokenStatus'
 	| 'getTokenStatus'
 	| 'createBitstringRevocationList'
+	| 'refreshBitstringList'
+	| 'ed25519AssertionKey'
 	| 'revokeOnBitstringList';
 
 /** Picks the engine for a customer. The default (see `agent-service.ts`) goes through the `EngineRouter`. */

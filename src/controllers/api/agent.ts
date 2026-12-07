@@ -1213,7 +1213,7 @@ export class AgentController {
 	 *       - `acts-for`: an SD-JWT VC saying the agent acts for the issuer. An agent has at most one active or suspended `acts-for` grant: a second is refused with 409 `acts_for_exists` until the first is revoked or has expired.
 	 *       - `tool-scope`: an SD-JWT VC listing the tools the agent may call (`tools`).
 	 *       - `mandate`: an AP2 open mandate as an SD-JWT VC, bound to the agent's P-256 key (`mandate`). **Single hop only**: re-delegation to sub-agents is not supported and any such field is refused.
-	 *       - `delegation`: a KYA-OS delegation (`scopes`, matched exactly) as a VC-JWT, signed with an Ed25519 key the issuer lists under `assertionMethod`. Switched off unless the server sets `ENABLE_KYA_OS_DELEGATIONS`, and labelled `untested`. The credential names the agent but does not prove who presents it: KYA-OS does not yet check that for did:cheqd agents, so treat it as a bearer credential and give it a short expiry.
+	 *       - `delegation`: a KYA-OS delegation (`scopes`, matched exactly) as a VC-JWT, signed with an Ed25519 key the issuer lists under `assertionMethod`. Switched off unless the server sets `ENABLE_KYA_OS_DELEGATIONS`, and labelled `untested`. The credential names the agent but does not prove who presents it: KYA-OS does not yet check that for did:cheqd agents, so treat it as a bearer credential and give it a short expiry (`expiresAt` is required).
 	 *     parameters:
 	 *       - name: agentId
 	 *         in: path

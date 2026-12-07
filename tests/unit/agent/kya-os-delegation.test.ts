@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import {
 	DELEGATION_CREDENTIAL_CONTEXT,
 	generateRequestProof,
@@ -10,6 +10,7 @@ import { ProofVerifier } from '@kya-os/mcp/proof';
 import { MemoryNonceCacheProvider, NodeCryptoProvider, SystemClockProvider } from '@kya-os/mcp/providers';
 import { AgentService } from '../../../src/services/agent/agent-service.js';
 import { didSigner, resolveDidKeys } from '../../../src/services/agent/agent-engine.js';
+import { ed25519MultibaseFromPublicKeyHex } from '../../../src/services/agent/agent-keys.js';
 import { issueDelegationJwt } from '../../../src/services/agent/kya-os-delegation.js';
 import type { IdentityEngine } from '../../../src/services/identity/engine/identity-engine.js';
 import { jwtPart, kyaOsRelyingParty, kyaOsTool, tamperJwt } from '../../helpers/kya-os-verifier.js';
@@ -58,7 +59,7 @@ async function delegate(options: { expiresAt?: string; organisation?: string } =
 	const issued = await service.grantAuthority(customerA, agent.agentId, {
 		grantType: 'delegation',
 		scopes: ['read:invoices', 'tool:search'],
-		expiresAt: options.expiresAt,
+		expiresAt: options.expiresAt ?? inDays(1),
 	});
 	return { organisation, agent, issued, jwt: issued.credential.value as string };
 }
@@ -80,10 +81,50 @@ describe('the delegation Studio issues, read by @kya-os/mcp', () => {
 		});
 	});
 
-	it('is accepted without an expiry too, as the request allows', async () => {
-		const { jwt } = await delegate();
-		expect(jwtPart(jwt, 1)).not.toHaveProperty('exp');
+	it('needs an expiry', async () => {
+		const actsForDid = await seedOrganisationDid(world, customerA);
+		const agent = await service.register(customerA, { name: 'a', network: 'testnet', actsForDid });
+		const grant = { grantType: 'delegation' as const, scopes: ['read'] };
+		expect(await codeOf(service.grantAuthority(customerA, agent.agentId, grant))).toBe('400 invalid_request');
+		expect(world.bitstringLists.size).toBe(0);
+	});
+
+	it('is accepted after the issuer replaced its key, on the list the old key signed', async () => {
+		const first = await delegate();
+		await service.revokeAuthority(customerA, first.agent.agentId, first.issued.grant.id);
+		const { organisation } = first;
+		const doc = world.dids.get(organisation)?.doc as Record<string, any>;
+		const key = (await engine.createKey('Ed25519', customerA)) as { publicKeyHex: string };
+		const id = `${organisation}#key-2`;
+		const publicKeyMultibase = ed25519MultibaseFromPublicKeyHex(key.publicKeyHex);
+		doc.verificationMethod = [
+			{ id, type: 'Ed25519VerificationKey2020', controller: organisation, publicKeyMultibase },
+		];
+		doc.authentication = doc.assertionMethod = [id];
+		const { jwt } = await delegate({ organisation });
+		expect(jwtPart(jwt, 1).vc.credentialStatus.statusListIndex).toBe('1');
 		expect(await party.verifier.verifyDelegationJwt(jwt)).toMatchObject({ valid: true });
+		// The earlier revocation survived the new signature
+		const [list] = [...world.bitstringLists.values()];
+		expect(list?.bits[0]).toBe(0x80);
+	});
+
+	it('is issued and revoked with the key Studio holds, when the issuer lists one kept elsewhere first', async () => {
+		const organisation = await seedOrganisationDid(world, customerA);
+		const doc = world.dids.get(organisation)?.doc as Record<string, any>;
+		const elsewhere = generateKeyPairSync('ed25519').publicKey.export({ format: 'jwk' });
+		const id = `${organisation}#elsewhere`;
+		doc.verificationMethod.unshift({
+			id,
+			type: 'JsonWebKey2020',
+			controller: organisation,
+			publicKeyJwk: elsewhere,
+		});
+		doc.assertionMethod.unshift(id);
+		const { agent, issued, jwt } = await delegate({ organisation });
+		expect(await party.verifier.verifyDelegationJwt(jwt)).toMatchObject({ valid: true });
+		await service.revokeAuthority(customerA, agent.agentId, issued.grant.id);
+		expect(await party.verifier.verifyDelegationJwt(jwt)).toMatchObject({ code: 'delegation_revoked' });
 	});
 
 	it('has the members the library itself writes, and no others', async () => {

@@ -3,9 +3,10 @@ import type { KeyObject } from 'node:crypto';
 import { v4 as uuidv4 } from 'uuid';
 import type { CustomerEntity } from '../../../src/database/entities/customer.entity.js';
 import type { IdentityEngine } from '../../../src/services/identity/engine/identity-engine.js';
-import { ed25519AssertionKeyId } from '../../../src/services/identity/engine/assertion-key.js';
+import { ed25519AssertionKeyIds } from '../../../src/services/identity/engine/assertion-key.js';
 import {
 	buildRevocationList,
+	isSignedByCurrentKey,
 	revocationListUri,
 	signRevocationList,
 } from '../../../src/services/identity/engine/credo/bitstring-revocation-list.js';
@@ -46,7 +47,7 @@ import type {
 } from '../../../src/services/agent/agent-store.js';
 import { defaultCapabilities } from '../../../src/types/agent.js';
 import { actsForExists, conflict, notFound } from '../../../src/services/agent/agent-errors.js';
-import { ed25519MultibaseFromPublicKeyHex } from '../../../src/services/agent/agent-keys.js';
+import { ed25519MultibaseFromPublicKeyHex, keysFromDidDocument } from '../../../src/services/agent/agent-keys.js';
 
 export const customerA = { customerId: '11111111-1111-4111-8111-111111111111' } as CustomerEntity;
 export const customerB = { customerId: '22222222-2222-4222-8222-222222222222' } as CustomerEntity;
@@ -304,9 +305,28 @@ export class FakeEngine {
 		for (const update of updates) if (list.entries[update.index] !== 1) list.entries[update.index] = update.status;
 	}
 
+	async ed25519AssertionKey(did: string, customer: CustomerEntity) {
+		const doc = this.world.dids.get(did)?.doc as EngineDidDocument;
+		const held = keysFromDidDocument(doc).filter((key) =>
+			[...this.world.keys.values()].some(
+				(stored) =>
+					stored.owner === customer.customerId &&
+					createPublicKey(stored.privateKey).export({ format: 'jwk' }).x === key.jwk.x
+			)
+		);
+		return ed25519AssertionKeyIds(doc).find((id) => held.some((key) => key.kid === id));
+	}
+
+	async refreshBitstringList(did: string, listUri: string, customer: CustomerEntity) {
+		const list = this.world.bitstringLists.get(listUri);
+		if (!list) throw new Error('status list not found in wallet');
+		if (!isSignedByCurrentKey(list.published as never, this.world.dids.get(did)?.doc as EngineDidDocument))
+			await this.publishBitstringList(did, listUri, list.bits, customer);
+	}
+
 	/** Signed and published as the Credo engine does it, so the real KYA-OS verifier can read the result. */
 	private async publishBitstringList(did: string, uri: string, bits: Uint8Array, customer: CustomerEntity) {
-		const kid = ed25519AssertionKeyId(this.world.dids.get(did)?.doc as EngineDidDocument) as string;
+		const kid = (await this.ed25519AssertionKey(did, customer)) as string;
 		const now = new Date();
 		const published = await signRevocationList(buildRevocationList(uri, did, bits, now), kid, now, (data) =>
 			this.signWithDidKey({ did, kid, alg: 'EdDSA', data }, customer)
