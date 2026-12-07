@@ -42,6 +42,11 @@ const selfScoped: SelfScoped[] = [
 	{ route: 'GET /credentials/offers', path: '/credentials/offers', own: (t) => t.offerId },
 	{ route: 'GET /credentials/received', path: '/credentials/received' },
 	{ route: 'GET /trust-registry/accreditation/list', path: '/trust-registry/accreditation/list' },
+	{ route: 'GET /agents', path: '/agents', own: (t) => t.agentId },
+	{ route: 'GET /account/analytics/agents', path: '/account/analytics/agents' },
+	{ route: 'GET /account/analytics/individuals', path: '/account/analytics/individuals' },
+	{ route: 'GET /account/analytics/ledger', path: '/account/analytics/ledger' },
+	{ route: 'GET /flags', path: '/flags', own: (t) => t.customerId },
 ];
 
 /** Every way a client can try to name a tenant, layered on top of a legitimate API key for B. */

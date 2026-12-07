@@ -4,6 +4,7 @@ import { UnusableStatusListError } from './issuance-status.js';
 import { LedgerUnavailableError } from '../services/identity/ledger-lock.js';
 import { EngineNotImplementedError } from '../services/identity/engine/credo-engine.js';
 import { EngineGoneError, EngineRoutingUnavailableError } from '../services/identity/engine/errors.js';
+import { NOT_FOUND_MESSAGE } from '../services/identity/ownership-error.js';
 import {
 	CredoConfigurationError,
 	CredoExtraSignersNotSupportedError,
@@ -97,7 +98,9 @@ export function mapEngineError(error: unknown, options: { log?: boolean } = {}):
 	const context = unloadableContext(error);
 	if (context) return { status: StatusCodes.BAD_REQUEST, code: 'context_unavailable', error: context };
 	if (error instanceof CredoOwnershipError) {
-		return { status: StatusCodes.NOT_FOUND, code: 'not_found', error: error.message };
+		// The body every other "not yours" gets, with no code: an unknown identifier and another account's can be looked
+		// for by different engines, and a body per engine would tell the two apart
+		return { status: StatusCodes.NOT_FOUND, error: NOT_FOUND_MESSAGE };
 	}
 	if (error instanceof CredoConfigurationError) {
 		if (log) console.error(`Identity engine is not configured: ${error.problems.join('; ')}`);

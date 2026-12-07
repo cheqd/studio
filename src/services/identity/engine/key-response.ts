@@ -2,7 +2,7 @@ import type { CustomerEntity } from '../../../database/entities/customer.entity.
 import type { IdentityEngine } from './identity-engine.js';
 
 /** What Veramo records in `meta.algorithms` for an Ed25519 key. */
-const ED25519_META = { algorithms: ['EdDSA', 'Ed25519'] };
+export const ED25519_META = { algorithms: ['EdDSA', 'Ed25519'] };
 
 /**
  * Gives a key returned by a non-Veramo engine the exact fields `/key/*` has always returned.

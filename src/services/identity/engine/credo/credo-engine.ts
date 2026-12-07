@@ -419,7 +419,7 @@ export class CredoEngine implements IdentityEngine {
 		const customerId = requireCustomer(customer);
 		const did = didDocument.id;
 		const network = didNetwork(did);
-		if (!(await this.store.isDidOwned(customerId, did))) throw new Error(`${did} not found in wallet`);
+		if (!(await this.store.isDidOwned(customerId, did))) throw new CredoOwnershipError(did);
 		await this.assertPublicKeysOwned(customerId, publicKeyHexs);
 
 		const tenantId = await this.ensureTenant(customerId);
@@ -463,7 +463,7 @@ export class CredoEngine implements IdentityEngine {
 	async deactivateDid(did: string, customer: CustomerEntity, publicKeyHexs?: string[]): Promise<boolean> {
 		const customerId = requireCustomer(customer);
 		const network = didNetwork(did);
-		if (!(await this.store.isDidOwned(customerId, did))) throw new Error(`${did} not found in wallet`);
+		if (!(await this.store.isDidOwned(customerId, did))) throw new CredoOwnershipError(did);
 		await this.assertPublicKeysOwned(customerId, publicKeyHexs);
 
 		const tenantId = await this.ensureTenant(customerId);
@@ -528,7 +528,7 @@ export class CredoEngine implements IdentityEngine {
 		if (!NETWORKS.includes(network)) throw new Error(`Unsupported network '${network}'`);
 		if (!payload.collectionId) throw new Error('collectionId is required to create a resource');
 		const did = `did:cheqd:${network}:${payload.collectionId}`;
-		if (!(await this.store.isDidOwned(customerId, did))) throw new Error(`${did} not found in wallet`);
+		if (!(await this.store.isDidOwned(customerId, did))) throw new CredoOwnershipError(did);
 		await this.assertPublicKeysOwned(customerId, publicKeyHexs);
 
 		const tenantId = await this.ensureTenant(customerId);
@@ -701,7 +701,7 @@ export class CredoEngine implements IdentityEngine {
 		const customerId = requireCustomer(customer);
 		const identifier = await this.store.getIdentifier(customerId, did);
 		// The Veramo path's answer, word for word, for a DID that does not exist and for one that is not this customer's
-		if (!identifier) throw new Error(`${did} not found in wallet`);
+		if (!identifier) throw new CredoOwnershipError(did);
 
 		const { didDocument, didDocumentMetadata, didResolutionMetadata } = await this.runtime.resolveDid(did);
 		if (!didDocument) throw new Error(`Error resolving ${did}`);

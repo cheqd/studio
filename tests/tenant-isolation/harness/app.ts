@@ -7,6 +7,8 @@
  *   - Stripe: a recording ledger.
  *   - Veramo and the ledger: every `Veramo.instance` method is a recorder, so a test can see whether a request got far
  *     enough to sign or broadcast anything, without a chain.
+ *   - Credo: the real engine and its real key store, on a second throwaway database. Only its ledger writes are
+ *     replaced (recorded, and answered as finished), and it resolves DIDs through the same stub as Veramo.
  */
 import { jest } from '@jest/globals';
 import http from 'node:http';
@@ -23,6 +25,9 @@ export const stripeLedger = new StripeLedger();
 let allScopes: string[] = [];
 export const veramoCalls: VeramoCall[] = [];
 const veramoOverrides = new Map<string, unknown>();
+/** Ledger writes the Credo engine asked its tenant session for. */
+export const credoCalls: VeramoCall[] = [];
+const CREDO_LEDGER_WRITES = ['createDid', 'updateDid', 'deactivateDid', 'createResource'];
 
 /** Veramo methods that sign, broadcast or persist something on behalf of a tenant. */
 export const VERAMO_WRITE_METHODS = [
@@ -76,6 +81,14 @@ export type Tenant = {
 	providerTenantId: string;
 	/** An offered credential addressed to this tenant's DID, issued by tenant C. */
 	offerId: string;
+	/** An agent with its own DID, a card, one authority grant and one payment address, each with a stored credential. */
+	agentId: string;
+	agentDid: string;
+	agentName: string;
+	grantId: string;
+	bindingId: string;
+	agentAccount: string;
+	agentSecret: string;
 	/** Strings that must never appear in another tenant's response. */
 	markers: string[];
 };
@@ -92,7 +105,7 @@ export type Harness = {
 	request: (method: string, path: string, options?: RequestOptions) => Promise<ApiResponse>;
 	snapshot: (tenant: Tenant) => Promise<Record<string, unknown>>;
 	resetRecorders: () => void;
-	/** Undo any ownership transfer a known bug let through, so one case cannot poison the next. */
+	/** Undo any ownership transfer a known bug let through, and any change of engine, so one case cannot poison the next. */
 	restoreOwnership: (tenant: Tenant) => Promise<void>;
 	/** Replace what one Veramo method returns until the next `resetRecorders()`. */
 	stubVeramo: (method: string, result: unknown | ((...args: unknown[]) => unknown)) => void;
@@ -145,6 +158,13 @@ export function makeTenant(name: string, withStripeCustomer = true): Tenant {
 		checkoutSessionId: `cs_test_${name}${randomHex(6)}`,
 		providerTenantId: `provider-tenant-${name}-${randomHex(4)}`,
 		offerId: randomUUID(),
+		agentId: randomUUID(),
+		agentDid: `did:cheqd:${TESTNET}:${randomUUID()}`,
+		agentName: `agent-${name}-${randomHex(4)}`,
+		grantId: randomUUID(),
+		bindingId: randomUUID(),
+		agentAccount: `eip155:8453:0x${randomHex(20)}`,
+		agentSecret: `agent-credential-${name}-${randomHex(8)}`,
 		markers: [],
 	};
 }
@@ -170,11 +190,11 @@ export async function startHarness(): Promise<Harness> {
 		},
 	}));
 
-	// ---- fresh schema, created by the real migrations ----
+	// ---- fresh databases, Studio's filled by the real migrations ----
+	await recreateDatabases();
 	const { Postgres } = await import('../../../src/database/types/types.js');
 	const migrator = new Postgres().setup();
 	await migrator.initialize();
-	await migrator.dropDatabase();
 	await migrator.runMigrations();
 	await migrator.destroy();
 
@@ -220,6 +240,11 @@ export async function startHarness(): Promise<Harness> {
 	}
 	jest.spyOn(PostgresIdentityService.prototype, 'createAgent').mockResolvedValue({} as never);
 
+	// ---- Credo: real engine and store, no ledger ----
+	const { getCredoEngine, shutdownCredoRuntime } =
+		await import('../../../src/services/identity/engine/credo/factory.js');
+	stubCredoLedger((getCredoEngine() as any).runtime, (did) => veramo.resolveDid(undefined, did));
+
 	// The app seeds the provider catalogue itself once its database connection is up; wait for it.
 	for (let i = 0; i < 100; i++) {
 		const [{ count }] = await db.query('SELECT count(*)::int AS count FROM "credentialProvider"');
@@ -234,6 +259,7 @@ export async function startHarness(): Promise<Harness> {
 	await seedTenant(db, tenantA);
 	await seedTenant(db, tenantB);
 	await seedTenant(db, tenantC);
+	for (const tenant of [tenantA, tenantB, tenantC]) await seedAgent(db, tenant);
 	// Offers come from tenant C, so neither A nor B is the issuer of the other's offer.
 	await seedOffer(db, tenantA, tenantC);
 	await seedOffer(db, tenantB, tenantC);
@@ -260,6 +286,13 @@ export async function startHarness(): Promise<Harness> {
 			tenant.subscriptionId,
 			tenant.providerTenantId,
 			tenant.offerId,
+			tenant.agentId,
+			tenant.agentDid,
+			tenant.agentName,
+			tenant.grantId,
+			tenant.bindingId,
+			tenant.agentAccount,
+			tenant.agentSecret,
 		].filter(Boolean);
 	}
 
@@ -309,7 +342,7 @@ export async function startHarness(): Promise<Harness> {
 		request,
 		snapshot: (tenant) => snapshotTenant(db, tenant),
 		restoreOwnership: async (tenant) => {
-			await db.query('UPDATE "identifier" SET "customerId" = $1 WHERE "did" = $2', [
+			await db.query('UPDATE "identifier" SET "customerId" = $1, "engine" = DEFAULT WHERE "did" = $2', [
 				tenant.customerId,
 				tenant.did,
 			]);
@@ -321,6 +354,7 @@ export async function startHarness(): Promise<Harness> {
 		resetRecorders: () => {
 			veramoOverrides.clear();
 			veramoCalls.length = 0;
+			credoCalls.length = 0;
 			stripeLedger.calls.length = 0;
 		},
 		writesTouching: (tenant) =>
@@ -329,22 +363,82 @@ export async function startHarness(): Promise<Harness> {
 					VERAMO_WRITE_METHODS.includes(call.method) &&
 					tenant.markers.some((marker) => JSON.stringify(call.args).includes(marker))
 			),
-		allWrites: () => veramoCalls.filter((call) => VERAMO_WRITE_METHODS.includes(call.method)),
+		allWrites: () => [...veramoCalls.filter((call) => VERAMO_WRITE_METHODS.includes(call.method)), ...credoCalls],
 		query: (sql, params) => db.query(sql, params),
 		close: async () => {
 			await new Promise<void>((resolve) => server.close(() => resolve()));
 			jest.restoreAllMocks();
+			await shutdownCredoRuntime();
 			if (db.isInitialized) await db.destroy();
 		},
 	};
+}
+
+/** The portal's machine token: issued for this API to the portal's client. */
+export function m2mToken(extra: Partial<StubClaims> = {}): string {
+	const client = process.env.LOGTO_M2M_APP_ID as string;
+	return stubToken({
+		sub: client,
+		client_id: client,
+		aud: process.env.LOGTO_DEFAULT_RESOURCE_URL,
+		scope: allScopes.join(' '),
+		...extra,
+	});
+}
+
+/** New, empty databases for Studio and for Credo's store (see setup-env.ts). */
+async function recreateDatabases() {
+	const { default: pg } = await import('pg');
+	const client = new pg.Client({ connectionString: process.env.HARNESS_SERVER_URL });
+	await client.connect();
+	const studio = new URL(process.env.EXTERNAL_DB_CONNECTION_URL as string).pathname.slice(1);
+	for (const database of [studio, process.env.CREDO_DB_NAME as string]) {
+		const name = client.escapeIdentifier(database);
+		await client.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+		await client.query(`CREATE DATABASE ${name}`);
+	}
+	await client.end();
+}
+
+function stubCredoLedger(runtime: any, resolveDid: (did: string) => Promise<unknown>) {
+	const withTenant = runtime.withTenant;
+	runtime.resolveDid = resolveDid;
+	runtime.withTenant = (tenantId: string, work: (session: unknown) => Promise<unknown>) =>
+		withTenant(tenantId, (session: any) =>
+			work(
+				new Proxy(session, {
+					get(target, property) {
+						if (CREDO_LEDGER_WRITES.includes(property as string)) {
+							return async (...args: unknown[]) => {
+								credoCalls.push({ method: property as string, args });
+								if (property === 'createDid') {
+									// The tenant's own record of the DID, which the registrar keeps after the ledger accepts it
+									const { didDocument, keys } = args[0] as any;
+									await target.importDid({ did: didDocument.id, didDocument, keys });
+								}
+								return { state: 'finished' };
+							};
+						}
+						const value = target[property];
+						return typeof value === 'function' ? value.bind(target) : value;
+					},
+				})
+			)
+		);
 }
 
 /** Headers for each way a caller can identify itself to the guard. */
 export function authHeaders(tenant: Tenant | undefined, mode: AuthMode): Record<string, string> {
 	if (!tenant || mode === 'none') return {};
 	const userToken = (extra: Partial<StubClaims> = {}) =>
-		stubToken({ sub: tenant.logToId, roles: ['studio-user'], ...extra });
-	const m2m = stubToken({ sub: 'm2m-app', scope: allScopes.join(' ') });
+		stubToken({
+			sub: tenant.logToId,
+			roles: ['studio-user'],
+			// A sign-in just now, so a route that asks for a recent one goes on to its ownership check
+			auth_time: Math.floor(Date.now() / 1000),
+			...extra,
+		});
+	const m2m = m2mToken();
 	switch (mode) {
 		case 'apikey':
 			return { 'x-api-key': tenant.apiKey };
@@ -463,6 +557,54 @@ async function seedTenant(db: import('typeorm').DataSource, t: Tenant) {
 	);
 }
 
+/** The tenant's agent and everything hanging off it. No status list entries, so revoking one needs no ledger. */
+async function seedAgent(db: import('typeorm').DataSource, t: Tenant) {
+	const { SecretBox } = await import('@veramo/kms-local');
+	const box = new SecretBox(process.env.EXTERNAL_DB_ENCRYPTION_KEY as string);
+	await db.query(
+		`INSERT INTO "identifier" ("did","provider","alias","saveDate","updateDate","customerId","engine") VALUES ($1,'did:cheqd:testnet',$2,now(),now(),$3,'credo')`,
+		[t.agentDid, `agent-alias-${t.name}`, t.customerId]
+	);
+	await db.query(`INSERT INTO "agent" ("agentId","customerId","did","name") VALUES ($1,$2,$3,$4)`, [
+		t.agentId,
+		t.customerId,
+		t.agentDid,
+		t.agentName,
+	]);
+	await db.query(`INSERT INTO "agentCard" ("agentId","customerId","version","card") VALUES ($1,$2,1,$3)`, [
+		t.agentId,
+		t.customerId,
+		JSON.stringify({ name: t.agentName }),
+	]);
+	await db.query(
+		`INSERT INTO "authorityGrant" ("id","agentId","customerId","grantType","expiresAt") VALUES ($1,$2,$3,'acts-for',now() + interval '1 day')`,
+		[t.grantId, t.agentId, t.customerId]
+	);
+	await db.query(`INSERT INTO "paymentAddressBinding" ("id","agentId","customerId","account") VALUES ($1,$2,$3,$4)`, [
+		t.bindingId,
+		t.agentId,
+		t.customerId,
+		t.agentAccount,
+	]);
+	for (const column of ['grantId', 'bindingId'] as const) {
+		const enc = await box.encrypt(JSON.stringify({ format: 'jwt', value: t.agentSecret }));
+		await db.query(
+			`INSERT INTO "authorityCredential" ("customerId","agentId","${column}","format","sealed") VALUES ($1,$2,$3,'jwt',$4)`,
+			[t.customerId, t.agentId, t[column], JSON.stringify({ v: 1, enc })]
+		);
+	}
+	await db.query(
+		`INSERT INTO "agentEvent" ("agentId","customerId","type","actor","detail") VALUES ($1,$2,$3,$4,$5)`,
+		[
+			t.agentId,
+			t.customerId,
+			'authority-granted',
+			'owner',
+			JSON.stringify({ grantId: t.grantId, grantType: 'acts-for' }),
+		]
+	);
+}
+
 /** `recipient` has an offered credential, issued by `issuer`, waiting to be accepted. */
 async function seedOffer(db: import('typeorm').DataSource, recipient: Tenant, issuer: Tenant) {
 	await db.query(
@@ -485,6 +627,13 @@ const SNAPSHOT_TABLES: Record<string, string> = {
 	operation: `SELECT * FROM "operation" WHERE "customerId" = $1`,
 	providerConfiguration: `SELECT * FROM "providerConfiguration" WHERE "customerId" = $1`,
 	subscription: `SELECT * FROM "subscription" WHERE "customerId" = $1`,
+	agent: `SELECT * FROM "agent" WHERE "customerId" = $1`,
+	agentCard: `SELECT * FROM "agentCard" WHERE "customerId" = $1`,
+	authorityGrant: `SELECT * FROM "authorityGrant" WHERE "customerId" = $1`,
+	paymentAddressBinding: `SELECT * FROM "paymentAddressBinding" WHERE "customerId" = $1`,
+	authorityCredential: `SELECT * FROM "authorityCredential" WHERE "customerId" = $1`,
+	agentEvent: `SELECT * FROM "agentEvent" WHERE "customerId" = $1`,
+	featureFlag: `SELECT * FROM "featureFlag" WHERE "customerId" = $1`,
 	faucetRequest: `SELECT * FROM "faucetRequest" WHERE "customerId" = $1`,
 };
 

@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 import { startHarness, stripeLedger, type Harness, type Tenant } from './harness/app.js';
-import { bugLabel, expectNoLeak, itFor, mentions } from './helpers.js';
+import { expectNoLeak, mentions } from './helpers.js';
 
 let h: Harness;
 beforeAll(async () => {
@@ -81,17 +81,14 @@ describe('Stripe customer scoping', () => {
 		expect(touched(h.tenantA)).toEqual([]);
 	});
 
-	itFor(it, 'ISO-009')(
-		`[DELETE /admin/subscription/cancel] has an auth rule, so an owner can cancel its own subscription${bugLabel('ISO-009')}`,
-		async () => {
-			const res = await h.request('DELETE', '/admin/subscription/cancel', {
-				as: h.tenantB,
-				body: { subscriptionId: h.tenantB.subscriptionId, idempotencyKey: 'k2' },
-			});
-			expect(res.status).toBeLessThan(300);
-			expect(stripeLedger.callsTo('subscriptions.cancel').length).toBeGreaterThan(0);
-		}
-	);
+	it(`[DELETE /admin/subscription/cancel] has an auth rule, so an owner can cancel its own subscription`, async () => {
+		const res = await h.request('DELETE', '/admin/subscription/cancel', {
+			as: h.tenantB,
+			body: { subscriptionId: h.tenantB.subscriptionId, idempotencyKey: 'k2' },
+		});
+		expect(res.status).toBeLessThan(300);
+		expect(stripeLedger.callsTo('subscriptions.cancel').length).toBeGreaterThan(0);
+	});
 
 	it('[DELETE /admin/subscription/cancel] never cancels another customer’s subscription', async () => {
 		await h.request('DELETE', '/admin/subscription/cancel', {
@@ -163,22 +160,19 @@ describe('Stripe public surface', () => {
 		const ghostSubscription = () => `sub_ghost${Date.now()}`;
 		const ghostSession = () => `cs_test_ghost${Date.now()}`;
 
-		itFor(it, 'ISO-009')(
-			`[DELETE /admin/subscription/cancel] another customer’s and an unknown subscription answer alike${bugLabel('ISO-009')}`,
-			async () => {
-				const notYours = await h.request('DELETE', '/admin/subscription/cancel', {
-					as: h.tenantB,
-					body: { subscriptionId: h.tenantA.subscriptionId, idempotencyKey: 'k-twin-1' },
-				});
-				const missing = await h.request('DELETE', '/admin/subscription/cancel', {
-					as: h.tenantB,
-					body: { subscriptionId: ghostSubscription(), idempotencyKey: 'k-twin-2' },
-				});
-				expect(notYours.status).toBe(404);
-				expect(missing.status).toBe(404);
-				expect(missing.text).toEqual(notYours.text);
-			}
-		);
+		it(`[DELETE /admin/subscription/cancel] another customer’s and an unknown subscription answer alike`, async () => {
+			const notYours = await h.request('DELETE', '/admin/subscription/cancel', {
+				as: h.tenantB,
+				body: { subscriptionId: h.tenantA.subscriptionId, idempotencyKey: 'k-twin-1' },
+			});
+			const missing = await h.request('DELETE', '/admin/subscription/cancel', {
+				as: h.tenantB,
+				body: { subscriptionId: ghostSubscription(), idempotencyKey: 'k-twin-2' },
+			});
+			expect(notYours.status).toBe(404);
+			expect(missing.status).toBe(404);
+			expect(missing.text).toEqual(notYours.text);
+		});
 
 		it('[POST /admin/subscription/resume] another customer’s and an unknown subscription answer alike', async () => {
 			const notYours = await h.request('POST', '/admin/subscription/resume', {

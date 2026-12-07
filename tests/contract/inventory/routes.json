@@ -1,5 +1,5 @@
 {
-	"generatedFrom": "96af3f3",
+	"generatedFrom": "28457c6",
 	"generatedBy": "npx tsx tests/contract/scripts/generate-inventory.ts",
 	"routes": [
 		{
@@ -227,6 +227,20 @@
 			"inOpenApi": true
 		},
 		{
+			"id": "GET /admin/analytics/funnels/stalled",
+			"method": "GET",
+			"path": "/admin/analytics/funnels/stalled",
+			"surface": "admin",
+			"auth": "scoped",
+			"scopes": ["admin:analytics:read"],
+			"tier": 2,
+			"sideEffect": "read-only",
+			"sensitive": false,
+			"stripeOnly": false,
+			"inRouteTable": true,
+			"inOpenApi": true
+		},
+		{
 			"id": "GET /admin/analytics/ledger-writes",
 			"method": "GET",
 			"path": "/admin/analytics/ledger-writes",
@@ -398,6 +412,34 @@
 			"id": "GET /admin/customers/:id",
 			"method": "GET",
 			"path": "/admin/customers/:id",
+			"surface": "admin",
+			"auth": "scoped",
+			"scopes": ["admin:customers:read"],
+			"tier": 2,
+			"sideEffect": "read-only",
+			"sensitive": false,
+			"stripeOnly": false,
+			"inRouteTable": true,
+			"inOpenApi": true
+		},
+		{
+			"id": "POST /admin/customers/:id/email-reveal",
+			"method": "POST",
+			"path": "/admin/customers/:id/email-reveal",
+			"surface": "admin",
+			"auth": "scoped",
+			"scopes": ["admin:customers:read"],
+			"tier": 2,
+			"sideEffect": "state-database",
+			"sensitive": false,
+			"stripeOnly": false,
+			"inRouteTable": true,
+			"inOpenApi": true
+		},
+		{
+			"id": "GET /admin/customers/:id/flags",
+			"method": "GET",
+			"path": "/admin/customers/:id/flags",
 			"surface": "admin",
 			"auth": "scoped",
 			"scopes": ["admin:customers:read"],
@@ -745,6 +787,20 @@
 			"inOpenApi": true
 		},
 		{
+			"id": "GET /agents/:agentId/authority/:grantId/credential",
+			"method": "GET",
+			"path": "/agents/:agentId/authority/:grantId/credential",
+			"surface": "api",
+			"auth": "scoped",
+			"scopes": ["read:agent"],
+			"tier": 2,
+			"sideEffect": "read-only",
+			"sensitive": false,
+			"stripeOnly": false,
+			"inRouteTable": true,
+			"inOpenApi": true
+		},
+		{
 			"id": "GET /agents/:agentId/card",
 			"method": "GET",
 			"path": "/agents/:agentId/card",
@@ -851,6 +907,20 @@
 			"scopes": ["revoke:agent-payment-address"],
 			"tier": 2,
 			"sideEffect": "state-database",
+			"sensitive": false,
+			"stripeOnly": false,
+			"inRouteTable": true,
+			"inOpenApi": true
+		},
+		{
+			"id": "GET /agents/:agentId/payment-addresses/:bindingId/credential",
+			"method": "GET",
+			"path": "/agents/:agentId/payment-addresses/:bindingId/credential",
+			"surface": "api",
+			"auth": "scoped",
+			"scopes": ["read:agent"],
+			"tier": 2,
+			"sideEffect": "read-only",
 			"sensitive": false,
 			"stripeOnly": false,
 			"inRouteTable": true,

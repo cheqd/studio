@@ -13,6 +13,7 @@ import { sharedPayerLockSource } from '../../payer-lock-pool.js';
 import type { EngineIdentifier, EngineKeyInfo } from '../types.js';
 import { CredoOwnershipError } from './errors.js';
 import type { CredentialResourcePage, CredentialResourceQuery, CredentialResourceRow } from './credential-ports.js';
+import { ED25519_META } from '../key-response.js';
 import type { CredoEngineStore, IdentifierRecord, PayerAccount, StoredKey } from './ports.js';
 
 const toStoredKey = (key: KeyEntity): StoredKey => ({
@@ -95,7 +96,9 @@ export class TypeOrmCredoEngineStore implements CredoEngineStore {
 		}
 		const entity = new KeyEntity(key.kid, key.type as KeyEntity['type'], key.publicKeyHex);
 		entity.kms = key.kms ?? 'postgres';
-		entity.meta = (key.meta as KeyEntity['meta']) ?? null;
+		// The row Veramo would have written: the key and DID routes return it as it is, whichever engine made the key
+		entity.meta = (key.meta as KeyEntity['meta']) ?? (key.type === 'Ed25519' ? { ...ED25519_META } : null);
+		entity.publicKeyAlias = null as unknown as string;
 		entity.customer = { customerId } as CustomerEntity;
 		await repository.insert(entity);
 	}
