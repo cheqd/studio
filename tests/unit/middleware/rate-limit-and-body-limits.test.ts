@@ -128,6 +128,7 @@ describe('rate limiting', () => {
 		expect(key('2a00:1450:4009:81f::1')).not.toBe(key('2a00:1450:4009:820::1'));
 		expect(key('::ffff:203.0.113.7')).toBe('203.0.113.7');
 		expect(key('::ffff:cb00:7107')).toBe('203.0.113.7');
+		expect(key('64:ff9b::203.0.113.7')).toBe('203.0.113.7');
 		expect(key('203.0.113.7')).not.toBe(key('203.0.113.8'));
 		expect(key('fd00::1')).not.toBe(key('fd00::2'));
 		expect(key('fe80::1%eth0')).not.toBe(key('fe80::2%eth0'));

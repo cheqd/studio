@@ -27,6 +27,18 @@ describe('lock share settings', () => {
 });
 
 describe('lock admission', () => {
+	it('keeps billing and store creation to half the pool, so ledger writes always get a place', async () => {
+		const admission = createLockAdmission({ max: 10, maxPerCustomer: 2, reserved: 2 });
+		const held = await Promise.all(Array.from({ length: 5 }, () => admission.acquire(undefined, 0)));
+		expect(held.every(Boolean)).toBe(true);
+		expect(await admission.acquire(undefined, 5)).toBeNull();
+		expect(await admission.acquire(mainnet('a'), 0)).not.toBeNull();
+
+		const next = admission.acquire(undefined, 1000);
+		held[0]?.();
+		expect(await next).not.toBeNull();
+	});
+
 	it('holds a customer to its cap and lets others past', async () => {
 		const admission = createLockAdmission({ max: 10, maxPerCustomer: 1, reserved: 2 });
 		const release = await admission.acquire(testnet('a'), 0);

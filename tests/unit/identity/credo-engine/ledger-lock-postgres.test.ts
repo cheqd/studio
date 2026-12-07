@@ -14,8 +14,8 @@ import { createPayerLockSource } from '../../../../src/services/identity/payer-l
 const url = process.env.LEDGER_LOCK_TEST_DATABASE_URL;
 const suite = url ? describe : describe.skip;
 
-const MAIN_POOL = 3;
-const LOCK_POOL = 2;
+const MAIN_POOL = 5;
+const LOCK_POOL = 4;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 suite('withPayerLock on a real Postgres with small pools', () => {

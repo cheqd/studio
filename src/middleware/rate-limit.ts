@@ -158,16 +158,16 @@ export const isRateLimitExempt = (request: Pick<Request, 'path'>): boolean =>
 /**
  * The counter key for a client address. One IPv6 customer holds at least a /64 and can use any address in it, so public
  * IPv6 addresses are counted by /64. Private ones (unique-local, link-local) are a platform's own proxies, not clients
- * that can pick an address, and stay apart. An IPv4-mapped address is counted as the IPv4 address.
+ * that can pick an address, and stay apart. An IPv4 address mapped or translated (NAT64) into IPv6 is counted as itself.
  */
 export function clientAddressKey(address: string | undefined): string {
 	if (!address) return 'unknown';
 	if (!address.includes(':')) return address;
 	const bytes = parseV6(address);
 	if (!bytes) return address;
-	if (bytes.slice(0, 10).every((b) => b === 0) && bytes[10] === 0xff && bytes[11] === 0xff) {
-		return bytes.slice(12).join('.');
-	}
+	const mapped = bytes.slice(0, 10).every((b) => b === 0) && bytes[10] === 0xff && bytes[11] === 0xff;
+	const translated = [0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0].every((b, i) => bytes[i] === b);
+	if (mapped || translated) return bytes.slice(12).join('.');
 	const isPrivate = (bytes[0] & 0xfe) === 0xfc || (bytes[0] === 0xfe && (bytes[1] & 0xc0) === 0x80);
 	if (isPrivate) return address;
 	return `${Buffer.from(bytes.slice(0, 8)).toString('hex')}/64`;

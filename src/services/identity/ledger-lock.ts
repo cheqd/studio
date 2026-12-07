@@ -50,7 +50,7 @@ export interface AdvisoryLockOptions {
 }
 
 export interface PayerLockOptions extends AdvisoryLockOptions {
-	/** Whose ledger write this is. Every ledger write gives it; a lock for anything else leaves it out. */
+	/** Whose ledger write this is. Every ledger write gives it; a lock for anything else leaves it out and has its own share. */
 	holder?: LockHolder;
 	/** First pause between attempts at the database lock, in milliseconds (doubles up to `retryMaxMs`). */
 	retryInitialMs?: number;
@@ -226,7 +226,7 @@ async function acquireSessionLock(
 	let pause = options.retryInitialMs;
 	for (;;) {
 		let leave: () => void = () => undefined;
-		if (dataSource.admission && options.holder) {
+		if (dataSource.admission) {
 			const place = await dataSource.admission.acquire(options.holder, deadline - options.now());
 			if (!place) throw noPlace(options.now() - startedAt);
 			leave = place;
