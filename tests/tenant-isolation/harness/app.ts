@@ -351,7 +351,11 @@ export function authHeaders(tenant: Tenant | undefined, mode: AuthMode): Record<
 		case 'idtoken':
 			return { authorization: `Bearer ${userToken()}` };
 		case 'portal':
-			return { authorization: `Bearer ${m2m}`, 'id-token': userToken() };
+			return {
+				// The portal's own client, with a token for Studio's API resource
+				authorization: `Bearer ${stubToken({ sub: 'm2m-app', client_id: process.env.LOGTO_M2M_APP_ID, aud: process.env.LOGTO_DEFAULT_RESOURCE_URL, scope: allScopes.join(' ') })}`,
+				'id-token': userToken(),
+			};
 		case 'm2m':
 			return { authorization: `Bearer ${m2m}`, 'customer-id': tenant.customerId };
 	}

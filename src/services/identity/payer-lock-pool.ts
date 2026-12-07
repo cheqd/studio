@@ -1,8 +1,9 @@
 import { DataSource } from 'typeorm';
 import { Connection } from '../../database/connection/connection.js';
 import type { PostgresConnectionOptions } from 'typeorm/driver/postgres/PostgresConnectionOptions.js';
-import { loadLockPoolSettings, toPgPoolExtra } from '../../database/config/pool-config.js';
-import type { PoolSettings } from '../../database/config/pool-config.js';
+import { loadLockPoolSettings, loadLockShareSettings, toPgPoolExtra } from '../../database/config/pool-config.js';
+import type { LockShares, PoolSettings } from '../../database/config/pool-config.js';
+import { createLockAdmission } from './lock-admission.js';
 import { LockPoolBusyError } from './ledger-lock.js';
 import type { LockDataSource, LockRunner } from './ledger-lock.js';
 
@@ -19,7 +20,8 @@ import type { LockDataSource, LockRunner } from './ledger-lock.js';
  */
 export function createPayerLockSource(
 	main: DataSource,
-	settings: PoolSettings = loadLockPoolSettings()
+	settings: PoolSettings = loadLockPoolSettings(),
+	shares: LockShares = loadLockShareSettings()
 ): LockDataSource & { destroy(): Promise<void> } {
 	if (main.options.type !== 'postgres') {
 		// No advisory locks outside Postgres: `withPayerLock` uses its in-process queue only
@@ -65,6 +67,7 @@ export function createPayerLockSource(
 			if (open) await (await open).destroy();
 		},
 		options: main.options,
+		admission: createLockAdmission({ max: settings.max, ...shares }),
 		transaction: (work) => main.transaction((manager) => work(manager)),
 		createQueryRunner(): LockRunner {
 			let runner: ReturnType<DataSource['createQueryRunner']> | undefined;

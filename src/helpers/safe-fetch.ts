@@ -132,7 +132,7 @@ function parseV4(address: string): number[] | null {
 }
 
 /** Expands an IPv6 text address to its 16 bytes. Handles `::` and a trailing dotted IPv4. */
-function parseV6(address: string): number[] | null {
+export function parseV6(address: string): number[] | null {
 	let text = address.split('%')[0]; // drop a zone id
 	if (text.startsWith('[') && text.endsWith(']')) text = text.slice(1, -1);
 	let tail: number[] = [];

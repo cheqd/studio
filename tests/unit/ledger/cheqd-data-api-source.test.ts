@@ -1,7 +1,8 @@
 import { describe, expect, it, jest } from '@jest/globals';
+import { createSafeFetch, SafeFetchError, type SafeFetch } from '../../../src/helpers/safe-fetch.js';
 import {
 	CheqdDataApiSource,
-	DataApiHttpError,
+	DataApiRequestError,
 	dailyBuckets,
 } from '../../../src/services/ledger/cheqd-data-api-source.js';
 
@@ -10,21 +11,18 @@ type Reply = { status?: number; body: unknown };
 /** A fake data-api: answers by endpoint and page, and records every URL asked for. */
 function fakeApi(replies: (endpoint: string, page: number) => Reply) {
 	const urls: URL[] = [];
-	const fetcher = (async (input: URL | string) => {
-		const url = new URL(String(input));
+	const fetcher: SafeFetch = async (input) => {
+		const url = new URL(input);
 		urls.push(url);
 		const endpoint = url.pathname.split('/').pop() as string;
 		const reply = replies(endpoint, Number(url.searchParams.get('page')));
-		return {
-			ok: (reply.status ?? 200) < 400,
-			status: reply.status ?? 200,
-			json: async () => reply.body,
-		};
-	}) as unknown as typeof fetch;
+		if ((reply.status ?? 200) >= 400) throw new SafeFetchError('bad-status');
+		return { status: 200, headers: {}, body: new TextEncoder().encode(JSON.stringify(reply.body)), url: input };
+	};
 	return { fetcher, urls };
 }
 
-const options = (fetcher: typeof fetch, overrides = {}) => ({
+const options = (fetcher: SafeFetch, overrides = {}) => ({
 	baseUrl: 'https://data.example.test/',
 	network: 'testnet' as const,
 	pageSize: 2,
@@ -117,7 +115,7 @@ describe('CheqdDataApiSource', () => {
 		const failing = fakeApi(() => ({ status: 503, body: {} }));
 		await expect(
 			new CheqdDataApiSource(options(failing.fetcher)).summarise('cheqd1test', since)
-		).rejects.toBeInstanceOf(DataApiHttpError);
+		).rejects.toBeInstanceOf(DataApiRequestError);
 		const odd = fakeApi(() => ({ body: { rows: [] } }));
 		await expect(new CheqdDataApiSource(options(odd.fetcher)).summarise('cheqd1test', since)).rejects.toThrow(
 			'unexpected shape'
@@ -125,7 +123,7 @@ describe('CheqdDataApiSource', () => {
 	});
 
 	it('makes no request when constructed', () => {
-		const fetcher = jest.fn() as unknown as typeof fetch;
+		const fetcher = jest.fn() as unknown as SafeFetch;
 		new CheqdDataApiSource(options(fetcher));
 		expect(fetcher).not.toHaveBeenCalled();
 	});
@@ -213,7 +211,7 @@ describe('CheqdDataApiSource writes and extent', () => {
 		expect(urls.filter((u) => u.searchParams.get('limit') === '1')).toHaveLength(3);
 		const failing = fakeApi(() => ({ status: 503, body: {} }));
 		await expect(new CheqdDataApiSource(options(failing.fetcher)).extent('cheqd1test', 'testnet')).rejects.toThrow(
-			DataApiHttpError
+			DataApiRequestError
 		);
 	});
 });
@@ -284,5 +282,113 @@ describe('per-day buckets', () => {
 			['2026-03-08', 'createDid'],
 			['2026-03-09', 'createDid'],
 		]);
+	});
+});
+
+describe('CheqdDataApiSource with unusable answers', () => {
+	const did = (overrides: Record<string, unknown> = {}) => ({
+		operationType: 'createDid',
+		createdAt: '2026-03-05T09:00:00.000Z',
+		amount: 1,
+		...overrides,
+	});
+	const page = (endpoint: string, wanted: string, items: unknown[]) =>
+		endpoint === wanted ? { totalCount: items.length, items } : { totalCount: 0, items: [] };
+
+	it.each([1.5, -1, 1e12, '3', null])('refuses a totalCount of %p', async (totalCount) => {
+		const { fetcher } = fakeApi(() => ({ body: { totalCount, items: [] } }));
+		await expect(new CheqdDataApiSource(options(fetcher)).summarise('cheqd1test', since)).rejects.toThrow(
+			'unexpected shape'
+		);
+	});
+
+	it('ignores items that are not objects, and dates the ledger could not have produced', async () => {
+		const { fetcher } = fakeApi((endpoint) => ({
+			body: page(endpoint, 'did', [
+				null,
+				'text',
+				did(),
+				did({ createdAt: '+200000-01-01T00:00:00.000Z' }),
+				did({ createdAt: '0001-01-01T00:00:00.000Z' }),
+			]),
+		}));
+		const summary = await new CheqdDataApiSource(options(fetcher, { pageSize: 10 })).summarise('cheqd1test', since);
+		expect(summary.lastWriteAt).toEqual(new Date('2026-03-05T09:00:00.000Z'));
+		expect(summary.firstWriteAt).toEqual(new Date('2026-03-05T09:00:00.000Z'));
+		expect(summary.daily).toEqual([
+			{ day: '2026-03-05', operation: 'createDid', resourceType: '', count: 1, feeNcheq: 1_000_000_000 },
+		]);
+	});
+
+	it('counts a write whose fee is out of range, without the fee', async () => {
+		const { fetcher } = fakeApi((endpoint) => ({
+			body: page(endpoint, 'did', [did(), did({ amount: 1e300 }), did({ amount: 9e6 }), did({ amount: 9e6 })]),
+		}));
+		const summary = await new CheqdDataApiSource(options(fetcher, { pageSize: 10 })).summarise('cheqd1test', since);
+		expect(summary.daily).toHaveLength(1);
+		expect(summary.daily?.[0].count).toBe(4);
+		expect(Number.isSafeInteger(summary.daily?.[0].feeNcheq)).toBe(true);
+	});
+
+	it('makes a resource type storable', async () => {
+		const { fetcher } = fakeApi((endpoint) => ({
+			body: page(endpoint, 'resource', [
+				{ resourceType: 'a\u0000b\ud800c', createdAt: '2026-03-05T09:00:00.000Z' },
+				{ resourceType: 'x'.repeat(5000), createdAt: '2026-03-06T09:00:00.000Z' },
+			]),
+		}));
+		const summary = await new CheqdDataApiSource(options(fetcher, { pageSize: 10 })).summarise('cheqd1test', since);
+		expect(summary.daily?.map((d) => d.resourceType)).toEqual(['a\uFFFDb\uFFFDc', 'x'.repeat(64)]);
+	});
+
+	describe('over the guarded transport', () => {
+		const source = (response: { status?: number; headers?: Record<string, string>; chunks?: Uint8Array[] }) => {
+			const transport = jest.fn(async () => ({
+				status: response.status ?? 200,
+				headers: response.headers ?? {},
+				body: (async function* () {
+					yield* response.chunks ?? [];
+				})(),
+				destroy: () => undefined,
+			}));
+			const fetcher = createSafeFetch({ resolve: async () => [{ address: '1.1.1.1', family: 4 }], transport });
+			return { transport, fetcher };
+		};
+		const reason = (fetcher: SafeFetch, overrides = {}) =>
+			new CheqdDataApiSource(options(fetcher, overrides))
+				.extent('cheqd1test', 'testnet')
+				.catch((e: DataApiRequestError) => e.reason);
+
+		it('follows no redirect', async () => {
+			const { fetcher, transport } = source({
+				status: 302,
+				headers: { location: 'https://other.example.test/' },
+			});
+			expect(await reason(fetcher)).toBe('too-many-redirects');
+			expect(transport).toHaveBeenCalledTimes(1);
+		});
+
+		it('makes no request to a source that is not https', async () => {
+			const { fetcher, transport } = source({});
+			expect(await reason(fetcher, { baseUrl: 'http://data.example.test' })).toBe('not-https');
+			expect(transport).not.toHaveBeenCalled();
+		});
+
+		it('stops reading a body over the limit', async () => {
+			const { fetcher } = source({ chunks: Array.from({ length: 3 }, () => new Uint8Array(1024 * 1024)) });
+			expect(await reason(fetcher)).toBe('too-large');
+		});
+
+		it('is what the source uses by default', async () => {
+			const original = globalThis.fetch;
+			const plain = jest.fn();
+			globalThis.fetch = plain as never;
+			try {
+				expect(await reason(undefined as never, { baseUrl: 'http://127.0.0.1:1' })).toBe('not-https');
+				expect(plain).not.toHaveBeenCalled();
+			} finally {
+				globalThis.fetch = original;
+			}
+		});
 	});
 });

@@ -203,13 +203,19 @@ export const extraCases: Case[] = [
 	{
 		route: 'GET /admin/api-key/get',
 		title: "read another tenant's API key by value",
-		request: (t) => ({ method: 'GET', path: '/admin/api-key/get', query: { apiKey: t.spareApiKey } }),
+		request: (t) => ({
+			mode: 'portal',
+			method: 'GET',
+			path: '/admin/api-key/get',
+			query: { apiKey: t.spareApiKey },
+		}),
 		oracle: { kind: 'read-one' },
 	},
 	{
 		route: 'POST /admin/api-key/update',
 		title: "rename and extend another tenant's API key",
 		request: (t) => ({
+			mode: 'portal',
 			method: 'POST',
 			path: '/admin/api-key/update',
 			body: { apiKey: t.spareApiKey, name: 'renamed-by-attacker' },
@@ -219,7 +225,12 @@ export const extraCases: Case[] = [
 	{
 		route: 'DELETE /admin/api-key/revoke',
 		title: "revoke another tenant's API key",
-		request: (t) => ({ method: 'DELETE', path: '/admin/api-key/revoke', body: { apiKey: t.spareApiKey } }),
+		request: (t) => ({
+			mode: 'portal',
+			method: 'DELETE',
+			path: '/admin/api-key/revoke',
+			body: { apiKey: t.spareApiKey },
+		}),
 		oracle: { kind: 'read-one' },
 	},
 ];

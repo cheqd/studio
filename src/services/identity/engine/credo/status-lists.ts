@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { LockHolder } from '../../lock-admission.js';
 import {
 	createBitstring,
 	decodeBitstring,
@@ -88,7 +89,7 @@ export interface StatusListDependencies {
 	store: Pick<CredoEngineStore, 'isDidOwned' | 'findPayerAccount'>;
 	runtime: CredoRuntime;
 	ownership?: StatusListOwnership;
-	withPayerLock: <T>(payerAddress: string, work: () => Promise<T>) => Promise<T>;
+	withPayerLock: <T>(payerAddress: string, work: () => Promise<T>, holder: LockHolder) => Promise<T>;
 	ensureTenant: (customerId: string) => Promise<string>;
 	safeFetch: SafeFetch;
 	/** Base of the public resolver, ending in `/identifiers/`; builds the `uri` of a Token Status List. */
@@ -389,7 +390,7 @@ export class CredoStatusLists {
 			);
 		const result = alreadyLocked
 			? await publish()
-			: await this.deps.withPayerLock(await this.payerFor(customerId, network), publish);
+			: await this.deps.withPayerLock(await this.payerFor(customerId, network), publish, { customerId, network });
 		if (result.state !== 'finished') {
 			throw new Error(`Failed to publish the status list on ${did}: ${result.reason ?? result.state}`);
 		}
@@ -528,7 +529,9 @@ export class CredoStatusLists {
 			result.statusList = JSON.parse(JSON.stringify(content));
 			return result;
 		};
-		return publish ? this.deps.withPayerLock(await this.payerFor(customerId, network), run) : run();
+		return publish
+			? this.deps.withPayerLock(await this.payerFor(customerId, network), run, { customerId, network })
+			: run();
 	}
 
 	private async updateBitstring(
@@ -621,7 +624,9 @@ export class CredoStatusLists {
 			summary.statusList = JSON.parse(JSON.stringify(content));
 			return summary;
 		};
-		return publish ? this.deps.withPayerLock(await this.payerFor(customerId, network), run) : run();
+		return publish
+			? this.deps.withPayerLock(await this.payerFor(customerId, network), run, { customerId, network })
+			: run();
 	}
 
 	// -------------------------------------------------------------------------------------- check
@@ -918,28 +923,31 @@ export class CredoStatusLists {
 		const tenantId = await this.deps.ensureTenant(customerId);
 		const payer = await this.payerFor(customerId, network);
 		const resourceId = randomUUID();
-		await this.deps.withPayerLock(payer, () =>
-			this.deps.runtime.withTenant(tenantId, async (session) => {
-				if (!session.statusLists) throw new NotImplementedByEngineError(ENGINE, 'createTokenStatusList');
-				const jwt = await session.statusLists.createTokenStatusList({
-					didUrl,
-					alg,
-					uri,
-					bits,
-					size,
-					ttlSeconds: options.ttlSeconds,
-				});
-				// Bytes, not a string: a string is read as base64 by the resource registrar (spike finding 1)
-				const result = await session.createResource(did, {
-					id: resourceId,
-					name: options.name,
-					resourceType: tokenStatusListResourceType,
-					version: this.now().toISOString(),
-					data: new TextEncoder().encode(jwt),
-				});
-				if (result.state !== 'finished')
-					throw new Error(`Failed to publish the Token Status List: ${result.reason ?? result.state}`);
-			})
+		await this.deps.withPayerLock(
+			payer,
+			() =>
+				this.deps.runtime.withTenant(tenantId, async (session) => {
+					if (!session.statusLists) throw new NotImplementedByEngineError(ENGINE, 'createTokenStatusList');
+					const jwt = await session.statusLists.createTokenStatusList({
+						didUrl,
+						alg,
+						uri,
+						bits,
+						size,
+						ttlSeconds: options.ttlSeconds,
+					});
+					// Bytes, not a string: a string is read as base64 by the resource registrar (spike finding 1)
+					const result = await session.createResource(did, {
+						id: resourceId,
+						name: options.name,
+						resourceType: tokenStatusListResourceType,
+						version: this.now().toISOString(),
+						data: new TextEncoder().encode(jwt),
+					});
+					if (result.state !== 'finished')
+						throw new Error(`Failed to publish the Token Status List: ${result.reason ?? result.state}`);
+				}),
+			{ customerId, network }
 		);
 		return { uri, name: options.name, bits, size, resourceId };
 	}
@@ -963,30 +971,34 @@ export class CredoStatusLists {
 		const read = this.deps.runtime.readTokenStatusList.bind(this.deps.runtime);
 
 		// Read, change and write inside the payer lock, so two updates to one list cannot overwrite each other
-		await this.deps.withPayerLock(payer, async () => {
-			const current = await read(did, parsed.name);
-			if (!current || current.format !== 'jwt') throw new Error(`Token Status List ${listUri} not found`);
-			const token = current.statusList as string;
-			const { bits } = readStatusList(decodeStatusListToken(token).payload);
-			for (const { index, status } of updates) {
-				if (!Number.isInteger(status) || status < 0 || status >= 2 ** bits)
-					throw new Error(`Status ${status} does not fit in ${bits} bit(s)`);
-				if (!Number.isInteger(index) || index < 0) throw new Error(`Invalid index ${index}`);
-			}
-			await this.deps.runtime.withTenant(tenantId, async (session) => {
-				if (!session.statusLists) throw new NotImplementedByEngineError(ENGINE, 'updateTokenStatusList');
-				const jwt = await session.statusLists.updateTokenStatusList({ didUrl, alg, token, updates });
-				const result = await session.createResource(did, {
-					id: randomUUID(),
-					name: parsed.name,
-					resourceType: tokenStatusListResourceType,
-					version: this.now().toISOString(),
-					data: new TextEncoder().encode(jwt),
+		await this.deps.withPayerLock(
+			payer,
+			async () => {
+				const current = await read(did, parsed.name);
+				if (!current || current.format !== 'jwt') throw new Error(`Token Status List ${listUri} not found`);
+				const token = current.statusList as string;
+				const { bits } = readStatusList(decodeStatusListToken(token).payload);
+				for (const { index, status } of updates) {
+					if (!Number.isInteger(status) || status < 0 || status >= 2 ** bits)
+						throw new Error(`Status ${status} does not fit in ${bits} bit(s)`);
+					if (!Number.isInteger(index) || index < 0) throw new Error(`Invalid index ${index}`);
+				}
+				await this.deps.runtime.withTenant(tenantId, async (session) => {
+					if (!session.statusLists) throw new NotImplementedByEngineError(ENGINE, 'updateTokenStatusList');
+					const jwt = await session.statusLists.updateTokenStatusList({ didUrl, alg, token, updates });
+					const result = await session.createResource(did, {
+						id: randomUUID(),
+						name: parsed.name,
+						resourceType: tokenStatusListResourceType,
+						version: this.now().toISOString(),
+						data: new TextEncoder().encode(jwt),
+					});
+					if (result.state !== 'finished')
+						throw new Error(`Failed to publish the Token Status List: ${result.reason ?? result.state}`);
 				});
-				if (result.state !== 'finished')
-					throw new Error(`Failed to publish the Token Status List: ${result.reason ?? result.state}`);
-			});
-		});
+			},
+			{ customerId, network }
+		);
 	}
 
 	/** Never throws: a list that cannot be fetched or verified is `verified: false` and the verifier must fail closed. */
