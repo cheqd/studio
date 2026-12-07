@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.21.0-develop.20](https://github.com/cheqd/studio/compare/3.21.0-develop.19...3.21.0-develop.20) (2026-12-07)
+
+### Bug Fixes
+
+* **identity:** support DIDs that list a key Studio does not hold ([c8de487](https://github.com/cheqd/studio/commit/c8de4879d62c0ddbb0cfc0fad7c6896121f5ff51))
+* **identity:** support DIDs that list a key Studio does not hold ([#948](https://github.com/cheqd/studio/issues/948)) ([bcc768e](https://github.com/cheqd/studio/commit/bcc768ee3067e3e4c1783b09773082daa4650ff6))
+
 ## [3.21.0-develop.19](https://github.com/cheqd/studio/compare/3.21.0-develop.18...3.21.0-develop.19) (2026-12-02)
 
 ### Bug Fixes
