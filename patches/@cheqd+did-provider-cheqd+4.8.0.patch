@@ -1,8 +1,16 @@
 diff --git a/node_modules/@cheqd/did-provider-cheqd/build/esm/agent/ICheqd.js b/node_modules/@cheqd/did-provider-cheqd/build/esm/agent/ICheqd.js
-index 3817889..34cc6e7 100644
+index 3817889..8d5e079 100644
 --- a/node_modules/@cheqd/did-provider-cheqd/build/esm/agent/ICheqd.js
 +++ b/node_modules/@cheqd/did-provider-cheqd/build/esm/agent/ICheqd.js
-@@ -703,6 +703,7 @@ export class Cheqd {
+@@ -2,6 +2,7 @@
+ // any is used for extensibility
+ // unused vars are kept by convention
+ // non-null assertion is used when we know better than the compiler that the value is not null or undefined
++import { fetch } from '../outbound-fetch.js';
+ import { CheqdNetwork, ResourceModule, createDidPayload, createDidVerificationMethod, createKeyPairBase64, createKeyPairHex, createVerificationKeys, } from '@cheqd/sdk';
+ import { DefaultRESTUrls, DefaultStatusListEncodings, DefaultStatusList2021ResourceTypes, DefaultStatusList2021StatusPurposeTypes, BitstringStatusPurposeTypes, BitstringStatusListResourceType, } from '../did-manager/cheqd-did-provider.js';
+ import { fromString, toString } from 'uint8arrays';
+@@ -703,6 +704,7 @@ export class Cheqd {
              options: {
                  keys: args.keys,
                  fee: args?.fee,
@@ -68,3 +76,68 @@ index 1b75a29..e36f733 100644
              throw new Error(`Failed to sign payload: ${error}`);
          });
      }
+diff --git a/node_modules/@cheqd/did-provider-cheqd/build/esm/did-manager/cheqd-did-resolver.js b/node_modules/@cheqd/did-provider-cheqd/build/esm/did-manager/cheqd-did-resolver.js
+index e2b9d55..2436093 100644
+--- a/node_modules/@cheqd/did-provider-cheqd/build/esm/did-manager/cheqd-did-resolver.js
++++ b/node_modules/@cheqd/did-provider-cheqd/build/esm/did-manager/cheqd-did-resolver.js
+@@ -1,3 +1,4 @@
++import { fetch } from '../outbound-fetch.js';
+ /**
+  * Default resolver url.
+  * @public
+diff --git a/node_modules/@cheqd/did-provider-cheqd/build/esm/did-manager/resolver.js b/node_modules/@cheqd/did-provider-cheqd/build/esm/did-manager/resolver.js
+index a32a182..8a4efd7 100644
+--- a/node_modules/@cheqd/did-provider-cheqd/build/esm/did-manager/resolver.js
++++ b/node_modules/@cheqd/did-provider-cheqd/build/esm/did-manager/resolver.js
+@@ -1,3 +1,4 @@
++import { fetch } from '../outbound-fetch.js';
+ /**
+  * @deprecated please use `getUniresolver(url)` or `getUniresolverFor(methods, url)` instead
+  */
+diff --git a/node_modules/@cheqd/did-provider-cheqd/build/esm/index.js b/node_modules/@cheqd/did-provider-cheqd/build/esm/index.js
+index 61c40c1..9cab3c6 100644
+--- a/node_modules/@cheqd/did-provider-cheqd/build/esm/index.js
++++ b/node_modules/@cheqd/did-provider-cheqd/build/esm/index.js
+@@ -6,4 +6,5 @@ export * from './did-manager/cheqd-did-resolver.js';
+ export * from './did-manager/resolver.js';
+ export * from './dkg-threshold/index.js';
+ export * from './agent/index.js';
++export { setOutboundFetch } from './outbound-fetch.js';
+ //# sourceMappingURL=index.js.map
+\ No newline at end of file
+diff --git a/node_modules/@cheqd/did-provider-cheqd/build/esm/outbound-fetch.js b/node_modules/@cheqd/did-provider-cheqd/build/esm/outbound-fetch.js
+new file mode 100644
+index 0000000..5c9f284
+--- /dev/null
++++ b/node_modules/@cheqd/did-provider-cheqd/build/esm/outbound-fetch.js
+@@ -0,0 +1,11 @@
++// Studio patch: every request this package sends goes through the fetch that Studio sets, because the URLs come from
++// credentials and DIDs supplied by callers. Nothing is sent until one is set.
++let outboundFetch;
++export function setOutboundFetch(implementation) {
++    outboundFetch = implementation;
++}
++export async function fetch(url, init) {
++    if (!outboundFetch)
++        throw new Error('[did-provider-cheqd]: no outbound fetch is set');
++    return outboundFetch(url, init);
++}
+diff --git a/node_modules/@cheqd/did-provider-cheqd/build/types/index.d.ts b/node_modules/@cheqd/did-provider-cheqd/build/types/index.d.ts
+index 6ae9e15..ddd2a65 100644
+--- a/node_modules/@cheqd/did-provider-cheqd/build/types/index.d.ts
++++ b/node_modules/@cheqd/did-provider-cheqd/build/types/index.d.ts
+@@ -6,4 +6,5 @@ export * from './did-manager/cheqd-did-resolver.js';
+ export * from './did-manager/resolver.js';
+ export * from './dkg-threshold/index.js';
+ export * from './agent/index.js';
++export { setOutboundFetch } from './outbound-fetch.js';
+ //# sourceMappingURL=index.d.ts.map
+\ No newline at end of file
+diff --git a/node_modules/@cheqd/did-provider-cheqd/build/types/outbound-fetch.d.ts b/node_modules/@cheqd/did-provider-cheqd/build/types/outbound-fetch.d.ts
+new file mode 100644
+index 0000000..c43db34
+--- /dev/null
++++ b/node_modules/@cheqd/did-provider-cheqd/build/types/outbound-fetch.d.ts
+@@ -0,0 +1,2 @@
++export type OutboundFetch = (url: string | URL, init?: RequestInit) => Promise<Response>;
++export declare function setOutboundFetch(implementation: OutboundFetch | undefined): void;

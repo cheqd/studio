@@ -1,3 +1,4 @@
+import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
@@ -18,6 +19,9 @@ import type { IncomingMessage } from 'node:http';
  *     changes its answer between the check and the connect (DNS rebinding) cannot reach an internal address.
  *   - Redirects are followed by hand, up to a small limit, and every hop goes through the same checks.
  *   - The response is capped in size and the whole exchange (all hops, headers and body) in time.
+ *
+ * The one exception is `operatorBaseUrl`, for a service the operator configured (the DID resolver), which may be plain
+ * http on a private host. It covers URLs under that base only, and is decided again on every hop.
  *
  * Every failure carries a generic message; the specific reason is on `code` for the server log only and must not be
  * echoed to a caller, because it would tell an attacker which internal addresses exist.
@@ -46,12 +50,19 @@ export class SafeFetchError extends Error {
 
 export interface SafeFetchOptions {
 	/** Largest response body accepted, in bytes. Default 4 MiB. */
-	maxBytes?: number;
+	maxBytes?: number | ((answering: URL) => number);
 	/** Time allowed for the whole exchange across all hops, in milliseconds. Default 5000. */
 	timeoutMs?: number;
 	/** Redirect hops followed (each one re-checked). Default 3; 0 follows none. */
 	maxRedirects?: number;
 	headers?: Record<string, string>;
+	/**
+	 * Base URL of a service from the operator's own configuration, never from a caller. URLs under it may use plain
+	 * http and a private address; the size, time and redirect limits still apply.
+	 */
+	operatorBaseUrl?: string;
+	/** Return an answer with a status outside 2xx instead of refusing it. Default false. */
+	anyStatus?: boolean;
 }
 
 export interface SafeFetchResult {
@@ -90,7 +101,7 @@ export interface SafeFetchDependencies {
 	transport?: (request: TransportRequest) => Promise<TransportResponse>;
 }
 
-const DEFAULT_MAX_BYTES = 4 * 1024 * 1024;
+export const DEFAULT_MAX_BYTES = 4 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_MAX_REDIRECTS = 3;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
@@ -213,11 +224,12 @@ const defaultResolve = async (hostname: string): Promise<ResolvedAddress[]> => {
 
 const defaultTransport = ({ url, address, headers, signal }: TransportRequest): Promise<TransportResponse> =>
 	new Promise((resolve, reject) => {
-		const request = httpsRequest(
+		const secure = url.protocol === 'https:';
+		const request = (secure ? httpsRequest : httpRequest)(
 			{
-				protocol: 'https:',
+				protocol: url.protocol,
 				hostname: url.hostname.replace(/^\[|\]$/g, ''),
-				port: url.port || 443,
+				port: url.port || (secure ? 443 : 80),
 				path: `${url.pathname}${url.search}`,
 				method: 'GET',
 				headers,
@@ -250,29 +262,47 @@ const defaultTransport = ({ url, address, headers, signal }: TransportRequest): 
 
 // -------------------------------------------------------------------------------------------------- fetch
 
-function parseTarget(raw: string): URL {
+/**
+ * True when `url` is under `baseUrl`: same scheme, host and port, and inside its path. `new URL` has already resolved
+ * dot segments; an encoded slash is refused because the server behind the base may decode it and step out of the path.
+ */
+export function isUnderBaseUrl(url: URL, baseUrl: string | undefined): boolean {
+	if (!baseUrl || !URL.canParse(baseUrl)) return false;
+	const base = new URL(baseUrl);
+	return (
+		url.protocol === base.protocol &&
+		url.host === base.host &&
+		url.pathname.startsWith(base.pathname.replace(/\/*$/, '/')) &&
+		!/%(2f|5c|25)/i.test(url.pathname)
+	);
+}
+
+function parseTarget(raw: string, operatorBaseUrl?: string): URL {
 	let url: URL;
 	try {
 		url = new URL(raw);
 	} catch {
 		throw new SafeFetchError('invalid-url');
 	}
-	if (url.protocol !== 'https:') throw new SafeFetchError('not-https');
+	if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isUnderBaseUrl(url, operatorBaseUrl))) {
+		throw new SafeFetchError('not-https');
+	}
 	if (url.username || url.password) throw new SafeFetchError('invalid-url');
 	if (!url.hostname) throw new SafeFetchError('invalid-url');
 	return url;
 }
 
-/** Resolves the host and returns an address to connect to, refusing when ANY answer is not public. */
+/** Resolves the host and returns an address to connect to, refusing when ANY answer is not public (or allowed). */
 async function checkedAddress(
 	url: URL,
-	resolve: NonNullable<SafeFetchDependencies['resolve']>
+	resolve: NonNullable<SafeFetchDependencies['resolve']>,
+	allowPrivate: boolean
 ): Promise<ResolvedAddress> {
 	const host = url.hostname.replace(/^\[|\]$/g, '');
 	// `new URL` has already normalised exotic IPv4 notations (0x7f.1, 2130706433, 017700000001) to dotted decimal
 	const literalFamily = isIP(host);
 	if (literalFamily) {
-		if (isBlockedAddress(host)) throw new SafeFetchError('blocked-destination');
+		if (!allowPrivate && isBlockedAddress(host)) throw new SafeFetchError('blocked-destination');
 		return { address: host, family: literalFamily };
 	}
 	let answers: ResolvedAddress[];
@@ -282,7 +312,9 @@ async function checkedAddress(
 		throw new SafeFetchError('dns-failure');
 	}
 	if (answers.length === 0) throw new SafeFetchError('dns-failure');
-	if (answers.some((answer) => isBlockedAddress(answer.address))) throw new SafeFetchError('blocked-destination');
+	if (!allowPrivate && answers.some((answer) => isBlockedAddress(answer.address))) {
+		throw new SafeFetchError('blocked-destination');
+	}
 	return answers[0];
 }
 
@@ -291,7 +323,6 @@ export function createSafeFetch(dependencies: SafeFetchDependencies = {}): SafeF
 	const transport = dependencies.transport ?? defaultTransport;
 
 	return async function safeFetch(rawUrl, options = {}) {
-		const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
 		const maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
 		const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
@@ -304,9 +335,10 @@ export function createSafeFetch(dependencies: SafeFetchDependencies = {}): SafeF
 
 		let live: TransportResponse | undefined;
 		try {
-			let url = parseTarget(rawUrl);
+			let url = parseTarget(rawUrl, options.operatorBaseUrl);
 			for (let hop = 0; ; hop++) {
-				const address = await raceAbort(checkedAddress(url, resolve), controller.signal);
+				const allowPrivate = isUnderBaseUrl(url, options.operatorBaseUrl);
+				const address = await raceAbort(checkedAddress(url, resolve, allowPrivate), controller.signal);
 				live = await raceAbort(
 					transport({
 						url,
@@ -324,11 +356,15 @@ export function createSafeFetch(dependencies: SafeFetchDependencies = {}): SafeF
 					if (!location) throw new SafeFetchError('network');
 					if (hop >= maxRedirects) throw new SafeFetchError('too-many-redirects');
 					// The next hop is parsed and checked from scratch: https, no credentials, public address
-					url = parseTarget(new URL(location, url).toString());
+					url = parseTarget(new URL(location, url).toString(), options.operatorBaseUrl);
 					continue;
 				}
 
-				if (live.status < 200 || live.status > 299) throw new SafeFetchError('bad-status');
+				if (!options.anyStatus && (live.status < 200 || live.status > 299))
+					throw new SafeFetchError('bad-status');
+				// Decided by the URL that answered: a redirect can lead to another host
+				const limit = options.maxBytes ?? DEFAULT_MAX_BYTES;
+				const maxBytes = typeof limit === 'function' ? limit(url) : limit;
 				const declared = Number(live.headers['content-length']);
 				if (Number.isFinite(declared) && declared > maxBytes) throw new SafeFetchError('too-large');
 

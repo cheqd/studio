@@ -28,6 +28,7 @@ import { sendResolverContent } from '../../helpers/resolver-content.js';
 import { ledgerErrorCode, recordFailedLedgerWrite } from '../../helpers/ledger-write-failure.js';
 import { engineErrorResponse } from '../../helpers/engine-errors.js';
 import { RESOLUTION_WITH_METADATA } from '../../helpers/did-deactivation.js';
+import { guardedFetch } from '../../helpers/guarded-fetch.js';
 
 export class ResourceController {
 	public static createResourceValidator = [
@@ -256,7 +257,7 @@ export class ResourceController {
 					`${process.env.RESOLVER_URL || DefaultResolverUrl}${did}?` +
 						`resourceId=${resourcePayload.id}&resourceMetadata=true`
 				);
-				const didDereferencing = (await (await fetch(url)).json()) as DIDMetadataDereferencingResult;
+				const didDereferencing = (await (await guardedFetch(url)).json()) as DIDMetadataDereferencingResult;
 				const resource = didDereferencing.contentMetadata.linkedResourceMetadata[0];
 
 				// track resource creation
