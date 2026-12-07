@@ -1,5 +1,7 @@
+import { createHmac, randomBytes } from 'node:crypto';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
+import { parseV6 } from '../helpers/safe-fetch.js';
 
 /**
  * A small in-memory fixed-window rate limiter.
@@ -22,7 +24,7 @@ export interface RateLimiterOptions {
 	/** Requests that are never counted (health, readiness, static documentation) */
 	skip?: (request: Request) => boolean;
 	now?: () => number;
-	/** Upper bound on tracked keys; the oldest windows are dropped first when reached */
+	/** Keys that get a counter of their own; past it, new keys share a fixed set of counters. No live counter is dropped */
 	maxKeys?: number;
 }
 
@@ -32,15 +34,47 @@ interface Counter {
 }
 
 const DEFAULT_MAX_KEYS = 100_000;
+const SHARED_COUNTERS = 1024;
 
 export function createRateLimiter(options: RateLimiterOptions): RequestHandler & { reset(): void } {
 	const now = options.now ?? Date.now;
 	const maxKeys = options.maxKeys ?? DEFAULT_MAX_KEYS;
+	// A counter is removed and added again when its window restarts, so the map stays in order of `resetAt`
 	const counters = new Map<string, Counter>();
+	// Used by new keys while `counters` is full. Keys are spread with a secret, so nobody can choose whom to share with
+	const shared = new Map<number, Counter>();
+	const secret = randomBytes(32).toString('hex');
+	const sharedSlot = (key: string) =>
+		createHmac('sha256', secret).update(key).digest().readUInt32BE(0) % SHARED_COUNTERS;
 
 	const sweep = () => {
 		const current = now();
-		for (const [key, counter] of counters) if (counter.resetAt <= current) counters.delete(key);
+		for (const [key, counter] of counters) {
+			if (counter.resetAt > current) break;
+			counters.delete(key);
+		}
+		for (const [slot, counter] of shared) if (counter.resetAt <= current) shared.delete(slot);
+	};
+
+	const counterFor = (key: string, current: number): Counter => {
+		const own = counters.get(key);
+		if (own && own.resetAt > current) return own;
+		if (counters.size >= maxKeys) sweep();
+		const fresh = { count: 0, resetAt: current + options.windowMs };
+		const full = counters.size >= maxKeys && !own;
+		if (full || shared.size > 0) {
+			// A key stays on its shared counter until that window ends, so room in the map does not restart its count
+			const slot = sharedSlot(key);
+			const existing = shared.get(slot);
+			if (existing && existing.resetAt > current) return existing;
+			if (full) {
+				shared.set(slot, fresh);
+				return fresh;
+			}
+		}
+		counters.delete(key);
+		counters.set(key, fresh);
+		return fresh;
 	};
 	const timer = setInterval(sweep, Math.max(options.windowMs, 1000));
 	timer.unref();
@@ -51,19 +85,7 @@ export function createRateLimiter(options: RateLimiterOptions): RequestHandler &
 		if (key === undefined) return next();
 
 		const current = now();
-		let counter = counters.get(key);
-		if (!counter || counter.resetAt <= current) {
-			if (counters.size >= maxKeys) {
-				sweep();
-				// Still full of live windows: drop the oldest entries rather than grow without bound
-				for (const oldest of counters.keys()) {
-					if (counters.size < maxKeys) break;
-					counters.delete(oldest);
-				}
-			}
-			counter = { count: 0, resetAt: current + options.windowMs };
-			counters.set(key, counter);
-		}
+		const counter = counterFor(key, current);
 		counter.count++;
 
 		const retryAfter = Math.max(1, Math.ceil((counter.resetAt - current) / 1000));
@@ -78,7 +100,10 @@ export function createRateLimiter(options: RateLimiterOptions): RequestHandler &
 		}
 		return next();
 	}) as RequestHandler & { reset(): void };
-	handler.reset = () => counters.clear();
+	handler.reset = () => {
+		counters.clear();
+		shared.clear();
+	};
 	return handler;
 }
 
@@ -130,13 +155,31 @@ export const isRateLimitExempt = (request: Pick<Request, 'path'>): boolean =>
 	request.path === '/' ||
 	EXEMPT_PREFIXES.some((prefix) => request.path === prefix || request.path.startsWith(`${prefix}/`));
 
+/**
+ * The counter key for a client address. One IPv6 customer holds at least a /64 and can use any address in it, so public
+ * IPv6 addresses are counted by /64. Private ones (unique-local, link-local) are a platform's own proxies, not clients
+ * that can pick an address, and stay apart. An IPv4-mapped address is counted as the IPv4 address.
+ */
+export function clientAddressKey(address: string | undefined): string {
+	if (!address) return 'unknown';
+	if (!address.includes(':')) return address;
+	const bytes = parseV6(address);
+	if (!bytes) return address;
+	if (bytes.slice(0, 10).every((b) => b === 0) && bytes[10] === 0xff && bytes[11] === 0xff) {
+		return bytes.slice(12).join('.');
+	}
+	const isPrivate = (bytes[0] & 0xfe) === 0xfc || (bytes[0] === 0xfe && (bytes[1] & 0xc0) === 0x80);
+	if (isPrivate) return address;
+	return `${Buffer.from(bytes.slice(0, 8)).toString('hex')}/64`;
+}
+
 /** Per-IP limiter. Mount it before body parsing and authentication. */
 export function ipRateLimiter(config: RateLimitConfig = rateLimitConfig()) {
 	return createRateLimiter({
 		windowMs: config.windowSeconds * 1000,
 		max: config.ipMax,
 		skip: isRateLimitExempt,
-		key: (request) => `ip:${request.ip ?? request.socket?.remoteAddress ?? 'unknown'}`,
+		key: (request) => `ip:${clientAddressKey(request.ip ?? request.socket?.remoteAddress)}`,
 	});
 }
 
@@ -154,13 +197,22 @@ export function customerRateLimiter(config: RateLimitConfig = rateLimitConfig())
 }
 
 /**
- * Value for Express's `trust proxy` setting from TRUST_PROXY: unset leaves it off, a whole number is the number of
- * proxy hops, "true" or "false" are booleans, and anything else (an address list or preset such as "loopback") is
- * passed to Express as it is.
+ * Value for Express's `trust proxy` setting from TRUST_PROXY: unset or "false" leaves it off, a whole number is the
+ * number of proxy hops, and anything else (an address list or preset such as "loopback") is passed to Express as it is.
+ *
+ * "true", or a range that covers every address, would make Express take the client address from the start of
+ * `X-Forwarded-For`, which the client itself writes. Such a value is ignored with a warning: the connection's address is
+ * used, as when the variable is unset.
  */
-export function trustProxySetting(value: string | undefined): boolean | number | string | undefined {
-	if (!value?.trim()) return undefined;
-	if (value === 'true') return true;
-	if (value === 'false') return false;
-	return /^\d+$/.test(value) ? Number(value) : value;
+export function trustProxySetting(value: string | undefined): false | number | string | undefined {
+	const setting = value?.trim();
+	if (!setting) return undefined;
+	if (setting.toLowerCase() === 'false') return false;
+	if (setting.toLowerCase() === 'true' || setting.split(',').some((range) => /\/0+$/.test(range.trim()))) {
+		console.warn(
+			`Ignoring TRUST_PROXY="${setting}": it would trust a forwarded address written by the client. Set the number of proxies in front of Studio, or their addresses.`
+		);
+		return undefined;
+	}
+	return /^\d+$/.test(setting) ? Number(setting) : setting;
 }

@@ -69,7 +69,12 @@ does not start once shutdown has begun. `/health` (also `/healthz`, `/live`, `/l
 ## Request limits
 
 - [ ] `TRUST_PROXY` is set when the service runs behind a reverse proxy or load balancer (number of hops, or an Express
-      trust-proxy value). Without it every client shares one per-IP counter, the proxy's.
+      trust-proxy value). Without it every client shares one per-IP counter, the proxy's. Do not guess the number: send a
+      request with a made-up `X-Forwarded-For` through the public address and look at the header and the connection
+      address that arrive at Studio. Starting with the connection's address and then reading the header from the right,
+      count the addresses that belong to proxies: that is the number, and the next address must be the client's real one.
+      One too many lets a client choose its own address. `true`, and a range that covers every address, are ignored with
+      a warning.
 - [ ] Rate limits fit the traffic: `RATE_LIMIT_IP_MAX` (default 1000 per window), `RATE_LIMIT_CUSTOMER_MAX` (default 600),
       `RATE_LIMIT_WINDOW_SECONDS` (default 60). Over the limit the API answers `429` with `Retry-After`.
       Counters are in memory and per instance: with N instances the effective limit is up to N times higher. Use an
