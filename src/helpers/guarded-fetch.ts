@@ -1,5 +1,5 @@
 import { DefaultResolverUrl } from '@cheqd/did-provider-cheqd';
-import { isUnderBaseUrl, safeFetch as defaultSafeFetch, type SafeFetch } from './safe-fetch.js';
+import { DEFAULT_MAX_BYTES, isUnderBaseUrl, safeFetch as defaultSafeFetch, type SafeFetch } from './safe-fetch.js';
 
 /**
  * `safeFetch` behind the standard fetch interface, for the earlier identity engine and its packages, which read a
@@ -11,6 +11,11 @@ import { isUnderBaseUrl, safeFetch as defaultSafeFetch, type SafeFetch } from '.
 
 /** Resolver answers can be slow, and some are read just after a ledger write that cannot be repeated. */
 export const RESOLVER_TIMEOUT_MS = 30_000;
+/**
+ * Largest resolver answer, in bytes. The metadata of a DID lists every version of its resources (about 750 bytes each),
+ * and each change to a status list adds one, so the 4 MiB allowed for other hosts ends at about 5,600 changes.
+ */
+export const RESOLVER_MAX_BYTES = 32 * 1024 * 1024;
 /** Time allowed for any other host, in milliseconds. */
 export const REMOTE_TIMEOUT_MS = 5000;
 
@@ -25,14 +30,15 @@ export function createGuardedFetch(fetcher: SafeFetch = defaultSafeFetch): Guard
 
 		const target = String(url);
 		const operatorBaseUrl = process.env.RESOLVER_URL || undefined;
-		const isResolver =
-			URL.canParse(target) &&
-			[operatorBaseUrl, DefaultResolverUrl].some((base) => isUnderBaseUrl(new URL(target), base));
+		const fromResolver = (answering: URL) =>
+			[operatorBaseUrl, DefaultResolverUrl].some((base) => isUnderBaseUrl(answering, base));
+		const isResolver = URL.canParse(target) && fromResolver(new URL(target));
 
 		const result = await fetcher(target, {
 			operatorBaseUrl,
 			anyStatus: true,
 			timeoutMs: isResolver ? RESOLVER_TIMEOUT_MS : REMOTE_TIMEOUT_MS,
+			maxBytes: (answering) => (fromResolver(answering) ? RESOLVER_MAX_BYTES : DEFAULT_MAX_BYTES),
 			headers: Object.fromEntries(new Headers(init.headers)),
 		});
 		const response = new Response(NULL_BODY_STATUSES.has(result.status) ? null : (result.body as BodyInit), {

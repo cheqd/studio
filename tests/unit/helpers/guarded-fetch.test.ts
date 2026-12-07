@@ -7,7 +7,7 @@ import {
 	REMOTE_TIMEOUT_MS,
 	RESOLVER_TIMEOUT_MS,
 } from '../../../src/helpers/guarded-fetch.js';
-import { isUnderBaseUrl, type SafeFetch } from '../../../src/helpers/safe-fetch.js';
+import { createSafeFetch, isUnderBaseUrl, type SafeFetch } from '../../../src/helpers/safe-fetch.js';
 
 const savedResolver = process.env.RESOLVER_URL;
 afterEach(() => {
@@ -100,5 +100,37 @@ describe('isUnderBaseUrl', () => {
 	it('is false without a usable base', () => {
 		expect(isUnderBaseUrl(new URL('http://a/'), undefined)).toBe(false);
 		expect(isUnderBaseUrl(new URL('http://a/'), 'not a url')).toBe(false);
+	});
+});
+
+describe('size limits', () => {
+	const size = 5 * 1024 * 1024;
+	const answer = (status: number, headers: Record<string, string> = {}) => ({
+		status,
+		headers,
+		body: (async function* () {
+			if (status === 200) yield new Uint8Array(size);
+		})(),
+		destroy: () => undefined,
+	});
+	const fetchThrough = (transport: (url: URL) => ReturnType<typeof answer>) =>
+		createGuardedFetch(
+			createSafeFetch({
+				resolve: async () => [{ address: '93.184.216.34', family: 4 }],
+				transport: async ({ url }) => transport(url),
+			} as Parameters<typeof createSafeFetch>[0])
+		);
+	const did = 'https://resolver.cheqd.net/1.0/identifiers/did:cheqd:testnet:1';
+
+	it('reads the metadata of a DID with thousands of resource versions', async () => {
+		const response = await fetchThrough(() => answer(200))(did);
+		expect((await response.arrayBuffer()).byteLength).toBe(size);
+	});
+	it('keeps the ordinary limit for another host, also after a redirect from the resolver', async () => {
+		await expect(fetchThrough(() => answer(200))('https://example.com/list')).rejects.toThrow();
+		const redirected = fetchThrough((url) =>
+			url.hostname === 'resolver.cheqd.net' ? answer(302, { location: 'https://example.com/big' }) : answer(200)
+		);
+		await expect(redirected(did)).rejects.toThrow();
 	});
 });

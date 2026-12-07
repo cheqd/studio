@@ -50,7 +50,7 @@ export class SafeFetchError extends Error {
 
 export interface SafeFetchOptions {
 	/** Largest response body accepted, in bytes. Default 4 MiB. */
-	maxBytes?: number;
+	maxBytes?: number | ((answering: URL) => number);
 	/** Time allowed for the whole exchange across all hops, in milliseconds. Default 5000. */
 	timeoutMs?: number;
 	/** Redirect hops followed (each one re-checked). Default 3; 0 follows none. */
@@ -101,7 +101,7 @@ export interface SafeFetchDependencies {
 	transport?: (request: TransportRequest) => Promise<TransportResponse>;
 }
 
-const DEFAULT_MAX_BYTES = 4 * 1024 * 1024;
+export const DEFAULT_MAX_BYTES = 4 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_MAX_REDIRECTS = 3;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
@@ -323,7 +323,6 @@ export function createSafeFetch(dependencies: SafeFetchDependencies = {}): SafeF
 	const transport = dependencies.transport ?? defaultTransport;
 
 	return async function safeFetch(rawUrl, options = {}) {
-		const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
 		const maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
 		const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
@@ -363,6 +362,9 @@ export function createSafeFetch(dependencies: SafeFetchDependencies = {}): SafeF
 
 				if (!options.anyStatus && (live.status < 200 || live.status > 299))
 					throw new SafeFetchError('bad-status');
+				// Decided by the URL that answered: a redirect can lead to another host
+				const limit = options.maxBytes ?? DEFAULT_MAX_BYTES;
+				const maxBytes = typeof limit === 'function' ? limit(url) : limit;
 				const declared = Number(live.headers['content-length']);
 				if (Number.isFinite(declared) && declared > maxBytes) throw new SafeFetchError('too-large');
 
