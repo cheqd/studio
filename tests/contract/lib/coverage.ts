@@ -1,4 +1,5 @@
 import type { Fixture, Step } from './engine.js';
+import { KNOWN_DIFFERENCES, NEEDS_LEDGER } from './in-process.js';
 import type { InventoryRoute } from './inventory.js';
 
 export type CoverageStatus = 'recorded' | 'partly recorded' | 'to record' | 'no scenario step' | 'not recordable';
@@ -40,6 +41,22 @@ export function computeCoverage(routes: InventoryRoute[], steps: Step[], fixture
 	});
 }
 
+/** Whether CI replays the route's recorded steps, in process (`in-process.ts`). */
+function replayedInCi(row: CoverageRow): 'yes' | 'partly' | 'no' {
+	const replayed = row.recorded.filter((id) => !(id in NEEDS_LEDGER));
+	if (replayed.length === 0) return 'no';
+	return replayed.length === row.steps.length ? 'yes' : 'partly';
+}
+
+function ciNote(row: CoverageRow): string {
+	return row.recorded
+		.flatMap((id) => [
+			...(id in NEEDS_LEDGER ? [`\`${id}\` not in CI: ${NEEDS_LEDGER[id]}`] : []),
+			...(id in KNOWN_DIFFERENCES ? [`\`${id}\` differs on Credo: see \`lib/in-process.ts\``] : []),
+		])
+		.join('; ');
+}
+
 export function renderCoverage(rows: CoverageRow[]): string {
 	const count = (pred: (r: CoverageRow) => boolean) => rows.filter(pred).length;
 	const lines: string[] = [
@@ -52,9 +69,14 @@ export function renderCoverage(rows: CoverageRow[]): string {
 		`Recorded: ${count((r) => r.status === 'recorded')}. Partly recorded: ${count((r) => r.status === 'partly recorded')}. ` +
 			`To record: ${count((r) => r.status === 'to record')}. No scenario step yet: ${count((r) => r.status === 'no scenario step')}. ` +
 			`Not recordable: ${count((r) => r.status === 'not recordable')}.`,
+		`Replayed in CI: ${count((r) => replayedInCi(r) === 'yes')} routes, and ${count((r) => replayedInCi(r) === 'partly')} in part. ` +
+			`No fixture protects the other ${count((r) => replayedInCi(r) === 'no')} on a pull request.`,
 		'',
-		'| Tier | Route | Auth | Side effect | Status | Steps | Note |',
-		'|---|---|---|---|---|---|---|',
+		'The baseline was recorded from Veramo. "Recorded" means that every scenario step of the route has a fixture, not that',
+		'every input and answer of the route is covered: many routes have one step, and some only a refusal.',
+		'',
+		'| Tier | Route | Auth | Side effect | Status | Replayed in CI | Steps | Note |',
+		'|---|---|---|---|---|---|---|---|',
 	];
 	const sorted = [...rows].sort(
 		(a, b) =>
@@ -64,7 +86,7 @@ export function renderCoverage(rows: CoverageRow[]): string {
 	);
 	for (const r of sorted) {
 		lines.push(
-			`| ${r.route.tier} | \`${r.route.id}\` | ${r.route.auth} | ${r.route.sideEffect} | ${r.status} | ${r.steps.map((s) => `\`${s}\``).join(', ') || '-'} | ${r.note} |`
+			`| ${r.route.tier} | \`${r.route.id}\` | ${r.route.auth} | ${r.route.sideEffect} | ${r.status} | ${replayedInCi(r)} | ${r.steps.map((s) => `\`${s}\``).join(', ') || '-'} | ${r.note || ciNote(r)} |`
 		);
 	}
 	return lines.join('\n') + '\n';
