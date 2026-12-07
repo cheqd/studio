@@ -29,7 +29,7 @@ import { createTestDatabase, type TestDatabase } from './helpers/credo-database.
  *
  *   npx tsx --import ./tests/integration/hooks/register-credo.mjs --test tests/integration/agent-interop-live.test.ts
  *
- * 10 transactions, 3 of them new DIDs. In December 2026 a run cost about 13,000 testnet CHEQ.
+ * 11 transactions, 3 of them new DIDs. In December 2026 a run cost about 13,000 testnet CHEQ.
  */
 const adminUrl = process.env.CREDO_TEST_DATABASE_URL;
 const payerKey = process.env.CREDO_LIVE_PAYER_PRIVATE_KEY;
@@ -177,6 +177,28 @@ describe('agent credentials on cheqd testnet, read by KYA-OS and AP2 verifiers (
 			assert.equal(bits.length * 8, 131072);
 			const open = await kyaOsTool(party, 'read:invoices', { trustedRootIssuers: [organisation] });
 			assert.equal(await open(jwt), 'allowed');
+			const inStudio = await studio.engine.verifyCredential(jwt, { verifyStatus: true }, alice);
+			assert.equal(inStudio.verified, true, JSON.stringify(inStudio));
+		});
+
+		it('is refused a replacement list through the other routes', async () => {
+			const list = new URL(jwtPart(jwt, 1).vc.credentialStatus.statusListCredential);
+			const name = list.searchParams.get('resourceName') as string;
+			const resource = { name, resourceType: 'BitstringStatusListCredential' };
+			await assert.rejects(
+				studio.engine.createUnencryptedBitstringStatusList(
+					organisation,
+					resource,
+					{ statusPurpose: 'revocation', size: 1 },
+					alice
+				),
+				{ code: 'status_list_managed' }
+			);
+			const collectionId = organisation.split(':')[3];
+			const data = new Uint8Array([123, 125]);
+			await assert.rejects(studio.engine.createResource('testnet', { ...resource, collectionId, data }, alice), {
+				code: 'status_list_managed',
+			});
 		});
 
 		it('is refused when a scope is added, or the agent is changed, after signing', async () => {
@@ -247,6 +269,8 @@ describe('agent credentials on cheqd testnet, read by KYA-OS and AP2 verifiers (
 			assert.deepEqual([result.code, result.statusOutcome], ['delegation_revoked', 'revoked']);
 			const open = await kyaOsTool(party, 'read:invoices', { trustedRootIssuers: [organisation] });
 			assert.equal(((await open(jwt)) as { error: string }).error, 'delegation_invalid');
+			const inStudio = await studio.engine.verifyCredential(jwt, { verifyStatus: true }, alice);
+			assert.deepEqual([inStudio.verified, inStudio.error?.errorCode], [false, 'revoked']);
 		});
 
 		/**
@@ -329,7 +353,7 @@ describe('agent credentials on cheqd testnet, read by KYA-OS and AP2 verifiers (
 		const vectors: object[] = [];
 
 		it('is accepted within its limits, refused outside them, and refused once revoked', async () => {
-			const issued = await service.grantAuthority(alice, agent.agentId, {
+			let issued = await service.grantAuthority(alice, agent.agentId, {
 				grantType: 'mandate',
 				expiresAt: inDays(1),
 				mandate: {
@@ -374,7 +398,7 @@ describe('agent credentials on cheqd testnet, read by KYA-OS and AP2 verifiers (
 				vectors.push({ label, now, nonce, presentation, closedMandate: transaction, reasons: result.reasons });
 				return result.reasons as string[];
 			};
-			const { uri, idx } = jwtPart(issued.credential.value.split('~')[0], 1).status.status_list;
+			let { uri, idx } = jwtPart(issued.credential.value.split('~')[0], 1).status.status_list;
 			const reading = await until(
 				() => studio.engine.getTokenStatus(uri, idx) as Promise<{ verified: boolean }>,
 				(value) => value.verified
@@ -397,6 +421,10 @@ describe('agent credentials on cheqd testnet, read by KYA-OS and AP2 verifiers (
 			const together = await Promise.all([1, 2, 3, 4].map((n) => pay(`together ${n}`, closed(2500))));
 			assert.equal(together.filter((reasons) => reasons.length === 0).length, 2, '50.00 left holds two of 25.00');
 			assert.match((await pay('over the budget', closed(1))).join(), /exceeds budget limit 10000/);
+			// The replacement counts on from the mandate it replaces
+			issued = await service.changeGrantExpiry(alice, agent.agentId, issued.grant.id, { expiresAt: inDays(2) });
+			({ uri, idx } = jwtPart(issued.credential.value.split('~')[0], 1).status.status_list);
+			assert.match((await pay('over the budget after an expiry change', closed(1))).join(), /past spend: 10000/);
 			assert.deepEqual(await pay('last use, zero amount', closed(0)), []);
 			assert.match((await pay('over the count', closed(0))).join(), /Maximum occurrences exceeded: 4 >= 4/);
 
@@ -408,7 +436,7 @@ describe('agent credentials on cheqd testnet, read by KYA-OS and AP2 verifiers (
 			assert.deepEqual(await pay('revoked', closed(0)), ['mandate_revoked']);
 
 			if (process.env.AP2_VECTORS_OUT) {
-				const file = { audience: AUDIENCE, issuerPublicJwk, agentKeys, status: { uri, idx }, vectors };
+				const file = { audience: AUDIENCE, issuerPublicJwk, agentKeys, vectors };
 				await writeFile(process.env.AP2_VECTORS_OUT, `${JSON.stringify(file, null, '\t')}\n`);
 			}
 		});

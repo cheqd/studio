@@ -634,6 +634,7 @@ export class FakeStore implements AgentStore {
 		grant.statusIndex = replacement.statusIndex;
 		grant.statusListUri = replacement.statusUri;
 		grant.expiresAt = replacement.expiresAt;
+		if (replacement.claims) grant.claims = replacement.claims;
 		const current = this.storedCredentials.find((c) => c.grantId === grantId && !c.supersededAt);
 		if (current) current.supersededAt = new Date();
 		if (replacement.credential) {

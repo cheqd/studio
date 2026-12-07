@@ -1,6 +1,7 @@
 import {
 	CheckoutMandateChain,
 	PaymentMandateChain,
+	jwkVerifier,
 	verifyOpenCheckoutMandatePresentation,
 	verifyOpenPaymentMandatePresentation,
 	verifySameKeyContinuity,
@@ -182,6 +183,8 @@ export interface MandateVerificationInput {
 	closedMandate: PaymentMandate | CheckoutMandate;
 	/** The merchant-signed checkout JWT, for a checkout mandate chain. */
 	checkoutJwt?: string;
+	/** The merchant's public key (Ed25519 or P-256), from a source the caller trusts. Required with `checkoutJwt`. */
+	merchantPublicJwk?: Record<string, unknown>;
 	/** Marks the nonce used. Must be atomic, and answer false when it was used before. */
 	consumeNonce: (nonce: string) => Promise<boolean>;
 	/** Reads the mandate's Token Status List entry (the engine's `getTokenStatus`). */
@@ -289,7 +292,16 @@ async function reserveUse(
 	const payment = vct === VCT.paymentOpenMandate;
 	const amount: unknown = payment ? (input.closedMandate as PaymentMandate).payment_amount?.amount : 0;
 	if (!isNonNegInt(amount)) return ['Malformed payment_amount: expected a non-negative integer amount'];
-	if (!payment && !input.checkoutJwt) return ['checkout_jwt_required'];
+	if (!payment) {
+		if (!input.checkoutJwt) return ['checkout_jwt_required'];
+		// The toolkit reads the checkout without checking who signed it
+		if (!(await isSignedBy(input.checkoutJwt, input.merchantPublicJwk, input.now)))
+			return ['checkout_jwt_not_signed_by_merchant'];
+	}
+	// The toolkit lets a payment with no date through a window of dates
+	const dated = open.constraints.some((c) => (c as { type: string }).type === 'payment.execution_date');
+	if (dated && (input.closedMandate as PaymentMandate).execution_date === undefined)
+		return ['execution_date_required'];
 	// Without a budget or a recurrence the mandate covers one transaction
 	const repeatable = open.constraints.some((c) =>
 		['payment.budget', 'payment.agent_recurrence'].includes((c as { type: string }).type)
@@ -305,11 +317,27 @@ async function reserveUse(
 		return !repeatable && context.total_uses > 0 ? [...violations, 'mandate_already_used'] : violations;
 	};
 	try {
-		// The status entry is unique to the credential, so it names the mandate
-		const used = await input.consumption.checkAndRecordUse(`${status.uri}#${status.idx}`, amount as number, check);
+		// A mandate whose expiry was changed names the one it replaces. Scoped by issuer, who signed the claim
+		const { iss, mandate_id } = open as unknown as { iss?: unknown; mandate_id?: unknown };
+		const id = typeof mandate_id === 'string' ? mandate_id : `${status.uri}#${status.idx}`;
+		const used = await input.consumption.checkAndRecordUse(`${String(iss)} ${id}`, amount as number, check);
 		return used.ok ? [] : [...used.violations];
 	} catch (error) {
 		return [`consumption_unavailable: ${error instanceof Error ? error.message : 'unknown'}`];
+	}
+}
+
+async function isSignedBy(jwt: string, jwk: Record<string, unknown> | undefined, now?: number): Promise<boolean> {
+	const [header, payload, signature, ...rest] = jwt.split('.');
+	if (!jwk || !header || !payload || !signature || rest.length > 0) return false;
+	try {
+		const read = (part: string) => JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
+		if (read(header).alg !== (jwk.kty === 'OKP' ? 'EdDSA' : 'ES256')) return false;
+		const { exp } = read(payload);
+		if (exp !== undefined && !(typeof exp === 'number' && exp > (now ?? Date.now() / 1000))) return false;
+		return await jwkVerifier(jwk)(`${header}.${payload}`, signature);
+	} catch {
+		return false;
 	}
 }
 

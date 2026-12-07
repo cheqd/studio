@@ -91,6 +91,8 @@ export interface GrantReplacement {
 	/** The kind of list `statusListId` is. Defaults to a Token Status List. */
 	statusFormat?: AgentStatusListFormat;
 	expiresAt: Date;
+	/** Replaces the claims kept for the next reissue. Left as they are when absent. */
+	claims?: Record<string, unknown>;
 	/** The replacement credential, stored sealed; the grant's previous stored credential is marked superseded. */
 	credential?: IssuedCredentialValue;
 }
@@ -935,6 +937,7 @@ export class TypeormAgentStore implements AgentStore {
 					statusList: { registryId: replacement.statusListId } as StatusRegistryEntity,
 					statusIndex: replacement.statusIndex,
 					expiresAt: replacement.expiresAt,
+					...(replacement.claims ? { claims: replacement.claims as never } : {}),
 				}
 			);
 			if (current.issuedCredentialId) {

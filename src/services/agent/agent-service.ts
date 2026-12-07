@@ -906,7 +906,7 @@ export class AgentService {
 				'This grant has no status list entry, so its credential cannot be superseded. Revoke it and grant again.'
 			);
 		}
-		const stored = (grant.claims ?? {}) as Record<string, unknown>;
+		let stored = (grant.claims ?? {}) as Record<string, unknown>;
 		const needsClaims = grant.grantType !== 'acts-for';
 		if (needsClaims && Object.keys(stored).length === 0) {
 			throw conflict(
@@ -914,6 +914,7 @@ export class AgentService {
 			);
 		}
 
+		if (grant.grantType === 'mandate') stored = { ...stored, mandateId: this.mandateId(stored, grant) };
 		const previousExpiry = grant.expiresAt ?? null;
 		const lock = `grant:${grantId}`;
 		if (this.inFlight.has(lock)) throw conflict('A change to this grant is already in progress');
@@ -953,6 +954,7 @@ export class AgentService {
 				issuerDid: grant.issuerDid,
 				subjectDid: agent.did,
 				expiresAt,
+				...(grant.grantType === 'mandate' ? { claims: stored } : {}),
 				...replacement,
 			});
 			if (!replaced) {
@@ -1446,6 +1448,14 @@ export class AgentService {
 		return undefined;
 	}
 
+	/**
+	 * What a verifier counts a mandate's payments under, kept when the mandate is replaced so that its budget does not
+	 * start again: the status list entry of the first credential, which names that credential and no other.
+	 */
+	private mandateId(stored: Record<string, unknown>, grant: AuthorityGrantWithStatus): string {
+		return typeof stored.mandateId === 'string' ? stored.mandateId : `${grant.statusListUri}#${grant.statusIndex}`;
+	}
+
 	/** The vct and claims for a replacement credential, from what was kept; a mandate is rebound to the agent's current P-256 key. */
 	private async claimsForReissue(
 		engine: IdentityEngine,
@@ -1464,7 +1474,11 @@ export class AgentService {
 				if (!key) throw upstreamFailure('The agent DID has no P-256 key to bind the mandate to');
 				return {
 					vct: stored.mandateType === 'checkout' ? VCT.checkoutOpenMandate : VCT.paymentOpenMandate,
-					specific: { constraints: stored.constraints, cnf: { jwk: key.jwk } },
+					specific: {
+						constraints: stored.constraints,
+						cnf: { jwk: key.jwk },
+						mandate_id: stored.mandateId,
+					},
 				};
 			}
 			default:
@@ -1568,6 +1582,9 @@ export class AgentService {
 					size: created.size,
 				});
 			}
+			// A list that was already there may have been signed by a key the issuer has since replaced
+			else if (format === 'SignedBitstringStatusList')
+				await engineMethod(engine, 'refreshBitstringList')(issuerDid, list.uri, customer);
 			const index = await this.store.reserveStatusIndex(customer.customerId, list.registryId);
 			if (index !== null) return { list, index };
 		}
@@ -1582,9 +1599,6 @@ export class AgentService {
 		indexes: number[]
 	): Promise<void> {
 		if (list.format === 'SignedBitstringStatusList') {
-			// A list that was already there may have been signed by a key the issuer has since replaced
-			else if (format === 'SignedBitstringStatusList')
-				await engineMethod(engine, 'refreshBitstringList')(issuerDid, list.uri, customer);
 			await engineMethod(engine, 'revokeOnBitstringList')(list.issuerDid, list.uri, indexes, customer);
 			return;
 		}
@@ -1785,6 +1799,8 @@ export class AgentService {
 		) {
 			throw badRequest('scopes must be a list of 1 to 50 scope names (1 to 128 characters each)');
 		}
+		// Anyone who holds a delegation may be able to use it, so it must not last for ever
+		if (!expiresAt) throw badRequest('expiresAt is required for a KYA-OS delegation');
 		const signed = await this.signDelegation(customer, engine, agent.did, issuerDid, scopes, this.now(), expiresAt);
 		const grant = await this.store.createGrant({
 			agentId: agent.agentId,
@@ -1799,5 +1815,3 @@ export class AgentService {
 		return { grant: { ...grant, issuerDid }, credential: signed.credential, label: 'untested' };
 	}
 }
-		// Anyone who holds a delegation may be able to use it, so it must not last for ever
-		if (!expiresAt) throw badRequest('expiresAt is required for a KYA-OS delegation');

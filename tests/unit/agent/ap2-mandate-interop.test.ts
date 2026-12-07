@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises';
+import { generateKeyPairSync, sign } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
@@ -232,6 +233,14 @@ describe('constraints', () => {
 		expect((await pay(mandate, closed(1))).reasons).toEqual(['Maximum occurrences exceeded: 2 >= 2']);
 	});
 
+	it('holds the payment to a window of dates, and refuses one that gives no date', async () => {
+		const window = { type: 'payment.execution_date', not_before: '2027-01-01', not_after: '2027-01-31' };
+		const mandate = await issue([AMOUNT, BUDGET, window]);
+		expect((await pay(mandate, closed(1))).reasons).toEqual(['execution_date_required']);
+		expect((await pay(mandate, closed(1, { execution_date: '2027-02-01' }))).ok).toBe(false);
+		expect((await pay(mandate, closed(1, { execution_date: '2027-01-15' }))).ok).toBe(true);
+	});
+
 	it('refuses a recurrence without a budget, which Studio lets a customer ask for', async () => {
 		const mandate = await issue([AMOUNT, { type: 'payment.agent_recurrence', frequency: 'WEEKLY' }]);
 		expect((await pay(mandate, closed(1))).reasons).toEqual([
@@ -242,16 +251,30 @@ describe('constraints', () => {
 	it('checks a checkout mandate against the merchant’s checkout, once', async () => {
 		const merchant = { id: 'm1', name: 'Acme' };
 		const mandate = await issue([{ type: 'checkout.allowed_merchants', allowed: [merchant] }], 'checkout');
-		const checkout = (by: object) => {
+		const shop = generateKeyPairSync('ed25519');
+		const merchantPublicJwk = shop.publicKey.export({ format: 'jwk' }) as Record<string, unknown>;
+		const b64 = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+		const checkout = (by: object, changes: { exp?: number; alg?: string } = {}) => {
 			const body = { id: 'c1', merchant: by, line_items: [], status: 'ready_for_payment', currency: 'USD' };
-			return `e30.${Buffer.from(JSON.stringify(body)).toString('base64url')}.c2ln`;
+			const input = `${b64({ alg: changes.alg ?? 'EdDSA' })}.${b64({ ...body, exp: changes.exp })}`;
+			return `${input}.${sign(null, Buffer.from(input) as never, shop.privateKey).toString('base64url')}`;
 		};
-		const buy = (jwt: string) =>
+		const buy = (jwt: string, key: Record<string, unknown> | undefined = merchantPublicJwk) =>
 			pay(
 				mandate,
 				{ vct: 'mandate.checkout.1', checkout_jwt: jwt, checkout_hash: sha256Base64Url(jwt) },
-				{ input: { checkoutJwt: jwt } }
+				{ input: { checkoutJwt: jwt, merchantPublicJwk: key } }
 			);
+		const signed = checkout(merchant);
+		const stranger = generateKeyPairSync('ed25519').publicKey.export({ format: 'jwk' }) as Record<string, unknown>;
+		for (const result of [
+			await buy(`${signed.slice(0, signed.lastIndexOf('.'))}.c2ln`),
+			await buy(signed, stranger),
+			await buy(signed, {}),
+			await buy(checkout(merchant, { alg: 'none' })),
+			await buy(checkout(merchant, { exp: 1 })),
+		])
+			expect(result.reasons).toEqual(['checkout_jwt_not_signed_by_merchant']);
 		expect((await buy(checkout({ id: 'm2', name: 'Acme' }))).reasons.join()).toMatch(/not in allowed list/);
 		expect((await buy(checkout(merchant))).ok).toBe(true);
 		expect((await buy(checkout(merchant))).reasons).toEqual(['mandate_already_used']);
@@ -265,7 +288,7 @@ describe('consumption is reserved atomically', () => {
 		// 100.00 USD holds three payments of 30.00
 		expect(results.filter((result) => result.ok)).toHaveLength(3);
 		const { status } = results[0] as { status: { uri: string; idx: number } };
-		expect(await consumption.getContext(`${status.uri}#${status.idx}`)).toMatchObject({
+		expect(await consumption.getContext(`${mandate.organisation} ${status.uri}#${status.idx}`)).toMatchObject({
 			total_amount: 9000,
 			total_uses: 3,
 		});
@@ -337,14 +360,27 @@ describe('revocation through the mandate’s status list', () => {
 		]);
 	});
 
-	it('starts a new total when the expiry is changed: the replacement is another mandate to a verifier', async () => {
-		const mandate = await issue([AMOUNT, { ...BUDGET, max: 50 }]);
+	it('keeps counting when the expiry is changed, however often, and for a mandate used up before', async () => {
+		const mandate = await issue([AMOUNT, BUDGET]);
+		const changeExpiry = async (days: number) => {
+			const expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+			const grant = { agentId: mandate.agent.agentId, id: mandate.grantId };
+			const changed = await service.changeGrantExpiry(customerA, grant.agentId, grant.id, { expiresAt });
+			return { ...mandate, token: changed.credential.value as string };
+		};
 		expect((await pay(mandate, closed(5000))).ok).toBe(true);
-		const changed = await service.changeGrantExpiry(customerA, mandate.agent.agentId, mandate.grantId, {
-			expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-		});
+		const second = await changeExpiry(1);
 		expect((await pay(mandate, closed(1))).reasons).toEqual(['mandate_revoked']);
-		expect((await pay({ ...mandate, token: changed.credential.value as string }, closed(5000))).ok).toBe(true);
+		expect((await pay(second, closed(4000))).ok).toBe(true);
+		const third = await changeExpiry(2);
+		expect((await pay(third, closed(1001))).reasons.join()).toMatch(/Cumulative spend 10001 exceeds budget/);
+		expect((await pay(third, closed(1000))).ok).toBe(true);
+	});
+
+	it('counts two mandates of one issuer, and the same id from two issuers, apart', async () => {
+		const [one, two] = [await issue(), await issue()];
+		expect((await pay(one)).ok).toBe(true);
+		expect((await pay(two)).ok).toBe(true);
 	});
 });
 
