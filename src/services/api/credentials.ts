@@ -12,6 +12,7 @@ import {
 import { IdentityServiceStrategySetup } from '../identity/index.js';
 import type { RoutedService } from '../identity/index.js';
 import { credentialArtifact, credentialIssuerDid, didArtifact } from '../identity/engine/artifact-refs.js';
+import { assertIssuableList } from '../../helpers/issuance-status.js';
 import { issuedStatusFromBitstring, statusFilterValues } from '../../helpers/issued-credential-status.js';
 import { credentialFromJwt } from '../../helpers/credential-jwt.js';
 import { DbArtifactEngineLookup } from '../identity/engine/db-lookups.js';
@@ -505,6 +506,8 @@ export class Credentials {
 			if (!statusRegistry) {
 				throw new Error('Status Registry Not Found');
 			}
+			// Before an index is taken: a list made for revocation or suspension only cannot be issued against (#945)
+			assertIssuableList(statusRegistry.registryName, statusRegistry.metadata?.statusPurpose, statusOptions);
 
 			// Validation checks
 			if (statusRegistry.state === StatusRegistryState.Full) {

@@ -1,6 +1,7 @@
 import { fromString } from 'uint8arrays';
 import { NOT_FOUND_MESSAGE, OwnershipError } from '../identity/ownership-error.js';
 import { IdentityServiceStrategySetup } from '../identity/index.js';
+import { unusableBitstringList, usableBitstringList } from '../../helpers/issuance-status.js';
 import { mapEngineError } from '../../helpers/engine-errors.js';
 import { unfundedPayerFailure } from '../../helpers/ledger-errors.js';
 import { ledgerErrorCode, recordFailedLedgerWrite } from '../../helpers/ledger-write-failure.js';
@@ -90,14 +91,28 @@ export class CredentialStatusService {
 			statusListVersion = '1.0',
 			length,
 			encoding,
-			statusSize: size,
+			statusSize: requestedSize,
 			ttl,
-			statusMessages,
+			statusMessages: requestedMessages,
 			state,
 			credentialCategory = CredentialCategory.CREDENTIAL,
 		} = body;
 
-		const { listType, statusPurpose } = query;
+		const { listType } = query;
+		const requested = {
+			statusPurpose: query.statusPurpose,
+			statusSize: requestedSize,
+			statusMessages: requestedMessages,
+		};
+		const bitstring = listType === StatusListType.Bitstring && !encodedList;
+		const unusable = bitstring ? unusableBitstringList(requested) : undefined;
+		if (unusable) return { success: false, statusCode: StatusCodes.BAD_REQUEST, error: unusable };
+		// A list for revocation or suspension also gets the message purpose credentials are issued with (#945)
+		const {
+			statusPurpose,
+			statusSize: size,
+			statusMessages,
+		} = (bitstring ? usableBitstringList(requested) : requested) as typeof requested;
 
 		const data = encodedList ? fromString(encodedList, encoding) : undefined;
 		const identityServiceStrategySetup = new IdentityServiceStrategySetup(customer.customerId);

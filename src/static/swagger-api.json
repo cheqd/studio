@@ -704,7 +704,7 @@
               "type": "string"
             },
             "example": [
-              "https://schema.org/schema.jsonld",
+              "https://schema.org",
               "https://veramo.io/contexts/profile/v1"
             ]
           },
@@ -1321,7 +1321,7 @@
               "type": "string"
             },
             "example": [
-              "https://schema.org/schema.jsonld",
+              "https://schema.org",
               "https://veramo.io/contexts/profile/v1"
             ]
           },
@@ -1535,7 +1535,7 @@
               "type": "string"
             },
             "example": [
-              "https://schema.org/schema.jsonld",
+              "https://schema.org",
               "https://veramo.io/contexts/profile/v1"
             ]
           },
