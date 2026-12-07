@@ -34,6 +34,7 @@ import type {
 	AgentPatch,
 	AgentStore,
 	GrantReplacement,
+	GrantStatusEntry,
 	NewAgent,
 	NewAgentCard,
 	NewAgentEvent,
@@ -44,7 +45,7 @@ import type {
 	StoredCredentialOwner,
 } from '../../../src/services/agent/agent-store.js';
 import { defaultCapabilities } from '../../../src/types/agent.js';
-import { actsForExists, conflict } from '../../../src/services/agent/agent-errors.js';
+import { actsForExists, conflict, notFound } from '../../../src/services/agent/agent-errors.js';
 import { ed25519MultibaseFromPublicKeyHex } from '../../../src/services/agent/agent-keys.js';
 
 export const customerA = { customerId: '11111111-1111-4111-8111-111111111111' } as CustomerEntity;
@@ -93,6 +94,8 @@ export class World {
 	reportTxHash: string | undefined;
 	/** Set to make the next `setTokenStatus` or `revokeOnBitstringList` fail. */
 	failNextTokenStatus: Error | undefined;
+	/** Awaited before each `setTokenStatus` is applied, so a test can hold one ledger write while another runs. */
+	beforeTokenStatus: (() => Promise<void>) | undefined;
 	/** Switch a reading off to see the verifier fail closed. */
 	unverifiableLists = new Set<string>();
 
@@ -288,6 +291,7 @@ export class FakeEngine {
 		updates: EngineTokenStatusUpdate[],
 		customer: CustomerEntity
 	): Promise<void> {
+		await this.world.beforeTokenStatus?.();
 		if (this.world.failNextTokenStatus) {
 			const failure = this.world.failNextTokenStatus;
 			this.world.failNextTokenStatus = undefined;
@@ -296,7 +300,8 @@ export class FakeEngine {
 		const list = this.world.lists.get(listUri);
 		if (!list || list.owner !== customer.customerId || list.did !== did)
 			throw new Error('status list not found in wallet');
-		for (const update of updates) list.entries[update.index] = update.status;
+		// As the Credo engine: a revoked entry stays revoked
+		for (const update of updates) if (list.entries[update.index] !== 1) list.entries[update.index] = update.status;
 	}
 
 	/** Signed and published as the Credo engine does it, so the real KYA-OS verifier can read the result. */
@@ -459,11 +464,29 @@ export class FakeStore implements AgentStore {
 	}
 	async softDeleteAgent(customerId: string, agentId: string) {
 		this.note('softDeleteAgent', customerId);
-		const agent = await this.getAgent(customerId, agentId);
-		if (!agent) return false;
+		const agent = this.ownAgent(customerId, agentId);
+		if (!agent) return 'not-found' as const;
+		if ([...this.grants.values(), ...this.bindings.values()].some((x) => x.agentId === agentId && !x.revokedAt))
+			return 'in-use' as const;
 		agent.status = 'deleted';
 		agent.deletedAt = new Date();
-		return true;
+		return 'deleted' as const;
+	}
+	private ownAgent(customerId: string, agentId: string) {
+		const agent = this.agents.get(agentId);
+		return agent && agent.customerId === customerId && !agent.deletedAt ? agent : null;
+	}
+	/** The stored row, if it is unrevoked and still has this entry: what the TypeORM store locks. */
+	private grantAt(customerId: string, agentId: string, grantId: string, entry: GrantStatusEntry) {
+		const grant = this.grants.get(grantId);
+		return grant &&
+			grant.customerId === customerId &&
+			grant.agentId === agentId &&
+			!grant.revokedAt &&
+			grant.statusListId === (entry.statusListId ?? null) &&
+			grant.statusIndex === (entry.statusIndex ?? null)
+			? grant
+			: null;
 	}
 	async latestCardVersion(customerId: string, agentId: string) {
 		this.note('latestCardVersion', customerId);
@@ -516,13 +539,15 @@ export class FakeStore implements AgentStore {
 	async getGrant(customerId: string, agentId: string, grantId: string) {
 		this.note('getGrant', customerId);
 		const grant = this.grants.get(grantId);
-		return grant && grant.customerId === customerId && grant.agentId === agentId ? grant : null;
+		// As TypeORM: no grants through a deleted agent, and a copy, so a later change does not show through
+		if (!this.ownAgent(customerId, agentId)) return null;
+		return grant && grant.customerId === customerId && grant.agentId === agentId ? { ...grant } : null;
 	}
 	async listLiveGrants(customerId: string, agentId: string) {
 		this.note('listLiveGrants', customerId);
-		return [...this.grants.values()].filter(
-			(g) => g.customerId === customerId && g.agentId === agentId && !g.revokedAt
-		);
+		return [...this.grants.values()]
+			.filter((g) => g.customerId === customerId && g.agentId === agentId && !g.revokedAt)
+			.map((g) => ({ ...g }));
 	}
 	async listGrants(customerId: string, agentId: string) {
 		this.note('listGrants', customerId);
@@ -538,6 +563,7 @@ export class FakeStore implements AgentStore {
 	}
 	async createGrant(input: NewGrant): Promise<AuthorityGrantRecord> {
 		this.note('createGrant', input.customerId);
+		if (!this.ownAgent(input.customerId, input.agentId)) throw notFound();
 		// Same rule as the TypeORM store, which enforces it under a row lock: one live acts-for grant per agent.
 		if (
 			input.grantType === 'acts-for' &&
@@ -573,16 +599,15 @@ export class FakeStore implements AgentStore {
 			this.storeCredential(input.customerId, input.agentId, { grantId: grant.id }, input.credential);
 		return grant;
 	}
-	async markGrantRevoked(customerId: string, agentId: string, grantId: string) {
+	async markGrantRevoked(customerId: string, agentId: string, grantId: string, revoked: GrantStatusEntry) {
 		this.note('markGrantRevoked', customerId);
-		const grant = await this.getGrant(customerId, agentId, grantId);
-		if (!grant) return null;
-		grant.revokedAt ??= new Date();
-		return grant;
+		const grant = this.grantAt(customerId, agentId, grantId, revoked);
+		if (grant) grant.revokedAt = new Date();
+		return this.getGrant(customerId, agentId, grantId);
 	}
 	async replaceGrantCredential(customerId: string, agentId: string, grantId: string, replacement: GrantReplacement) {
 		this.note('replaceGrantCredential', customerId);
-		const grant = await this.getGrant(customerId, agentId, grantId);
+		const grant = this.grantAt(customerId, agentId, grantId, replacement.replaces);
 		if (!grant) return null;
 		grant.issuedCredentialId = uuidv4();
 		grant.statusListId = replacement.statusListId;
@@ -650,6 +675,7 @@ export class FakeStore implements AgentStore {
 	}
 	async createBinding(input: NewPaymentAddressBinding): Promise<PaymentAddressBindingRecord> {
 		this.note('createBinding', input.customerId);
+		if (!this.ownAgent(input.customerId, input.agentId)) throw notFound();
 		for (const existing of this.bindings.values()) {
 			if (existing.agentId === input.agentId && existing.account === input.account && !existing.revokedAt) {
 				throw conflict('This payment address is already bound to the agent');

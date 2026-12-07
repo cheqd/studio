@@ -886,6 +886,72 @@ describe('Token Status List', () => {
 		expect(h.events.indexOf('lock:cheqd1alice')).toBeLessThan(h.events.indexOf('createResource'));
 	});
 
+	it('never undoes a revocation: a later suspension or reactivation of that entry is left out', async () => {
+		h.runtime.tokenLists.set(`${DID}|tsl`, signedToken({ alg: 'ES256' }).jwt); // 3 revoked, 4 suspended
+		await h.engine.setTokenStatus!(DID, uri, [{ index: 3, status: 0 }], alice);
+		expect(h.runtime.written).toHaveLength(0);
+		const updates = [3, 4].map((index) => ({ index, status: 0 as const }));
+		await h.engine.setTokenStatus!(DID, uri, updates, alice);
+		expect(h.runtime.signed[0]).toMatchObject({ updates: [{ index: 4, status: 0 }] });
+	});
+
+	describe('when the node that answers is behind the last write', () => {
+		const old = { resourceId: 'r', version: '2026-12-01T00:00:00.000Z' }; // what the fake node first serves
+		const last = { resourceId: 'r2', version: '2026-12-01T00:00:06.000Z' };
+		let recordedVersions: unknown[];
+		let pauses: number;
+		let engine: CredoEngine;
+		/** The list as each read in turn finds it; the last one repeats. */
+		const serve = (...reads: { resourceId: string; version: string; revoked: number[] }[]) => {
+			h.runtime.readTokenStatusList = async () => {
+				const { revoked, ...version } = (reads.length > 1 ? reads.shift() : reads[0])!;
+				const entries = revoked.map((index): [number, number] => [index, 1]);
+				return { format: 'jwt' as const, statusList: signedToken({ alg: 'ES256', entries }).jwt, ...version };
+			};
+		};
+		beforeEach(() => {
+			recordedVersions = [];
+			pauses = 0;
+			engine = new CredoEngine({
+				store: h.store,
+				runtime: h.runtime,
+				withPayerLock: async (_address, work) => work(),
+				resolverUrl: URL_BASE,
+				statusListVersions: {
+					last: async () => last,
+					record: async (_did, _name, written) => void recordedVersions.push(written),
+				},
+				statusListSleep: async () => void pauses++,
+			});
+		});
+
+		it('reads again until it sees that write, so the next version keeps it', async () => {
+			serve({ ...old, revoked: [] }, { ...old, revoked: [] }, { ...last, revoked: [7] });
+			await engine.setTokenStatus!(DID, uri, [{ index: 8, status: 1 }], alice);
+			expect(pauses).toBe(2);
+			const { token } = h.runtime.signed[0] as { token: string };
+			const reread = JSON.parse(Buffer.from(token.split('.')[1] as string, 'base64url').toString());
+			expect(reread.status_list.lst).toBe(tokenList([[7, 1]]));
+			expect(recordedVersions).toEqual([
+				{ resourceId: h.runtime.written[0].resource.id, version: h.runtime.written[0].resource.version },
+			]);
+		});
+
+		it('writes nothing and answers unavailable if it does not catch up', async () => {
+			serve({ ...old, revoked: [] });
+			await expect(engine.setTokenStatus!(DID, uri, [{ index: 8, status: 1 }], alice)).rejects.toMatchObject({
+				code: 'LedgerUnavailable',
+			});
+			expect([h.runtime.written, recordedVersions]).toEqual([[], []]);
+		});
+
+		it('builds on a newer version than the one recorded', async () => {
+			serve({ resourceId: 'r3', version: '2026-12-01T00:01:00.000Z', revoked: [] });
+			await engine.setTokenStatus!(DID, uri, [{ index: 8, status: 1 }], alice);
+			expect([pauses, h.runtime.written.length]).toEqual([0, 1]);
+		});
+	});
+
 	it('refuses to set statuses on a list of another DID or another customer, or a value that does not fit', async () => {
 		h.runtime.tokenLists.set(`${DID}|tsl`, signedToken({ alg: 'ES256' }).jwt);
 		await expect(h.engine.setTokenStatus!(DID, uri, [{ index: 1, status: 1 }], bob)).rejects.toThrow(

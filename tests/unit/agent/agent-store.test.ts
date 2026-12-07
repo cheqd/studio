@@ -12,6 +12,8 @@ const recorded: RecordedCall[] = [];
 let counts: Record<string, number> = {};
 let rows: Record<string, unknown> = {};
 const queries: Array<{ sql: string; params: unknown[] }> = [];
+/** What a `SELECT ... FOR UPDATE` of an agent or a grant finds. */
+let lockedRows: unknown[] = [];
 
 const repositoryFor = (entity: { name: string }) =>
 	new Proxy(
@@ -45,7 +47,10 @@ jest.unstable_mockModule('../../../src/database/connection/connection.js', () =>
 				transaction: async (run: (manager: unknown) => Promise<unknown>) =>
 					run({
 						getRepository: (entity: { name: string }) => repositoryFor(entity),
-						query: async (sql: string, params: unknown[]) => void queries.push({ sql, params }),
+						query: async (sql: string, params: unknown[]) => {
+							queries.push({ sql, params });
+							return lockedRows;
+						},
 					}),
 			},
 		},
@@ -68,6 +73,7 @@ const whereOf = (call: RecordedCall) => {
 beforeEach(() => {
 	recorded.length = 0;
 	queries.length = 0;
+	lockedRows = [{ issuedCredentialId: 'old-credential' }];
 	counts = {};
 	rows = {};
 });
@@ -147,7 +153,7 @@ describe('TypeormAgentStore', () => {
 		await store.countGrants(customerId, agentId, grantId);
 		await store.getGrant(customerId, agentId, grantId);
 		await store.listLiveGrants(customerId, agentId);
-		await store.markGrantRevoked(customerId, agentId, grantId);
+		await store.markGrantRevoked(customerId, agentId, grantId, {});
 		await store.findOpenStatusList(customerId, 'did:cheqd:testnet:org', 'TokenStatusList');
 		await store.countOwnedDids(customerId, 'did:cheqd:testnet:org');
 		await store.isAgentDid(customerId, 'did:cheqd:testnet:org');
@@ -193,7 +199,7 @@ describe('TypeormAgentStore', () => {
 		['countGrants', () => store.countGrants(customerId, agentId, undefined as never)],
 		['getCard', () => store.getCard(customerId, undefined as never)],
 		['listAgents', () => store.listAgents(undefined as never, { limit: 1, offset: 0 })],
-		['markGrantRevoked', () => store.markGrantRevoked(customerId, agentId, '')],
+		['markGrantRevoked', () => store.markGrantRevoked(customerId, agentId, '', {})],
 		['reserveStatusIndex', () => store.reserveStatusIndex(customerId, undefined as never)],
 		['countBindings', () => store.countBindings(customerId, agentId, undefined as never)],
 		['listLiveBindings', () => store.listLiveBindings(undefined as never, agentId)],
@@ -248,14 +254,38 @@ describe('TypeormAgentStore', () => {
 			expect(JSON.stringify((find?.args[0] as { where: unknown }).where)).toContain(customerId);
 		});
 
-		it('writes the grant when the only acts-for grants are expired, and for other grant types takes no lock', async () => {
+		it('writes the grant when the only acts-for grants are expired, and locks the agent for other types too', async () => {
 			rows.AuthorityGrantEntity = { id: grantId, grantType: 'acts-for', revokedAt: null, expiresAt: past };
 			await store.createGrant(actsFor);
 			expect(recorded.filter((call) => call.method === 'save')).toHaveLength(2);
 			queries.length = 0;
 			await store.createGrant({ ...actsFor, grantType: 'tool-scope' });
-			expect(queries).toHaveLength(0);
+			expect(queries.map((query) => query.sql)).toEqual([
+				expect.stringMatching(/"agent".*"deletedAt" IS NULL FOR UPDATE/),
+			]);
 		});
+	});
+
+	it('writes nothing for an agent deleted meanwhile, or a grant revoked or replaced meanwhile', async () => {
+		lockedRows = [];
+		const entry = { statusListId: 'r', statusIndex: 0 };
+		const common = { agentId, customerId, issuerDid: 'did:x', subjectDid: 'did:y', statusUri: 'u', ...entry };
+		const grant = { ...common, grantType: 'tool-scope', format: 'sd-jwt-vc' as const, vct: 'v' };
+		await expect(store.createGrant(grant)).rejects.toMatchObject({ status: 404 });
+		await expect(store.createBinding({ ...common, account: 'a' })).rejects.toMatchObject({ status: 404 });
+		expect(await store.softDeleteAgent(customerId, agentId)).toBe('not-found');
+		rows.AuthorityGrantEntity = { id: grantId, grantType: 'tool-scope', createdAt: new Date(), statusIndex: 1 };
+		const replacement = { ...grant, replaces: entry, expiresAt: new Date() };
+		expect(await store.replaceGrantCredential(customerId, agentId, grantId, replacement)).toBeNull();
+		expect((await store.markGrantRevoked(customerId, agentId, grantId, entry))?.revokedAt).toBeNull();
+		expect(queries.at(-1)?.params).toEqual([grantId, agentId, customerId, 'r', 0]);
+		expect(recorded.filter((call) => ['save', 'update', 'softDelete'].includes(call.method))).toEqual([]);
+	});
+
+	it('does not delete an agent that still has a live grant or payment address', async () => {
+		counts.PaymentAddressBindingEntity = 1;
+		expect(await store.softDeleteAgent(customerId, agentId)).toBe('in-use');
+		expect(recorded.map((call) => call.method)).toEqual(['count', 'count']);
 	});
 
 	it('writes a binding and its credential record (metadata only) in one transaction', async () => {
@@ -338,6 +368,7 @@ describe('TypeormAgentStore', () => {
 			issuedCredential: { issuedCredentialId: 'old-credential' },
 		};
 		await store.replaceGrantCredential(customerId, agentId, grantId, {
+			replaces: { statusListId: 'r', statusIndex: 1 },
 			issuerDid: 'did:cheqd:testnet:org',
 			subjectDid: 'did:cheqd:testnet:agent',
 			format: 'sd-jwt-vc',
@@ -450,6 +481,7 @@ describe('stored authority credentials (sealed at rest)', () => {
 		rows.AuthorityCredentialEntity = { id: 'stored-old' };
 		const original = recorded.length;
 		await sealing.replaceGrantCredential(customerId, agentId, grantId, {
+			replaces: { statusListId: 'r', statusIndex: 1 },
 			issuerDid: 'did:cheqd:testnet:org',
 			subjectDid: 'did:cheqd:testnet:agent',
 			format: 'sd-jwt-vc',

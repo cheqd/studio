@@ -15,6 +15,7 @@ import type { CustomerEntity } from '../../../../database/entities/customer.enti
 import type { SafeFetch } from '../../../../helpers/safe-fetch.js';
 import { STATUS_LIST_MAX_LENGTH } from '../../../../types/constants.js';
 import { ed25519AssertionKeyId } from '../assertion-key.js';
+import { LedgerUnavailableError } from '../../ledger-lock.js';
 import { EngineGoneError } from '../errors.js';
 import type {
 	EngineBitstringRevocationList,
@@ -70,6 +71,10 @@ const BITSTRING_TYPE = 'BitstringStatusListCredential';
 const BITSTRING_PURPOSES = ['revocation', 'suspension', 'message', 'refresh'];
 const DEFAULT_TSL_SIZE = 131072;
 const DEFAULT_TSL_BITS = 2;
+const TOKEN_STATUS_REVOKED = 1;
+/** About three blocks, which is far more than a healthy node lags. */
+const STALE_READ_ATTEMPTS = 10;
+const STALE_READ_PAUSE_MS = 2000;
 const GENERIC_TOKEN_ERROR = 'The status list is unavailable or could not be verified';
 
 // Results carry per-index arrays and an Error, which the engine-neutral `EngineStatusResult` does not describe
@@ -89,6 +94,18 @@ export class EncryptedStatusListNotSupportedError extends NotImplementedByEngine
 	}
 }
 
+/** A published version of a Token Status List. `version` is the time Studio wrote it. */
+export interface StatusListVersion {
+	resourceId: string;
+	version: string;
+}
+
+/** The last version of each Token Status List that Studio wrote, kept in the database. */
+export interface StatusListVersions {
+	last(did: string, name: string): Promise<StatusListVersion | undefined>;
+	record(did: string, name: string, written: StatusListVersion): Promise<void>;
+}
+
 /** Owner of status lists by registry row: counts, never the shape of a result. */
 export interface StatusListOwnership {
 	/** Number of `statusRegistry` rows for this issuer and list name that belong to a customer other than this one. */
@@ -99,6 +116,9 @@ export interface StatusListDependencies {
 	store: Pick<CredoEngineStore, 'isDidOwned' | 'findPayerAccount'>;
 	runtime: CredoRuntime;
 	ownership?: StatusListOwnership;
+	versions?: StatusListVersions;
+	/** Pause between reads of a list while the node is behind. Injected by tests. */
+	sleep?: (ms: number) => Promise<void>;
 	withPayerLock: <T>(payerAddress: string, work: () => Promise<T>) => Promise<T>;
 	ensureTenant: (customerId: string) => Promise<string>;
 	safeFetch: SafeFetch;
@@ -1075,29 +1095,60 @@ export class CredoStatusLists {
 
 		// Read, change and write inside the payer lock, so two updates to one list cannot overwrite each other
 		await this.deps.withPayerLock(payer, async () => {
-			const current = await read(did, parsed.name);
+			const current = await this.readUpToDate(did, parsed.name, read);
 			if (!current || current.format !== 'jwt') throw new Error(`Token Status List ${listUri} not found`);
 			const token = current.statusList as string;
-			const { bits } = readStatusList(decodeStatusListToken(token).payload);
+			const entries = readStatusList(decodeStatusListToken(token).payload);
+			const { bits } = entries;
 			for (const { index, status } of updates) {
 				if (!Number.isInteger(status) || status < 0 || status >= 2 ** bits)
 					throw new Error(`Status ${status} does not fit in ${bits} bit(s)`);
 				if (!Number.isInteger(index) || index < 0) throw new Error(`Invalid index ${index}`);
 			}
+			// Revocation is final: a suspension or reactivation decided before it must not undo it
+			const applied = updates.filter(
+				({ index, status }) =>
+					status === TOKEN_STATUS_REVOKED || statusAt(entries, index) !== TOKEN_STATUS_REVOKED
+			);
+			if (applied.length === 0) return;
+			const written = { resourceId: randomUUID(), version: this.now().toISOString() };
 			await this.deps.runtime.withTenant(tenantId, async (session) => {
 				if (!session.statusLists) throw new NotImplementedByEngineError(ENGINE, 'updateTokenStatusList');
-				const jwt = await session.statusLists.updateTokenStatusList({ didUrl, alg, token, updates });
+				const jwt = await session.statusLists.updateTokenStatusList({ didUrl, alg, token, updates: applied });
 				const result = await session.createResource(did, {
-					id: randomUUID(),
+					id: written.resourceId,
 					name: parsed.name,
 					resourceType: tokenStatusListResourceType,
-					version: this.now().toISOString(),
+					version: written.version,
 					data: new TextEncoder().encode(jwt),
 				});
 				if (result.state !== 'finished')
 					throw new Error(`Failed to publish the Token Status List: ${result.reason ?? result.state}`);
 			});
+			// Before the lock is released, so the next writer knows which version it must build on
+			await this.deps.versions?.record(did, parsed.name, written);
 		});
+	}
+
+	/**
+	 * The latest version of a list, for building the next one on. The node that answers can be a block behind the one
+	 * the last write went to, and a version built on an old copy would drop the statuses set since. So a copy older than
+	 * the last version Studio wrote is read again, and the write is refused if the node does not catch up.
+	 */
+	private async readUpToDate(did: string, name: string, read: NonNullable<CredoRuntime['readTokenStatusList']>) {
+		const last = await this.deps.versions?.last(did, name);
+		const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+		for (let attempt = 1; ; attempt++) {
+			const current = await read(did, name);
+			if (!last || (current && (current.resourceId === last.resourceId || current.version > last.version)))
+				return current;
+			if (attempt === STALE_READ_ATTEMPTS) {
+				throw new LedgerUnavailableError(
+					`The ledger node has not yet caught up with the last update of status list '${name}'. Nothing was changed`
+				);
+			}
+			await sleep(STALE_READ_PAUSE_MS);
+		}
 	}
 
 	/** Never throws: a list that cannot be fetched or verified is `verified: false` and the verifier must fail closed. */

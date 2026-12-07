@@ -1,0 +1,191 @@
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import type { CustomerEntity } from '../../src/database/entities/customer.entity.js';
+import { FakeEngine, World, seedOrganisationDid } from '../unit/agent/fakes.js';
+import { inDays, overlap, statusOf } from '../unit/agent/grant-races.js';
+import type { RaceSetup } from '../unit/agent/grant-races.js';
+import { createTestDatabase, type TestDatabase } from './helpers/credo-database.js';
+
+/**
+ * Overlapping changes to one authority grant, with the real store on a real Postgres and two instances of the agent
+ * service. Only the ledger is a fake. Like the other Credo integration tests it uses Node's test runner:
+ *
+ *   docker run -d --rm --name credo-it-db -e POSTGRES_PASSWORD=postgres -p 54335:5432 postgres:17
+ *   CREDO_TEST_DATABASE_URL=postgres://postgres:postgres@localhost:54335/postgres \
+ *     npx tsx --import ./tests/integration/hooks/register-credo.mjs --test tests/integration/agent-grant-races.test.ts
+ */
+const adminUrl = process.env.CREDO_TEST_DATABASE_URL;
+const skip = adminUrl ? false : 'set CREDO_TEST_DATABASE_URL to run (see the comment at the top of this file)';
+
+describe('overlapping changes to one grant (Postgres)', { skip }, () => {
+	let db: TestDatabase;
+	let setup: RaceSetup;
+	const customer = { customerId: randomUUID() } as CustomerEntity;
+
+	before(async () => {
+		db = await createTestDatabase(adminUrl as string);
+		const { AgentService } = await import('../../src/services/agent/agent-service.js');
+		const { TypeormAgentStore } = await import('../../src/services/agent/agent-store.js');
+		await db.insertCustomer(customer.customerId, 'alice');
+		await db.query(
+			`INSERT INTO "credentialProvider" ("providerId", "name", "providerType", "metadata", "createdAt") VALUES ('studio', 'Studio', 'studio', '{}', now())`
+		);
+		const world = new World();
+		const saveDid = (did: string) =>
+			db.query(
+				`INSERT INTO "identifier" ("did", "customerId", "saveDate", "updateDate") VALUES ($1, $2, now(), now())`,
+				[did, customer.customerId]
+			);
+		class Engine extends FakeEngine {
+			async createDid(...args: Parameters<FakeEngine['createDid']>) {
+				const created = await super.createDid(...args);
+				await saveDid(created.did);
+				return created;
+			}
+		}
+		const service = () =>
+			new AgentService({
+				store: new TypeormAgentStore(),
+				engineFor: async () => new Engine(world, customer.customerId) as never,
+				removalWaitMs: () => 10_000,
+			});
+		const services: RaceSetup['services'] = [service(), service()];
+		setup = {
+			world,
+			customer,
+			services,
+			newAgent: async () => {
+				const actsForDid = await seedOrganisationDid(world, customer);
+				await saveDid(actsForDid);
+				return services[0].register(customer, { name: 'a', network: 'testnet', actsForDid });
+			},
+		};
+	});
+
+	after(async () => {
+		await db?.teardown();
+	});
+
+	it('a revocation during an expiry change', async () => {
+		const [one, two] = setup.services;
+		const { outcomes, live } = await overlap(setup, ({ agentId, grantId }) => [
+			() => one.changeGrantExpiry(customer, agentId, grantId, inDays(2)),
+			() => two.revokeAuthority(customer, agentId, grantId),
+		]);
+		assert.equal(outcomes[0].error?.status, 409);
+		assert.ok(outcomes[1].value.revokedAt);
+		assert.deepEqual(live(), []);
+	});
+
+	it('an expiry change during a revocation', async () => {
+		const [one, two] = setup.services;
+		const { grantId, outcomes, live } = await overlap(setup, (ids) => [
+			() => one.revokeAuthority(customer, ids.agentId, ids.grantId),
+			() => two.changeGrantExpiry(customer, ids.agentId, ids.grantId, inDays(2)),
+		]);
+		assert.ok(outcomes[0].value.revokedAt);
+		assert.ok(outcomes[1].value.credential.value);
+		assert.deepEqual(live(), []);
+		const rows = await db.query(
+			`SELECT c."status" FROM "issuedCredential" c JOIN "authorityGrant" g ON c."metadata"->>'agentId' = g."agentId"::text WHERE g."id" = $1`,
+			[grantId]
+		);
+		assert.deepEqual(rows, [{ status: 'revoked' }, { status: 'revoked' }]);
+	});
+
+	it('two instances changing the expiry at once', async () => {
+		const [one, two] = setup.services;
+		const { agentId, grantId, outcomes, live } = await overlap(setup, (ids) => [
+			() => one.changeGrantExpiry(customer, ids.agentId, ids.grantId, inDays(2)),
+			() => two.changeGrantExpiry(customer, ids.agentId, ids.grantId, inDays(3)),
+		]);
+		assert.equal(outcomes[0].error?.status, 409);
+		assert.deepEqual(live(), [outcomes[1].value.credential.value]);
+		const stored = await one.getAuthorityCredential(customer, agentId, grantId);
+		assert.equal(stored.credential.value, live()[0]);
+	});
+
+	it('deleting the agent during an expiry change, and an expiry change during the deletion', async () => {
+		const [one, two] = setup.services;
+		const during = await overlap(setup, ({ agentId, grantId }) => [
+			() => one.changeGrantExpiry(customer, agentId, grantId, inDays(2)),
+			() => two.remove(customer, agentId),
+		]);
+		assert.equal(during.outcomes[0].error?.status, 404, 'the agent is gone');
+		assert.equal(during.outcomes[1].value.state, 'deleted');
+		assert.deepEqual(during.live(), []);
+		const other = await overlap(setup, ({ agentId, grantId }) => [
+			() => one.remove(customer, agentId),
+			() => two.changeGrantExpiry(customer, agentId, grantId, inDays(2)),
+		]);
+		assert.equal(other.outcomes[0].value.state, 'deleted');
+		assert.deepEqual(other.live(), []);
+	});
+
+	it('many requests at once, on both instances, with nothing held in order', async () => {
+		const [one, two] = setup.services;
+		for (let run = 0; run < 15; run++) {
+			const { agentId } = await setup.newAgent();
+			const issued = await one.grantAuthority(customer, agentId, { grantType: 'tool-scope', tools: ['search'] });
+			const id = issued.grant.id;
+			setup.world.beforeTokenStatus = () => new Promise((resolve) => setTimeout(resolve, Math.random() * 10));
+			const work: Promise<unknown>[] = [
+				one.changeGrantExpiry(customer, agentId, id, inDays(2)),
+				two.changeGrantExpiry(customer, agentId, id, inDays(3)),
+				two.grantAuthority(customer, agentId, { grantType: 'acts-for' }),
+				one.revokeAuthority(customer, agentId, id),
+				two.remove(customer, agentId),
+			];
+			const results = await Promise.allSettled(work);
+			setup.world.beforeTokenStatus = undefined;
+			assert.equal((results[4] as PromiseFulfilledResult<{ state: string }>).value?.state, 'deleted');
+			const given = [issued, ...results.map((result) => (result as { value?: any }).value)].flatMap(
+				(value) => value?.credential?.value ?? []
+			);
+			assert.ok(given.length > 0);
+			assert.deepEqual([...new Set(given.map((credential) => statusOf(setup.world, credential)))], [1]);
+		}
+	});
+
+	it('does not take a new grant for an agent deleted since it was read', async () => {
+		const { TypeormAgentStore } = await import('../../src/services/agent/agent-store.js');
+		const { agentId } = await setup.newAgent();
+		assert.equal((await setup.services[0].remove(customer, agentId)).state, 'deleted');
+		const grant = {
+			customerId: customer.customerId,
+			agentId,
+			grantType: 'tool-scope',
+			format: 'sd-jwt-vc' as const,
+		};
+		await assert.rejects(
+			new TypeormAgentStore().createGrant({ ...grant, issuerDid: 'did:x', subjectDid: 'did:y', vct: 'v' }),
+			{ status: 404 }
+		);
+	});
+
+	it('remembers the last version of a status list beside the other metadata of its row', async () => {
+		const { TypeOrmStatusListVersions } =
+			await import('../../src/services/identity/engine/credo/status-list-ownership.js');
+		const versions = new TypeOrmStatusListVersions(db.studio.Connection.instance.dbConnection);
+		const { agentId } = await setup.newAgent();
+		await setup.services[0].grantAuthority(customer, agentId, { grantType: 'acts-for' });
+		const [list] = await db.query<{ issuerId: string; registryName: string }>(
+			`SELECT "issuerId", "registryName" FROM "statusRegistry" ORDER BY "createdAt" DESC LIMIT 1`
+		);
+		assert.equal(await versions.last(list.issuerId, list.registryName), undefined);
+		await db.query(`UPDATE "statusRegistry" SET "metadata" = '{"kept": true}' WHERE "registryName" = $1`, [
+			list.registryName,
+		]);
+		for (const resourceId of ['a', 'b']) {
+			const written = { resourceId, version: new Date().toISOString() };
+			await versions.record(list.issuerId, list.registryName, written);
+			assert.deepEqual(await versions.last(list.issuerId, list.registryName), written);
+		}
+		const [row] = await db.query<{ metadata: { kept: boolean } }>(
+			`SELECT "metadata" FROM "statusRegistry" WHERE "registryName" = $1`,
+			[list.registryName]
+		);
+		assert.equal(row.metadata.kept, true);
+	});
+});
