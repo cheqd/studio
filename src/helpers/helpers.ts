@@ -12,7 +12,7 @@ import {
 	createDidVerificationMethod,
 	createDidPayload,
 } from '@cheqd/sdk';
-import { createHmac } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { DEFAULT_DENOM_EXPONENT, MINIMAL_DENOM } from '../types/constants.js';
 import { LitCompatibleCosmosChains, type DkgOptions, LitNetworks } from '@cheqd/did-provider-cheqd';
 import { fromString } from 'uint8arrays';
@@ -143,8 +143,12 @@ export function generateDidDoc(options: IDidDocOptions) {
 export function verifyHookSignature(signingKey: string, rawBody: string, expectedSignature: string): boolean {
 	const hmac = createHmac('sha256', signingKey);
 	hmac.update(rawBody);
-	const signature = hmac.digest('hex');
-	return signature === expectedSignature;
+	const signature = new Uint8Array(Buffer.from(hmac.digest('hex'), 'utf8'));
+	const received = new Uint8Array(
+		Buffer.from(typeof expectedSignature === 'string' ? expectedSignature : '', 'utf8')
+	);
+	// Constant-time comparison, so response timing says nothing about how much of a forged signature was right
+	return received.length === signature.length && timingSafeEqual(received, signature);
 }
 
 export function getQueryParams(queryParams: ParsedQs) {

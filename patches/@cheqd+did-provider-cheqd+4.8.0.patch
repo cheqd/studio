@@ -1,0 +1,70 @@
+diff --git a/node_modules/@cheqd/did-provider-cheqd/build/esm/agent/ICheqd.js b/node_modules/@cheqd/did-provider-cheqd/build/esm/agent/ICheqd.js
+index 3817889..34cc6e7 100644
+--- a/node_modules/@cheqd/did-provider-cheqd/build/esm/agent/ICheqd.js
++++ b/node_modules/@cheqd/did-provider-cheqd/build/esm/agent/ICheqd.js
+@@ -703,6 +703,7 @@ export class Cheqd {
+             options: {
+                 keys: args.keys,
+                 fee: args?.fee,
++                feeOptions: args?.feeOptions,
+             },
+         }, context);
+     }
+diff --git a/node_modules/@cheqd/did-provider-cheqd/build/esm/did-manager/cheqd-did-provider.js b/node_modules/@cheqd/did-provider-cheqd/build/esm/did-manager/cheqd-did-provider.js
+index 1b75a29..e36f733 100644
+--- a/node_modules/@cheqd/did-provider-cheqd/build/esm/did-manager/cheqd-did-provider.js
++++ b/node_modules/@cheqd/did-provider-cheqd/build/esm/did-manager/cheqd-did-provider.js
+@@ -521,9 +521,11 @@ export class CheqdDIDProvider extends AbstractIdentifierProvider {
+                     return scopedKeys;
+                 })(this)
+                 : await (async function (that) {
+-                    const vmKeys = await that.getKeysFromVerificationMethod(context, document.verificationMethod);
++                    // Studio patch: the update is on the ledger by now, so a key held elsewhere (for example an assertion key
++                    // of the customer's own) is left out of the answer instead of failing the call.
++                    const vmKeys = await that.getKeysFromVerificationMethod(context, document.verificationMethod, true);
+                     // Setup controllerKeyId. It should be asocciated with verificationMethod list
+-                    identifier.controllerKeyId = vmKeys[0].kid;
++                    identifier.controllerKeyId = vmKeys[0]?.kid;
+                     // Setup controllerKeyRefs. It's a list of keys which were used for signing the transaction
+                     identifier.controllerKeyRefs = signInfoProvider.getControllerKeyRefs();
+                     // Setup controllerKeys. It's a list of keys to display
+@@ -565,7 +567,18 @@ export class CheqdDIDProvider extends AbstractIdentifierProvider {
+                 return signInfoProvider.getSignInfos();
+             })();
+         debug(`[deactivateIdentifier]: DID: ${did}, VerificationMethodIds for signing: ${signInputs.map((signInput) => signInput.verificationMethodId)}`);
+-        const tx = await sdk.deactivateDidDocTx(signInputs, document, '', undefined, undefined, versionId, undefined, { sdk: sdk });
++        // Studio patch (U-62): honour the caller's fee and gas limit. The SDK's fixed-fee path (mainnet) ignores
++        // feeOptions.gasLimit, so the fee is built here, with the amount the SDK charges and the caller's gas limit.
++        const feeOptions = options?.feeOptions;
++        let fee = options?.fee;
++        if (!fee && feeOptions?.gasLimit) {
++            const [{ address }] = await (await this.cosmosPayerWallet).getAccounts();
++            fee = {
++                ...(await sdk.generateDeactivateDidDocFees(address, undefined, feeOptions)),
++                gas: String(feeOptions.gasLimit),
++            };
++        }
++        const tx = await sdk.deactivateDidDocTx(signInputs, document, '', fee, undefined, versionId, feeOptions, { sdk: sdk });
+         assert(tx.code === 0, `cosmos_transaction: Failed to update DID. Reason: ${tx.rawLog}`);
+         debug('Deactivated DID', did);
+         return true;
+@@ -772,12 +785,15 @@ export class CheqdDIDProvider extends AbstractIdentifierProvider {
+             };
+         }));
+     }
+-    async getKeysFromVerificationMethod(context, verificationMethod = []) {
++    async getKeysFromVerificationMethod(context, verificationMethod = [], skipNotFound = false) {
+         return Promise.all(verificationMethod.map(async (method) => {
+             const kid = extractPublicKeyHex(method).publicKeyHex;
+-            const key = await context.agent.keyManagerGet({ kid });
+-            return { ...key, controller: method.controller };
+-        })).catch((error) => {
++            const key = await context.agent.keyManagerGet({ kid }).catch((error) => {
++                if (skipNotFound && /^key not found$/i.test(error?.message ?? '')) return undefined;
++                throw error;
++            });
++            return key && { ...key, controller: method.controller };
++        })).then((keys) => keys.filter(Boolean)).catch((error) => {
+             throw new Error(`Failed to sign payload: ${error}`);
+         });
+     }
