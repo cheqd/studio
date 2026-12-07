@@ -168,6 +168,8 @@ function removalView(progress: RemovalProgress): AgentRemoval {
 
 const DEFAULT_REMOVAL_WAIT_MS = 8000;
 
+/** How often a revocation or a deletion starts again because the grant changed underneath it, before it gives up. */
+const MAX_REVOCATION_ROUNDS = 5;
 const DEFAULT_STATUS_LIST_SIZE = 131072;
 const MAX_NAME = 200;
 const MAX_DESCRIPTION = 2000;
@@ -198,6 +200,16 @@ function mergeCapabilities(base: AgentCapabilities, input: unknown): AgentCapabi
 	}
 	return merged;
 }
+
+/** Where a grant or binding is on the ledger, if it has a status list entry at all. */
+const statusEntryOf = (item: {
+	issuerDid?: string | null;
+	statusListUri?: string | null;
+	statusIndex?: number | null;
+}): { onLedger?: { issuerDid: string; uri: string; index: number } } =>
+	item.statusListUri && item.issuerDid && item.statusIndex !== null && item.statusIndex !== undefined
+		? { onLedger: { issuerDid: item.issuerDid, uri: item.statusListUri, index: item.statusIndex } }
+		: {};
 
 const requireCustomer = (customer: CustomerEntity | undefined): CustomerEntity => {
 	if (!customer?.customerId) throw unauthorised();
@@ -442,14 +454,8 @@ export class AgentService {
 
 		const grants = await this.store.listLiveGrants(customer.customerId, agentId);
 		const bindings = await this.store.listLiveBindings(customer.customerId, agentId);
-		const onLedger = (entry: {
-			statusListUri?: string | null;
-			issuerDid?: string | null;
-			statusIndex?: number | null;
-		}) =>
-			!!entry.statusListUri && !!entry.issuerDid && entry.statusIndex !== null && entry.statusIndex !== undefined;
 		// Refused before anything is written, as before: a 501 leaves the agent and its grants untouched
-		if ([...grants, ...bindings].some(onLedger))
+		if ([...grants, ...bindings].some((item) => statusEntryOf(item).onLedger))
 			requireCapabilities(await this.engineFor(customer), 'setTokenStatus');
 
 		const progress: RemovalProgress = {
@@ -461,7 +467,7 @@ export class AgentService {
 			})),
 			deleted: false,
 		};
-		const done = this.runRemoval(customer, agentId, grants, bindings, progress, ctx);
+		const done = this.runRemoval(customer, agentId, progress, ctx);
 		const removal = { progress, done };
 		this.removals.set(agentId, removal);
 		done.then(
@@ -495,69 +501,26 @@ export class AgentService {
 	 * DID, bindings on the agent's own list) needs two writes instead of one per credential. Lists are written one
 	 * after another: every write goes through the same payer's lock, so running them at once would only queue them.
 	 * The agent is deleted only once everything is revoked; a failure leaves it in place, with whatever was revoked
-	 * already marked, so deleting again finishes the job. The outcome is written to the audit log.
+	 * already marked, so deleting again finishes the job. A grant made or changed while this runs is found in the next
+	 * round, because the store does not delete an agent that still has anything live. The outcome is written to the
+	 * audit log.
 	 */
 	private async runRemoval(
 		customer: CustomerEntity,
 		agentId: string,
-		grants: AuthorityGrantWithStatus[],
-		bindings: PaymentAddressBindingWithStatus[],
 		progress: RemovalProgress,
 		ctx: CallContext
 	): Promise<void> {
-		type Entry = { kind: 'grant' | 'binding'; id: string; issuerDid: string; uri: string; index: number };
-		const byList = new Map<string, Entry[]>();
-		const offLedger: Omit<Entry, 'issuerDid' | 'uri' | 'index'>[] = [];
-		const add = (kind: Entry['kind'], item: AuthorityGrantWithStatus | PaymentAddressBindingWithStatus) => {
-			if (item.revokedAt) return;
-			if (item.statusListUri && item.issuerDid && item.statusIndex !== null && item.statusIndex !== undefined) {
-				const key = `${item.issuerDid} ${item.statusListUri}`;
-				const entries = byList.get(key) ?? [];
-				entries.push({
-					kind,
-					id: item.id,
-					issuerDid: item.issuerDid,
-					uri: item.statusListUri,
-					index: item.statusIndex,
-				});
-				byList.set(key, entries);
-			} else {
-				offLedger.push({ kind, id: item.id });
-			}
-		};
-		grants.forEach((grant) => add('grant', grant));
-		bindings.forEach((binding) => add('binding', binding));
-
-		const markRevoked = async (entry: { kind: Entry['kind']; id: string }) => {
-			if (entry.kind === 'grant') {
-				if (!(await this.store.markGrantRevoked(customer.customerId, agentId, entry.id)))
-					throw notFound('Authority grant');
-				const item = progress.grants.find((grant) => grant.id === entry.id);
-				if (item) item.revoked = true;
-			} else {
-				if (!(await this.store.markBindingRevoked(customer.customerId, agentId, entry.id)))
-					throw notFound('Payment address binding');
-				const item = progress.paymentAddresses.find((binding) => binding.id === entry.id);
-				if (item) item.revoked = true;
-			}
-		};
-
 		try {
-			for (const entry of offLedger) await markRevoked(entry);
-			if (byList.size > 0) {
-				const engine = await this.engineFor(customer);
-				const setStatus = engineMethod(engine, 'setTokenStatus');
-				for (const entries of byList.values()) {
-					await setStatus(
-						entries[0].issuerDid,
-						entries[0].uri,
-						entries.map((entry) => ({ index: entry.index, status: STATUS_REVOKED })),
-						customer
-					);
-					for (const entry of entries) await markRevoked(entry);
+			for (let round = 0; ; round++) {
+				const outcome = await this.store.softDeleteAgent(customer.customerId, agentId);
+				if (outcome === 'not-found') throw notFound();
+				if (outcome === 'deleted') break;
+				if (round === MAX_REVOCATION_ROUNDS) {
+					throw conflict('The agent kept being given authority while it was being deleted. Try again');
 				}
+				await this.revokeEverything(customer, agentId, progress);
 			}
-			if (!(await this.store.softDeleteAgent(customer.customerId, agentId))) throw notFound();
 			progress.deleted = true;
 			await this.audit(customer, ctx, 'agent.deleted', {
 				agentId,
@@ -575,6 +538,61 @@ export class AgentService {
 			});
 			console.error(`Deleting agent ${agentId} failed:`, error);
 			throw error;
+		}
+	}
+
+	/** Revokes what is live now. A grant whose credential is replaced meanwhile stays live, for the next round. */
+	private async revokeEverything(
+		customer: CustomerEntity,
+		agentId: string,
+		progress: RemovalProgress
+	): Promise<void> {
+		const grants = await this.store.listLiveGrants(customer.customerId, agentId);
+		const bindings = await this.store.listLiveBindings(customer.customerId, agentId);
+		const known = <T extends { id: string }>(items: T[], added: T): T => {
+			const found = items.find((item) => item.id === added.id);
+			if (!found) items.push(added);
+			return found ?? added;
+		};
+		const entries = [
+			...grants.map((grant) => ({
+				...statusEntryOf(grant),
+				markRevoked: async () => {
+					const { id, grantType } = grant;
+					const marked = await this.store.markGrantRevoked(customer.customerId, agentId, id, grant);
+					if (!marked) throw notFound('Authority grant');
+					known(progress.grants, { id, grantType, revoked: false }).revoked = !!marked.revokedAt;
+				},
+			})),
+			...bindings.map((binding) => ({
+				...statusEntryOf(binding),
+				markRevoked: async () => {
+					const { id, account } = binding;
+					if (!(await this.store.markBindingRevoked(customer.customerId, agentId, id)))
+						throw notFound('Payment address binding');
+					known(progress.paymentAddresses, { id, account, revoked: false }).revoked = true;
+				},
+			})),
+		];
+		const byList = new Map<string, typeof entries>();
+		for (const entry of entries) {
+			if (!entry.onLedger) await entry.markRevoked();
+			else {
+				const key = `${entry.onLedger.issuerDid} ${entry.onLedger.uri}`;
+				byList.set(key, [...(byList.get(key) ?? []), entry]);
+			}
+		}
+		if (byList.size === 0) return;
+		const setStatus = engineMethod(await this.engineFor(customer), 'setTokenStatus');
+		for (const list of byList.values()) {
+			const onLedger = list.flatMap((entry) => entry.onLedger ?? []);
+			await setStatus(
+				onLedger[0].issuerDid,
+				onLedger[0].uri,
+				onLedger.map(({ index }) => ({ index, status: STATUS_REVOKED })),
+				customer
+			);
+			for (const entry of list) await entry.markRevoked();
 		}
 	}
 
@@ -827,6 +845,10 @@ export class AgentService {
 	 * record is switched over, so a failure at any step leaves the old credential as the only valid one (or, if the
 	 * last step fails, neither valid: it fails closed, and re-granting fixes it).
 	 *
+	 * The switch is refused when the grant was revoked or changed by another request, on this instance or another, since
+	 * it was read here. The replacement is then dropped: nobody has been given it and it is not stored, so there is no
+	 * credential to revoke.
+	 *
 	 * Not possible for grants whose claims Studio did not keep (made before this was built; `acts-for` has none to
 	 * keep) or for KYA-OS delegations (no status list entry, so the old credential cannot be superseded): 409.
 	 */
@@ -901,6 +923,7 @@ export class AgentService {
 				customer
 			);
 			const replaced = await this.store.replaceGrantCredential(customer.customerId, agentId, grantId, {
+				replaces: grant,
 				issuerDid: grant.issuerDid,
 				subjectDid: agent.did,
 				format: 'sd-jwt-vc',
@@ -911,7 +934,13 @@ export class AgentService {
 				expiresAt,
 				credential: { format: 'sd-jwt-vc', value: compact },
 			});
-			if (!replaced) throw notFound('Authority grant');
+			if (!replaced) {
+				const now = await this.store.getGrant(customer.customerId, agentId, grantId);
+				if (!now) throw notFound('Authority grant');
+				throw conflict(
+					now.revokedAt ? 'The grant is revoked' : 'The grant was changed by another request. Try again'
+				);
+			}
 			await this.record(customer, agentId, 'authority-expiry-changed', ctx, {
 				grantId,
 				grantType: grant.grantType,
@@ -1513,24 +1542,32 @@ export class AgentService {
 		throw conflict('No status list index is available; try again');
 	}
 
+	/**
+	 * Revokes the grant's credential on the ledger, then in Studio. If the credential was replaced in between, the
+	 * replacement is revoked as well before the grant counts as revoked. A failure leaves the grant unrevoked in Studio,
+	 * pointing at its current credential, so it can be revoked again.
+	 */
 	private async revokeLoaded(
 		customer: CustomerEntity,
 		grant: AuthorityGrantWithStatus
 	): Promise<AuthorityGrantWithStatus> {
-		if (grant.revokedAt) return grant;
-		if (grant.statusListUri && grant.issuerDid && grant.statusIndex !== null && grant.statusIndex !== undefined) {
-			const engine = await this.engineFor(customer);
-			requireCapabilities(engine, 'setTokenStatus');
-			await engineMethod(engine, 'setTokenStatus')(
-				grant.issuerDid,
-				grant.statusListUri,
-				[{ index: grant.statusIndex, status: 1 }],
-				customer
-			);
+		let current = grant;
+		for (let round = 0; round < MAX_REVOCATION_ROUNDS; round++) {
+			const { onLedger } = statusEntryOf(current);
+			if (onLedger) {
+				await engineMethod(await this.engineFor(customer), 'setTokenStatus')(
+					onLedger.issuerDid,
+					onLedger.uri,
+					[{ index: onLedger.index, status: STATUS_REVOKED }],
+					customer
+				);
+			}
+			const marked = await this.store.markGrantRevoked(customer.customerId, grant.agentId, grant.id, current);
+			if (!marked) throw notFound('Authority grant');
+			if (marked.revokedAt) return marked;
+			current = marked;
 		}
-		const revoked = await this.store.markGrantRevoked(customer.customerId, grant.agentId, grant.id);
-		if (!revoked) throw notFound('Authority grant');
-		return revoked;
+		throw conflict('The grant kept changing while it was being revoked, so it is not revoked. Try again');
 	}
 
 	private async revokeBindingLoaded(

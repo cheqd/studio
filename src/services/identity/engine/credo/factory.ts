@@ -10,7 +10,7 @@ import { CredoConfigurationError } from './errors.js';
 import { createPayerResolver } from './payer.js';
 import type { CredoRuntime } from './ports.js';
 import { TypeOrmCredoEngineStore } from './typeorm-store.js';
-import { TypeOrmStatusListOwnership } from './status-list-ownership.js';
+import { TypeOrmStatusListOwnership, TypeOrmStatusListVersions } from './status-list-ownership.js';
 
 let engine: CredoEngine | undefined;
 let activeRuntime: LazyCredoRuntime | undefined;
@@ -121,5 +121,6 @@ export function createCredoEngine(): CredoEngine {
 		withPayerLock: (address, work, holder) => withPayerLock(sharedPayerLockSource(), address, work, { holder }),
 		resolverUrl: process.env.RESOLVER_URL,
 		statusListOwnership: new TypeOrmStatusListOwnership(dataSource),
+		statusListVersions: new TypeOrmStatusListVersions(dataSource),
 	});
 }

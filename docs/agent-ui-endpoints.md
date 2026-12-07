@@ -139,6 +139,8 @@ replacement credential is returned once, like a new grant.
 - 409: the grant is revoked or expired; the agent is not active; a change to this grant is already in progress; the
   grant is a KYA-OS delegation (it has no status list entry, so the old credential cannot be superseded); or a
   tool-scope or mandate grant made before Studio kept its claims (revoke it and grant again).
+- 409 also when the grant is revoked or changed by another request while this one waits on the ledger. The replacement
+  is then dropped. Revoking a grant, or deleting its agent, during an expiry change revokes the replacement as well.
 - Order of operations is chosen to fail closed: if the ledger revocation of the old entry fails nothing changes in
   Studio; if the final database switch fails after the ledger write, neither credential is valid until the grant is
   made again.
