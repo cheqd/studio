@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import express from 'express';
 import { readFileSync } from 'node:fs';
 import type { Server } from 'node:http';
@@ -7,7 +7,12 @@ import { CustomersAdminController } from '../../../src/controllers/admin/custome
 import { refuseRepeatedQueryParameters } from '../../../src/middleware/repeated-query.js';
 
 let server: Server | undefined;
+const authentication = process.env.ENABLE_AUTHENTICATION;
+beforeEach(() => {
+	process.env.ENABLE_AUTHENTICATION = 'false';
+});
 afterEach(async () => {
+	process.env.ENABLE_AUTHENTICATION = authentication;
 	await new Promise((resolve) => (server ? server.close(resolve) : resolve(undefined)));
 	server = undefined;
 });
