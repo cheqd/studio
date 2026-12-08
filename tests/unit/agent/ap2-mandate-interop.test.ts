@@ -57,8 +57,8 @@ const closed = (amount: unknown = 1999, changes: Record<string, unknown> = {}) =
 	...changes,
 });
 
-async function issue(constraints: unknown[] = [AMOUNT, PAYEES], type = 'payment') {
-	const organisation = await seedOrganisationDid(world, customerA);
+async function issue(constraints: unknown[] = [AMOUNT, PAYEES], type = 'payment', from?: string) {
+	const organisation = from ?? (await seedOrganisationDid(world, customerA));
 	const agent = await service.register(customerA, { name: 'buyer', network: 'testnet', actsForDid: organisation });
 	const issued = await service.grantAuthority(customerA, agent.agentId, {
 		grantType: 'mandate',
@@ -237,7 +237,8 @@ describe('constraints', () => {
 		const window = { type: 'payment.execution_date', not_before: '2027-01-01', not_after: '2027-01-31' };
 		const mandate = await issue([AMOUNT, BUDGET, window]);
 		expect((await pay(mandate, closed(1))).reasons).toEqual(['execution_date_required']);
-		expect((await pay(mandate, closed(1, { execution_date: '2027-02-01' }))).ok).toBe(false);
+		for (const execution_date of ['2027-02-01', '2026-12-31', '', null, 20270115])
+			expect((await pay(mandate, closed(1, { execution_date }))).ok).toBe(false);
 		expect((await pay(mandate, closed(1, { execution_date: '2027-01-15' }))).ok).toBe(true);
 	});
 
@@ -377,8 +378,9 @@ describe('revocation through the mandate’s status list', () => {
 		expect((await pay(third, closed(1000))).ok).toBe(true);
 	});
 
-	it('counts two mandates of one issuer, and the same id from two issuers, apart', async () => {
-		const [one, two] = [await issue(), await issue()];
+	it('counts two mandates of one issuer apart', async () => {
+		const one = await issue();
+		const two = await issue([AMOUNT, PAYEES], 'payment', one.organisation);
 		expect((await pay(one)).ok).toBe(true);
 		expect((await pay(two)).ok).toBe(true);
 	});

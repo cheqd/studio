@@ -29,7 +29,7 @@ import { createTestDatabase, type TestDatabase } from './helpers/credo-database.
  *
  *   npx tsx --import ./tests/integration/hooks/register-credo.mjs --test tests/integration/agent-interop-live.test.ts
  *
- * 11 transactions, 3 of them new DIDs. In December 2026 a run cost about 13,000 testnet CHEQ.
+ * 15 transactions, 3 of them new DIDs. In December 2026 a run cost about 17,400 testnet CHEQ.
  */
 const adminUrl = process.env.CREDO_TEST_DATABASE_URL;
 const payerKey = process.env.CREDO_LIVE_PAYER_PRIVATE_KEY;
@@ -154,6 +154,11 @@ describe('agent credentials on cheqd testnet, read by KYA-OS and AP2 verifiers (
 	describe('T9: KYA-OS delegation', () => {
 		let grantId = '';
 		let jwt = '';
+		const delegate = async (expiresAt = inDays(1)) => {
+			const grant = { grantType: 'delegation', scopes: ['read:invoices'], expiresAt };
+			const issued = await service.grantAuthority(alice, agent.agentId, grant);
+			return { id: issued.grant.id as string, jwt: issued.credential.value as string };
+		};
 
 		it('is accepted by @kya-os/mcp, which resolves the DID and the signed list from the public resolver', async () => {
 			const issued = await service.grantAuthority(alice, agent.agentId, {
@@ -273,6 +278,17 @@ describe('agent credentials on cheqd testnet, read by KYA-OS and AP2 verifiers (
 			assert.deepEqual([inStudio.verified, inStudio.error?.errorCode], [false, 'revoked']);
 		});
 
+		it('is accepted until it expires, and refused after', async () => {
+			const expiresAt = new Date(Date.now() + 60_000).toISOString();
+			const issued = await delegate(expiresAt);
+			assert.equal((await accepted(issued.jwt)).valid, true);
+			const result = await until(
+				() => verify(issued.jwt),
+				(value) => !value.valid
+			);
+			assert.deepEqual([result.code, Date.now() >= Date.parse(expiresAt) - 1000], ['delegation_expired', true]);
+		});
+
 		/**
 		 * Studio's other Bitstring lists, which wrap the credential in an envelope. KYA-OS cannot read them. The toolkit's
 		 * ledger-anchored check can, until the list is first updated: it asks the resolver for the list's metadata, gets
@@ -297,6 +313,7 @@ describe('agent credentials on cheqd testnet, read by KYA-OS and AP2 verifiers (
 						agentDid: agent.did,
 						scopes: ['read:invoices'],
 						issuedAt: new Date(),
+						expiresAt: new Date(inDays(1)),
 						status: { uri, index },
 					})
 				)
@@ -338,6 +355,74 @@ describe('agent credentials on cheqd testnet, read by KYA-OS and AP2 verifiers (
 				);
 				assert.deepEqual([result.valid, result.statusOutcome], [false, 'status_unresolvable']);
 			}
+		});
+
+		it('is still accepted and refused correctly after the issuer’s key is replaced and the list updated again', async () => {
+			// The library keeps the result of a signature check for a minute, so each check here is by a new relying party
+			const check = (value: string) => kyaOsRelyingParty(fetch, resolverUrl).verifier.verifyDelegationJwt(value);
+			const published = async (url: string) => (await (await fetch(url)).json()) as Record<string, any>;
+			const before = await delegate();
+			assert.equal((await accepted(before.jwt)).valid, true);
+			const url = jwtPart(before.jwt, 1).vc.credentialStatus.statusListCredential;
+			const set = (list: Record<string, any>) => {
+				const bits = gunzipSync(Buffer.from(list.credentialSubject.encodedList.slice(1), 'base64url'));
+				return Array.from({ length: 64 }, (_, i) => i).filter((i) => (bits[i >> 3] >> (7 - (i % 8))) & 1);
+			};
+			const revokedBefore = set(await published(url));
+			assert.ok(revokedBefore.length >= 2);
+
+			const { publicKeyHex } = await studio.engine.createKey('Ed25519', alice);
+			const { didDocument } = await studio.engine.resolveDid(organisation, { fresh: true });
+			const key = { fragment: 'key-3', type: 'Ed25519', publicKeyHex };
+			await studio.engine.updateDid(modules.documentWithNewKey(didDocument, key, `${organisation}#key-2`), alice);
+			const signedAgain = await until(
+				() => published(url),
+				(list) => list.proof.verificationMethod === `${organisation}#key-3`
+			);
+			assert.equal(signedAgain.proof.verificationMethod, `${organisation}#key-3`);
+			assert.deepEqual(set(signedAgain), revokedBefore);
+
+			const after = [await delegate(), await delegate(), await delegate()];
+			for (const { jwt: value } of after) {
+				assert.equal(jwtPart(value, 1).vc.credentialStatus.statusListCredential, url);
+				const result = await until(
+					() => check(value),
+					(found) => found.valid
+				);
+				assert.equal(result.valid, true, result.reason);
+			}
+			for (const revoked of after.slice(0, 2)) {
+				await service.revokeAuthority(alice, agent.agentId, revoked.id);
+				const result = await until(
+					() => check(revoked.jwt),
+					(found) => !found.valid
+				);
+				assert.deepEqual([result.code, result.statusOutcome], ['delegation_revoked', 'revoked']);
+			}
+			const codes = [];
+			for (const value of [
+				...after.map((issued) => issued.jwt),
+				tamperJwt(after[2].jwt, (p: any) => p.vc.credentialSubject.delegation.constraints.scopes.push('admin')),
+				before.jwt,
+			])
+				codes.push((await check(value)).code ?? 'accepted');
+			// The last was signed by the key that was replaced, so KYA-OS refuses it although it was never revoked
+			assert.deepEqual(codes, [
+				'delegation_revoked',
+				'delegation_revoked',
+				'accepted',
+				'invalid_proof',
+				'key_not_authorized',
+			]);
+			const entries = after
+				.slice(0, 2)
+				.map(({ jwt: value }) => Number(jwtPart(value, 1).vc.credentialStatus.statusListIndex));
+			assert.deepEqual(set(await published(url)), [...revokedBefore, ...entries]);
+			for (const [index, expected] of [false, false, true].entries()) {
+				const inStudio = await studio.engine.verifyCredential(after[index].jwt, { verifyStatus: true }, alice);
+				assert.equal(inStudio.verified, expected, JSON.stringify(inStudio.error));
+			}
+			console.log(`after the key change: ${codes.join(', ')}`);
 		});
 	});
 
