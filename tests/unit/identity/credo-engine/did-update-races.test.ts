@@ -177,3 +177,15 @@ describe('a DID update after another, answered by a node that is behind', () => 
 		expect(runtime.document(did).alsoKnownAs).toEqual(['https://elsewhere.example']);
 	});
 });
+
+it('a Bitstring list created during a key change is signed with the new key', async () => {
+	const { agentId, did } = await register();
+	const options = { statusPurpose: 'revocation' };
+	const [, created] = await during(
+		() => rotation(one, agentId, '#key-2'),
+		() => two.engine.createUnencryptedBitstringStatusList(did, { name: 'bits' } as never, options, alice)
+	);
+	expect(created.status).toBe('fulfilled');
+	const { jwt } = JSON.parse(runtime.published.at(-1)!.text).bitstringStatusListCredential.proof;
+	expect(JSON.parse(Buffer.from(jwt.split('.')[0], 'base64url').toString()).kid).toBe(`${did}#key-3`);
+});

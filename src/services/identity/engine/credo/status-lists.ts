@@ -381,49 +381,53 @@ export class CredoStatusLists {
 		assertListLengthWithinLimit(entries);
 		await this.assertOwnsList(customerId, did, resource.name);
 
-		const signerDidUrl = this.bitstringSigner(did, await this.signingState(customerId, did));
 		const tenantId = await this.deps.ensureTenant(customerId);
-		// Whole seconds: the JWT carries the date as `nbf`, and a verifier rebuilds the credential from the JWT and
-		// requires it to equal the published one, so a fractional second here fails that check (U-53).
-		const issuanceDate = new Date(Math.floor(this.now().getTime() / 1000) * 1000).toISOString();
-		const ttl = options.ttl as number | undefined;
-		const jwt = await this.deps.runtime.withTenant(tenantId, (session) => {
-			if (!session.statusLists) throw new NotImplementedByEngineError(ENGINE, 'signBitstringProof');
-			return session.statusLists.signBitstringProof({
-				did,
-				signerDidUrl,
-				// as published below: a verifier compares the list with the JWT field by field (U-53)
-				statusPurpose: rawPurpose,
-				ttl,
-				issuanceDate,
-			});
-		});
-		const content = {
-			bitstringStatusListCredential: {
-				'@context': [BITSTRING_CONTEXT_V1],
-				type: ['VerifiableCredential', BITSTRING_TYPE],
-				issuer: { id: did },
-				issuanceDate,
-				credentialSubject: {
-					type: 'BitstringStatusList',
+		const create = async () => {
+			// The key is chosen under the lock a key change also takes, so it cannot be replaced before the list is written
+			const signerDidUrl = this.bitstringSigner(did, await this.signingState(customerId, did));
+			// Whole seconds: the JWT carries the date as `nbf`, and a verifier rebuilds the credential from the JWT and
+			// requires it to equal the published one, so a fractional second here fails that check (U-53).
+			const issuanceDate = new Date(Math.floor(this.now().getTime() / 1000) * 1000).toISOString();
+			const ttl = options.ttl as number | undefined;
+			const jwt = await this.deps.runtime.withTenant(tenantId, (session) => {
+				if (!session.statusLists) throw new NotImplementedByEngineError(ENGINE, 'signBitstringProof');
+				return session.statusLists.signBitstringProof({
+					did,
+					signerDidUrl,
+					// as published below: a verifier compares the list with the JWT field by field (U-53)
 					statusPurpose: rawPurpose,
-					encodedList: encodeBitstring(createBitstring(entries, statusSize)),
-					...(ttl !== undefined ? { ttl } : {}),
+					ttl,
+					issuanceDate,
+				});
+			});
+			const content = {
+				bitstringStatusListCredential: {
+					'@context': [BITSTRING_CONTEXT_V1],
+					type: ['VerifiableCredential', BITSTRING_TYPE],
+					issuer: { id: did },
+					issuanceDate,
+					credentialSubject: {
+						type: 'BitstringStatusList',
+						statusPurpose: rawPurpose,
+						encodedList: encodeBitstring(createBitstring(entries, statusSize)),
+						...(ttl !== undefined ? { ttl } : {}),
+					},
+					proof: { type: 'JwtProof2020', jwt },
 				},
-				proof: { type: 'JwtProof2020', jwt },
-			},
-			metadata: {
-				encrypted: false,
-				encoding: 'base64url',
-				length: entries,
-				statusSize,
-				statusMessages:
-					(options.statusMessages as typeof VERAMO_BITSTRING_MESSAGES | undefined) ??
-					VERAMO_BITSTRING_MESSAGES,
-			},
+				metadata: {
+					encrypted: false,
+					encoding: 'base64url',
+					length: entries,
+					statusSize,
+					statusMessages:
+						(options.statusMessages as typeof VERAMO_BITSTRING_MESSAGES | undefined) ??
+						VERAMO_BITSTRING_MESSAGES,
+				},
+			};
+			const written = await this.write(customerId, did, network, resource, BITSTRING_TYPE, content, 'locked');
+			return { created: true, resource: content, resourceMetadata: written, encrypted: false };
 		};
-		const written = await this.write(customerId, did, network, resource, BITSTRING_TYPE, content);
-		return { created: true, resource: content, resourceMetadata: written, encrypted: false };
+		return this.deps.withPayerLock(await this.payerFor(customerId, network), create, { customerId, network });
 	}
 
 	/** Veramo-compatible and Ed25519 first (the plugin's own validator reads those), else the first usable key. */
@@ -539,8 +543,8 @@ export class CredoStatusLists {
 	}
 
 	/**
-	 * Publishes one version under the payer lock and returns the resolver-shaped metadata of what was written. An update
-	 * gives the version it was built on, and already holds the lock.
+	 * Publishes one version under the payer lock and returns the resolver-shaped metadata of what was written. `under` is
+	 * for a caller that already holds the lock: an update gives the version it was built on.
 	 */
 	private async write(
 		customerId: string,
@@ -549,8 +553,9 @@ export class CredoStatusLists {
 		resource: Pick<EngineResourcePayload, 'name' | 'version' | 'alsoKnownAs'>,
 		resourceType: string,
 		content: unknown,
-		builtOn?: LedgerResourceMetadata
+		under?: 'locked' | LedgerResourceMetadata
 	): Promise<JsonObject> {
+		const builtOn = under === 'locked' ? undefined : under;
 		const id = randomUUID();
 		const version = (resource.version as string | undefined) ?? this.now().toISOString();
 		const tenantId = await this.deps.ensureTenant(customerId);
@@ -567,7 +572,7 @@ export class CredoStatusLists {
 					})
 				)
 			);
-		const result = builtOn
+		const result = under
 			? await publish()
 			: await this.deps.withPayerLock(await this.payerFor(customerId, network), publish, { customerId, network });
 		if (result.state !== 'finished') {
