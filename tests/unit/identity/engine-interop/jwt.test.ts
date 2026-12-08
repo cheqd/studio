@@ -1,5 +1,11 @@
 import { createPrivateKey, sign } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { CheqdLedgerService } from '@credo-ts/cheqd';
+import { JwsService } from '@credo-ts/core';
+import {
+	MAX_CREDENTIALS_LOOKED_AT,
+	MAX_KEY_TRIALS,
+} from '../../../../src/services/identity/engine/credo/jwt-issuer-key.js';
 import {
 	type Did,
 	type Engines,
@@ -276,6 +282,78 @@ describe('a JWT that names no key, from a DID with several', () => {
 		});
 		const refused = await engines.credo.verifyPresentation(await present([credential, changed]), bound);
 		expect(refused).toMatchObject({ verified: false, error: { errorCode: 'credentials[1].signature' } });
+	});
+
+	describe('the work a presentation can cause', () => {
+		const KEYS_PER_DID = 20;
+		let issuer: Did;
+		let holder: Did;
+		let credential: string;
+		let reads: jest.SpiedFunction<CheqdLedgerService['resolve']>;
+		let checks: jest.SpiedFunction<JwsService['verifyJws']>;
+
+		beforeAll(async () => {
+			issuer = await engines.veramoDid(Array.from({ length: KEYS_PER_DID }, () => ED25519));
+			await moveSignerLast(issuer.did);
+			holder = await engines.credoDid([ED25519]);
+			credential = jwtOf(await engines.veramo.issue(payload(issuer.did, holder.did)));
+		});
+		beforeEach(() => {
+			reads = jest.spyOn(CheqdLedgerService.prototype, 'resolve');
+			checks = jest.spyOn(JwsService.prototype, 'verifyJws');
+		});
+		afterEach(() => {
+			reads.mockRestore();
+			checks.mockRestore();
+		});
+
+		const present = async (verifiableCredential: string[]) =>
+			jwtOf(await engines.credo.present({ holder: holder.did, verifiableCredential }, bound));
+		/** Verifies it once, so that Credo has cached what it caches, and then counts. */
+		const measure = async (presentation: string, options: Json = bound) => {
+			await engines.credo.verifyPresentation(presentation, options);
+			reads.mockClear();
+			checks.mockClear();
+			const { verified } = await engines.credo.verifyPresentation(presentation, options);
+			return { verified, reads: reads.mock.calls.length, checks: checks.mock.calls.length };
+		};
+		const copies = (count: number, jwt = credential) => Array.from({ length: count }, () => jwt);
+		const changed = () =>
+			tamperJwt(credential, (body) => {
+				body.vc.credentialSubject.name = 'Mallory';
+			});
+
+		it('reads the issuer once, and tries the key that signed the last credential first', async () => {
+			// The first pass checks the presentation. Then 20 trials find the key, 9 confirm it, and Credo checks all 11
+			expect(await measure(await present(copies(10)))).toEqual({ verified: true, reads: 1, checks: 1 + 29 + 11 });
+		});
+
+		it('stops after a fixed number of trials', async () => {
+			const result = await measure(await present(copies(MAX_CREDENTIALS_LOOKED_AT, changed())));
+			expect(result).toEqual({ verified: false, reads: 1, checks: 1 + MAX_KEY_TRIALS });
+		});
+
+		it('does not look when there are too many, or another credential is refused for another reason', async () => {
+			const none = { verified: false, reads: 0, checks: 1 };
+			expect(await measure(await present(copies(MAX_CREDENTIALS_LOOKED_AT + 1)))).toEqual(none);
+			const expired = jwtOf(
+				await engines.veramo.issue({
+					...payload(issuer.did, holder.did),
+					expirationDate: '2026-01-03T00:00:00.000Z',
+				})
+			);
+			expect(await measure(await present([credential, expired]))).toEqual(none);
+		});
+
+		it('does not look when the holder did not sign the presentation', async () => {
+			const forged = await signAgain(await present(copies(10)), await engines.veramoDid([ED25519]));
+			expect(await measure(forged)).toEqual({ verified: false, reads: 0, checks: 1 });
+			expect(await measure(await present(copies(10)), { challenge: 'challenge-2' })).toEqual({
+				verified: false,
+				reads: 0,
+				checks: 0,
+			});
+		});
 	});
 
 	it('Credo names its key, so the other direction works', async () => {

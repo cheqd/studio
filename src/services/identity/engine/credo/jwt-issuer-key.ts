@@ -4,6 +4,7 @@ import {
 	DidsApi,
 	getPublicJwkFromVerificationMethod,
 	JwsService,
+	type Kms,
 	type VerificationMethod,
 	type W3cJwtVerifiableCredential,
 } from '@credo-ts/core';
@@ -17,8 +18,12 @@ import {
  * original bytes, that the issuer controls the key, the issuer, and the dates.
  */
 
-/** Most keys tried for one credential: a DID document can list any number, and anyone can write one. */
+/** Most keys of one DID tried: a DID document can list any number, and anyone can write one. */
 export const MAX_ISSUER_KEYS_TRIED = 20;
+/** Most signatures checked to find keys in one request, whatever the number of credentials. */
+export const MAX_KEY_TRIALS = 100;
+/** Most credentials of one presentation whose key is looked for. */
+export const MAX_CREDENTIALS_LOOKED_AT = 50;
 
 interface JwtValidation {
 	isValid: boolean;
@@ -29,59 +34,87 @@ interface JwtValidation {
 export const hasNoIssuerKey = ({ isValid, validations }: JwtValidation): boolean =>
 	!isValid && validations?.dataModel?.isValid === true && validations.signature === undefined;
 
-export interface IssuerKey {
-	/** The issuer's document with its authentication keys as assertion keys, when those have to stand in for them. */
-	standIn?: DidDocument;
-}
-
 /**
- * Looks for the issuer key of a credential in the issuer's current DID document. Undefined when there is nothing that
- * Credo has not considered.
- *
- * When the JWT names no key, the issuer's own assertion keys of the type its `alg` needs are tried, and no others. The
- * one that signed is named in the parsed header of `credential`.
+ * Looks for the issuer keys of the credentials in one request. Each issuer's document is read once, and the number of
+ * signatures checked is limited, so that repeating a credential does not multiply the work.
  */
-export async function findIssuerKey(
-	context: AgentContext,
-	credential: W3cJwtVerifiableCredential
-): Promise<IssuerKey | undefined> {
-	const { header, payload, serializedJwt } = credential.jwt;
-	const issuer = payload.iss;
-	if (!issuer) return undefined;
+export class IssuerKeyFinder {
+	/** Documents with their authentication keys as assertion keys, for issuers where those have to stand in. */
+	readonly standIns: DidDocument[] = [];
+	private readonly issuers = new Map<string, Promise<Issuer | undefined>>();
+	private trialsLeft = MAX_KEY_TRIALS;
 
-	// Read afresh: a cached document may still list a key that has been replaced
-	const { didDocument, didDocumentMetadata } = await context
-		.resolve(DidsApi)
-		.resolve(issuer, { useCache: false, useLocalCreatedDidRecord: false });
-	if (didDocument?.id !== issuer) return undefined;
-	if (!didDocument.assertionMethod?.length) {
-		if (didDocumentMetadata.deactivated || !authenticationMayStandIn(didDocument)) return undefined;
-		return { standIn: new DidDocument({ ...didDocument, assertionMethod: didDocument.authentication }) };
-	}
-	if (header.kid !== undefined) return undefined;
+	constructor(private readonly context: AgentContext) {}
 
-	const keys = didDocument
-		.findVerificationMethodsByPurpose(['assertionMethod'])
-		.filter(({ controller }) => controller === issuer)
-		.map((method) => ({ method, jwk: publicJwkOf(method) }))
-		.filter(({ jwk }) => jwk?.supportedSignatureAlgorithms.some((alg) => alg === header.alg));
-	if (keys.length === 0 || keys.length > MAX_ISSUER_KEYS_TRIED) return undefined;
+	/**
+	 * Whether the issuer's current DID document offers a key that Credo has not considered.
+	 *
+	 * When the JWT names no key, the issuer's own assertion keys of the type its `alg` needs are tried, and no others.
+	 * The one that signed is named in the parsed header of `credential`.
+	 */
+	async find(credential: W3cJwtVerifiableCredential): Promise<boolean> {
+		const { header, payload, serializedJwt } = credential.jwt;
+		if (!payload.iss) return false;
+		let reading = this.issuers.get(payload.iss);
+		if (!reading) {
+			reading = this.read(payload.iss);
+			this.issuers.set(payload.iss, reading);
+		}
+		const issuer = await reading;
+		if (!issuer) return false;
+		if (issuer.standsIn) return true;
+		if (header.kid !== undefined) return false;
 
-	// When none of them signed it, the first is named, so that Credo reports an invalid signature
-	let signer = keys[0].method;
-	for (const { method, jwk } of keys) {
-		if (!jwk) continue;
-		const { isValid } = await context.resolve(JwsService).verifyJws(context, {
-			jws: serializedJwt,
-			jwsSigner: { method: 'did', didUrl: method.id, jwk },
-		});
-		if (isValid) {
-			signer = method;
+		const keys = issuer.keys.filter(({ jwk }) =>
+			jwk.supportedSignatureAlgorithms.some((alg) => alg === header.alg)
+		);
+		if (keys.length === 0 || keys.length > MAX_ISSUER_KEYS_TRIED) return false;
+
+		// When none of them signed it, the first is named, so that Credo reports an invalid signature
+		let signer = keys[0];
+		for (const key of keys) {
+			if (this.trialsLeft-- <= 0) return false;
+			const { isValid } = await this.context.resolve(JwsService).verifyJws(this.context, {
+				jws: serializedJwt,
+				jwsSigner: { method: 'did', didUrl: key.id, jwk: key.jwk },
+			});
+			if (!isValid) continue;
+			signer = key;
+			// An issuer usually signs with one key, so it is the first to try on the next credential
+			issuer.keys = [key, ...issuer.keys.filter((other) => other !== key)];
 			break;
 		}
+		Object.assign(credential.jwt, { header: { ...header, kid: signer.id } });
+		return true;
 	}
-	Object.assign(credential.jwt, { header: { ...header, kid: signer.id } });
-	return {};
+
+	private async read(did: string): Promise<Issuer | undefined> {
+		// Read afresh: a cached document may still list a key that has been replaced
+		const { didDocument, didDocumentMetadata } = await this.context
+			.resolve(DidsApi)
+			.resolve(did, { useCache: false, useLocalCreatedDidRecord: false });
+		if (didDocument?.id !== did) return undefined;
+		if (!didDocument.assertionMethod?.length) {
+			if (didDocumentMetadata.deactivated || !authenticationMayStandIn(didDocument)) return undefined;
+			this.standIns.push(new DidDocument({ ...didDocument, assertionMethod: didDocument.authentication }));
+			return { standsIn: true, keys: [] };
+		}
+		const keys = didDocument
+			.findVerificationMethodsByPurpose(['assertionMethod'])
+			.filter(({ controller }) => controller === did)
+			.flatMap((method) => {
+				const jwk = publicJwkOf(method);
+				return jwk ? [{ id: method.id, jwk }] : [];
+			});
+		return { standsIn: false, keys };
+	}
+}
+
+interface Issuer {
+	/** Its authentication keys stand in for assertion keys (see `standIns`). */
+	standsIn: boolean;
+	/** Its assertion keys. */
+	keys: { id: string; jwk: Kms.PublicJwk }[];
 }
 
 /**

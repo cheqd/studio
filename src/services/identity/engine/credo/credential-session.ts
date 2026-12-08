@@ -17,7 +17,7 @@ import {
 import type { JsonObject } from '../types.js';
 import type { CredentialSession, CredoVerification, CredoVerificationCheck } from './credential-ports.js';
 import { CredoUndefinedTermsError } from './errors.js';
-import { findIssuerKey, hasNoIssuerKey, withStandIns } from './jwt-issuer-key.js';
+import { hasNoIssuerKey, IssuerKeyFinder, MAX_CREDENTIALS_LOOKED_AT, withStandIns } from './jwt-issuer-key.js';
 
 /**
  * The Credo side of credentials, presentations and signing: the one place these operations touch Credo's API. It is
@@ -147,6 +147,20 @@ function jwtPresentation(compact: string, challenge: string | undefined): string
 	return jwt.payload.additionalClaims.nonce === undefined ? new W3cJwtVerifiablePresentation({ jwt }) : compact;
 }
 
+/**
+ * Whether finding keys could make a refused JWT presentation valid: the holder signed it, some of its credentials lack
+ * only an issuer key, not too many of them, and nothing is wrong with the others.
+ */
+function worthLookingForKeys(validations: {
+	presentationSignature?: { isValid: boolean };
+	holderIsSigner?: { isValid: boolean };
+	credentials?: Parameters<typeof hasNoIssuerKey>[0][];
+}): boolean {
+	if (!validations?.presentationSignature?.isValid || !validations.holderIsSigner?.isValid) return false;
+	const refused = [validations.credentials ?? []].flat().filter(({ isValid }) => !isValid);
+	return refused.length > 0 && refused.length <= MAX_CREDENTIALS_LOOKED_AT && refused.every(hasNoIssuerKey);
+}
+
 export function credentialSession(agent: TenantAgent): CredentialSession {
 	return {
 		async sign({ keyId, alg, data }) {
@@ -191,14 +205,13 @@ export function credentialSession(agent: TenantAgent): CredentialSession {
 				if (!hasNoIssuerKey(result)) return toVerification(result);
 
 				const parsed = W3cJwtVerifiableCredential.fromSerializedJwt(credential);
-				const key = await findIssuerKey(agent.context, parsed);
-				if (!key) return toVerification(result);
-				const standIns = key.standIn ? [key.standIn] : [];
-				const context = withStandIns(agent.context, standIns);
+				const finder = new IssuerKeyFinder(agent.context);
+				if (!(await finder.find(parsed))) return toVerification(result);
+				const context = withStandIns(agent.context, finder.standIns);
 				const second = await context
 					.resolve(W3cCredentialService)
 					.verifyCredential(context, { credential: parsed, verifyCredentialStatus: false });
-				return toVerification(second, standIns);
+				return toVerification(second, finder.standIns);
 			} catch (error) {
 				return { isValid: false, checks: [], error: message(error) };
 			}
@@ -222,26 +235,24 @@ export function credentialSession(agent: TenantAgent): CredentialSession {
 					presentation: jwtPresentation(presentation, challenge),
 					...options,
 				});
-				const credentialResults = [result.validations?.credentials ?? []].flat();
-				if (!credentialResults.some(hasNoIssuerKey)) return toVerification(result);
+				if (!worthLookingForKeys(result.validations)) return toVerification(result);
 
 				// Only the credentials are looked at again: the presentation's own key is for Credo to find
 				const parsed = new W3cJwtVerifiablePresentation({ jwt: Jwt.fromSerializedJwt(presentation) });
-				const standIns: DidDocument[] = [];
-				let found = false;
+				const credentialResults = [result.validations.credentials].flat();
+				const finder = new IssuerKeyFinder(agent.context);
 				for (const [index, credential] of [parsed.verifiableCredential].flat().entries()) {
-					if (!(credential instanceof W3cJwtVerifiableCredential)) continue;
 					if (!hasNoIssuerKey(credentialResults[index])) continue;
-					const key = await findIssuerKey(agent.context, credential);
-					if (key) found = true;
-					if (key?.standIn) standIns.push(key.standIn);
+					// One credential without a key fails the presentation, so the rest need no looking at
+					if (!(credential instanceof W3cJwtVerifiableCredential) || !(await finder.find(credential))) {
+						return toVerification(result);
+					}
 				}
-				if (!found) return toVerification(result);
-				const context = withStandIns(agent.context, standIns);
+				const context = withStandIns(agent.context, finder.standIns);
 				const second = await context
 					.resolve(W3cCredentialService)
 					.verifyPresentation(context, { presentation: parsed, ...options } as never);
-				return toVerification(second, standIns);
+				return toVerification(second, finder.standIns);
 			} catch (error) {
 				return { isValid: false, checks: [], error: message(error) };
 			}
