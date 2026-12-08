@@ -1,6 +1,7 @@
 import { payerNotOnChain } from '../../helpers/ledger-errors.js';
 import { LedgerUnavailableError, withPayerLock } from '../identity/ledger-lock.js';
 import type { LockDataSource } from '../identity/ledger-lock.js';
+import type { LockHolder } from '../identity/lock-admission.js';
 import { StatusListsNotSignedError } from '../identity/engine/errors.js';
 import { sanitiseEventDetail } from './agent-event-detail.js';
 import { v4 as uuidv4 } from 'uuid';
@@ -126,7 +127,7 @@ export interface AgentServiceOptions {
 	 * Runs `work` while no other instance runs work under the same key. Ledger writes run inside it, so it must not hold a
 	 * connection of the main pool. Defaults to a queue in this process.
 	 */
-	withLock?: <T>(key: string, work: () => Promise<T>) => Promise<T>;
+	withLock?: <T>(key: string, work: () => Promise<T>, holder: LockHolder) => Promise<T>;
 	now?: () => Date;
 	newId?: () => string;
 	/** Number of entries in a status list this service creates. */
@@ -1476,9 +1477,16 @@ export class AgentService {
 	private async oneStatusChangeAtATime<T>(customer: CustomerEntity, did: string, work: () => Promise<T>): Promise<T> {
 		let started = false;
 		try {
-			return await this.withLock(`agent-status:${customer.customerId}:${did.split(':')[2]}`, () => {
+			const { customerId } = customer;
+			const network = did.split(':')[2];
+			const run = () => {
 				started = true;
 				return work();
+			};
+			return await this.withLock(`agent-status:${customerId}:${network}`, run, {
+				customerId,
+				network,
+				aroundWrites: true,
 			});
 		} catch (error) {
 			if (started || !(error instanceof LedgerUnavailableError)) throw error;

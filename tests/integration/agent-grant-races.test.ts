@@ -80,7 +80,7 @@ describe('overlapping changes to one grant (Postgres)', { skip }, () => {
 			new AgentService({
 				store: new TypeormAgentStore(),
 				engineFor: async () => new Engine(world, customer.customerId, lock) as never,
-				withLock: (key, work) => lock(locks, key, work),
+				withLock: (key, work, holder) => lock(locks, key, work, { holder }),
 				removalWaitMs: () => 10_000,
 			});
 		const services: RaceSetup['services'] = [service(withPayerLock), service(otherLock)];

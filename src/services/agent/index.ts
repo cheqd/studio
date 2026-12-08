@@ -46,9 +46,7 @@ export async function agentServices(): Promise<AgentServices> {
 				store,
 				engineFor: routedEngine,
 				issuerEngine: recordedDidEngine,
-				// The lock pool: not the main one, and with no ledger holder so it does not count against the customer's share
-				// of it, which the ledger writes inside need
-				withLock: (key, work) => withPayerLock(sharedPayerLockSource(), key, work),
+				withLock: (key, work, holder) => withPayerLock(sharedPayerLockSource(), key, work, { holder }),
 			}),
 		};
 	}
