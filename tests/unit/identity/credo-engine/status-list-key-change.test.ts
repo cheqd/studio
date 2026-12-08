@@ -268,6 +268,26 @@ describe('Token Status Lists of a DID whose key changes', () => {
 		expect(await engine.getTokenStatus(uri, 0)).toEqual({ status: 0, verified: true });
 	});
 
+	it('are signed by a linked key when the DID lists another held key for assertion only', async () => {
+		const { did, uri } = await agentWithList();
+		const key = await engine.createKey('Secp256r1', alice);
+		const document = documentWithNewKey(clone(runtime.documents.get(did)!), {
+			fragment: 'extra',
+			type: 'P-256',
+			publicKeyHex: key.publicKeyHex,
+		});
+		document.authentication = [`${did}#key-1`, `${did}#key-2`];
+		document.assertionMethod = [`${did}#extra`, `${did}#key-1`];
+		await engine.updateDid(document, alice);
+		await engine.setTokenStatus(did, uri, [{ index: 2, status: 1 }], alice);
+		expect(await engine.getTokenStatus(uri, 2)).toEqual({ status: 1, verified: true });
+		const created = await engine.createTokenStatusList(did, { name: 'second' }, alice);
+		expect(await engine.getTokenStatus(created.uri, 0)).toEqual({ status: 0, verified: true });
+		const bits = { statusPurpose: 'revocation' };
+		const list = await engine.createUnencryptedBitstringStatusList(did, { name: 'b' } as never, bits, alice);
+		expect(list.created).toBe(true);
+	});
+
 	it('are not signed with the old key when the node that answers still has the old document', async () => {
 		const { agent, did, uri } = await agentWithList();
 		const old = clone(runtime.documents.get(did)!);

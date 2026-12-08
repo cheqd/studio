@@ -424,7 +424,8 @@ export class CredoStatusLists {
 
 	/**
 	 * The keys that can sign for the DID now: listed for assertion or authentication, and held by the customer in Studio.
-	 * A DID can list a key of the customer's own ahead of Studio's, and Studio cannot sign with that one.
+	 * A DID can list a key of the customer's own ahead of Studio's, and Studio cannot sign with that one. Nor can Credo sign
+	 * with a held key that the record does not link to its method, such as one added for assertion only.
 	 *
 	 * A key must be listed both on the ledger and in Studio's own record of the DID. Just after a key change the node that
 	 * answers can still serve the old document, and the record alone does not show a change made outside Studio. The
@@ -438,6 +439,12 @@ export class CredoStatusLists {
 		});
 		if (!recorded) throw new CredoOwnershipError(did);
 		const inRecord = new Map(listedMethods(recorded.didDocument).map((m) => [m.id, publicKeyHexOf(m)]));
+		const linked = new Map(
+			recorded.keys.map(({ didDocumentRelativeKeyId: id, kmsKeyId }) => [
+				id.startsWith('#') ? `${did}${id}` : id,
+				kmsKeyId,
+			])
+		);
 
 		for (let attempt = 1; ; attempt++) {
 			const { didDocument } = await this.deps.runtime.resolveDid(did, { fresh: true });
@@ -446,7 +453,8 @@ export class CredoStatusLists {
 			for (const method of listedMethods(didDocument)) {
 				const publicKeyHex = publicKeyHexOf(method);
 				if (!publicKeyHex || inRecord.get(method.id) !== publicKeyHex) continue;
-				if (await this.deps.store.findOwnedKey(customerId, { publicKeyHex })) methods.push(method);
+				const held = await this.deps.store.findOwnedKey(customerId, { publicKeyHex });
+				if (held && linked.get(method.id) === held.kid) methods.push(method);
 			}
 			const same = sameKeys(didDocument, recorded.didDocument);
 			if (same || (methods.length > 0 && !settled)) {
