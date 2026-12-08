@@ -174,6 +174,8 @@ What a relying party using `@kya-os/mcp` (checked with 1.23.0) has to configure:
   (`@kya-os/mcp/card`). The library's `CheqdStatusListResolver` reads StatusList2021 lists only and refuses these;
 - its own check of who is calling. `holderBinding` covers did:key subjects only, so for a did:cheqd agent the library
   accepts the credential from anyone who holds it. `tests/unit/agent/kya-os-delegation.test.ts` shows the check.
+  It needs a proof signed with the agent's did:cheqd key. Studio keeps that key and has no route that signs a KYA-OS
+  request proof, so the owner would first have to export it (`/did/export/{did}`) and give it to the agent.
 
 The toolkit's ledger-anchored check (`createLedgerAnchoredStatusListResolver`) does not read these lists: it expects the
 envelope `/credential-status` writes. At 1f59549 it also refuses any list that has been updated once, so it cannot stand
