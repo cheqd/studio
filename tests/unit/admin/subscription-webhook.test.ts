@@ -3,6 +3,7 @@ import type Stripe from 'stripe';
 
 process.env.LOGTO_TESTNET_ROLE_ID = 'testnet-role';
 process.env.LOGTO_MAINNET_ROLE_ID = 'mainnet-role';
+process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test';
 
 jest.unstable_mockModule('../../../src/database/connection/connection.js', () => ({
 	// Not Postgres: the lock then uses its in-process queue, which is what orders events within one instance
@@ -12,6 +13,7 @@ jest.unstable_mockModule('../../../src/database/connection/connection.js', () =>
 const { WebhookController } = await import('../../../src/controllers/admin/webhook.js');
 const { SubscriptionService } = await import('../../../src/services/admin/subscription.js');
 const { CustomerService } = await import('../../../src/services/api/customer.js');
+const { DeletedAccountRecordService } = await import('../../../src/services/api/deleted-account-record.js');
 const { UserService } = await import('../../../src/services/api/user.js');
 const { LogToHelper } = await import('../../../src/middleware/auth/logto-helper.js');
 const { eventTracker } = await import('../../../src/services/track/tracker.js');
@@ -32,6 +34,8 @@ let inStripe: Stripe.Subscription;
 let linked: Customer | null;
 let owner: Customer | null;
 let running: unknown;
+/** The Stripe customers of deleted accounts. */
+let deleted: string[];
 /** The plan whose roles the user has: the last one assigned, or null once they were removed. */
 let roles: string | null;
 const saveCustomer = jest.fn(async (_update: unknown) => undefined);
@@ -46,6 +50,7 @@ beforeEach(() => {
 	linked = { customerId: 'c-1', paymentProviderId: 'cus_1' };
 	owner = null;
 	running = null;
+	deleted = [];
 	roles = 'basic';
 	saveCustomer.mockClear();
 	jest.spyOn(eventTracker, 'notify').mockResolvedValue(undefined as never);
@@ -56,6 +61,10 @@ beforeEach(() => {
 	jest.spyOn(SubscriptionService.instance, 'findCurrent').mockImplementation(async () => running as never);
 	jest.spyOn(CustomerService.instance, 'findbyPaymentProviderId').mockImplementation(async () => linked as never);
 	jest.spyOn(CustomerService.instance, 'update').mockImplementation(saveCustomer as never);
+	DeletedAccountRecordService.instance.repository = {
+		findOneBy: async ({ stripeCustomerId }: { stripeCustomerId: string }) =>
+			deleted.includes(stripeCustomerId) ? { stripeCustomerId } : null,
+	} as never;
 	UserService.instance.userRepository = { findOne: async () => ({ logToId: 'u-1' }) } as never;
 	jest.spyOn(LogToHelper.prototype, 'setup').mockResolvedValue({ status: 200, error: '', data: {} } as never);
 	jest.spyOn(LogToHelper.prototype, 'assignCustomerPlanRoles').mockImplementation((async (
@@ -132,5 +141,58 @@ describe('cancelling one of two subscriptions', () => {
 		running = { subscriptionId: 'sub_2' };
 		await cancel(subscription('basic', 'canceled'));
 		expect(roles).toBe('basic');
+	});
+});
+
+describe('the cancellation of a subscription Studio has no record of', () => {
+	const missing = 'Subscription with id sub_1 not found';
+	/** The event as Stripe delivers it, and the status Studio answers. */
+	const deliver = async (type: string) => {
+		const event = { type, data: { object: subscription('build', 'canceled') } };
+		const response = {
+			locals: { stripe: { ...stripe, webhooks: { constructEvent: () => event } } },
+			status: jest.fn().mockReturnThis(),
+			send: jest.fn().mockReturnThis(),
+			json: jest.fn().mockReturnThis(),
+		};
+		const request = { body: event, headers: { 'stripe-signature': 'signed' } };
+		await WebhookController.instance.handleWebhook(request as never, response as never);
+		return response.status.mock.calls[0][0];
+	};
+	const notices = () => JSON.stringify(jest.mocked(eventTracker.notify).mock.calls);
+
+	beforeEach(() => {
+		linked = null;
+		inStripe = subscription('build', 'canceled');
+		jest.mocked(SubscriptionService.instance.update).mockRejectedValue(new Error(missing));
+	});
+	it.each(['customer.subscription.deleted', 'customer.subscription.updated'])(
+		'%s is acknowledged and logged when its account was deleted',
+		async (type) => {
+			deleted = ['cus_1'];
+			expect(await deliver(type)).toBe(200);
+			expect(notices()).toContain('its account was deleted');
+			expect(roles).toBe('basic');
+		}
+	);
+
+	it('fails, so that Stripe sends it again, when the records may only be late', async () => {
+		deleted = ['cus_2'];
+		expect(await deliver('customer.subscription.deleted')).toBe(500);
+		expect(notices()).toContain(missing);
+	});
+
+	it('fails when Studio has the Stripe customer, whatever was deleted before', async () => {
+		deleted = ['cus_1'];
+		linked = { customerId: 'c-3', paymentProviderId: 'cus_1' };
+		expect(await deliver('customer.subscription.deleted')).toBe(500);
+	});
+
+	it('is handled as usual when Studio still has the subscription', async () => {
+		deleted = ['cus_1'];
+		owner = { customerId: 'c-1' };
+		jest.mocked(SubscriptionService.instance.update).mockResolvedValue({} as never);
+		expect(await deliver('customer.subscription.deleted')).toBe(200);
+		expect(roles).toBeNull();
 	});
 });
