@@ -52,6 +52,11 @@ export class UserService {
 		});
 	}
 
+	/** Whether any user belongs to the customer. Unlike `isExist`, a failed query throws rather than answering no. */
+	public async existsForCustomer(customerId: string): Promise<boolean> {
+		return (await this.userRepository.countBy({ customer: { customerId } })) > 0;
+	}
+
 	public async isExist(where: Record<string, unknown>) {
 		try {
 			return (await this.userRepository.findOne({ where })) ? true : false;

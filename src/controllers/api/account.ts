@@ -276,6 +276,25 @@ export class AccountController {
 		}
 
 		try {
+			// A customer without a user is a sign-up that was interrupted, and this one completes it. One that has a user
+			// is somebody's account: a new sign-in never joins it, even with the same email.
+			if (
+				!userEntity &&
+				customerEntity &&
+				(await UserService.instance.existsForCustomer(customerEntity.customerId))
+			) {
+				await eventTracker.notify({
+					message: EventTracker.compileBasicNotification(
+						`Sign-up of user ${logToUserId} stopped: customer ${customerEntity.customerId} has the same email and already has a user`
+					),
+					severity: 'error',
+				});
+				return response.status(StatusCodes.CONFLICT).json({
+					error: 'An account with this email already exists. Please contact support.',
+					code: 'account_exists',
+				} satisfies UnsuccessfulResponseBody);
+			}
+
 			if (!userEntity) {
 				// 2. If no - create customer first
 				// Cause for now we assume only 1-1 connection between user and customer

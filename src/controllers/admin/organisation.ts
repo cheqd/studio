@@ -49,7 +49,7 @@ export class OrganisationController {
 	 * /admin/organisation/update:
 	 *   post:
 	 *     summary: Update an organisation
-	 *     description: Update an organisation
+	 *     description: Update the name or description of an organisation. The email is the address the account signed up with and cannot be changed here.
 	 *     tags: [Organisation]
 	 *     requestBody:
 	 *       required: true
@@ -87,11 +87,17 @@ export class OrganisationController {
 	@validate
 	async update(request: Request, response: Response) {
 		const { name, email, description } = request.body;
+		// Sign-up finds an account by its email, so it has to stay the address the sign-in provider verified
+		if (email && email !== response.locals.customer.email) {
+			return response.status(StatusCodes.BAD_REQUEST).json({
+				error: 'The email of an organisation cannot be changed. Contact support if it needs to be.',
+				code: 'email_not_changeable',
+			} satisfies AdminOrganisationUpdateUnsuccessfulResponseBody);
+		}
 		try {
 			const customer = await CustomerService.instance.update({
 				customerId: response.locals.customer.customerId,
 				name,
-				email,
 				description,
 			});
 

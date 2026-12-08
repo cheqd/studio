@@ -2304,7 +2304,7 @@
     "/admin/organisation/update": {
       "post": {
         "summary": "Update an organisation",
-        "description": "Update an organisation",
+        "description": "Update the name or description of an organisation. The email is the address the account signed up with and cannot be changed here.",
         "tags": [
           "Organisation"
         ],
