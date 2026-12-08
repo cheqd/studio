@@ -46,6 +46,8 @@ export interface CredoVerification {
 	error?: string;
 	/** JSON-LD terms no `@context` defines: their values are not covered by the signature */
 	undefinedTerms?: string[];
+	/** Issuers whose DID document lists no assertion key, so that their authentication keys were used */
+	issuersWithoutAssertionKey?: string[];
 	/** The verification method that signed, when Credo could tell (JWT with a DID URL `kid`) */
 	signer?: JsonObject;
 }

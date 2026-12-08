@@ -120,6 +120,7 @@ const { CheqdW3CVerifiablePresentation } = await import('../../../../src/service
 
 export class Ledger {
 	private readonly documents = new Map<string, Json>();
+	readonly deactivated = new Set<string>();
 	private readonly resources = new Map<string, LedgerResource[]>(); // by collection id, oldest first
 
 	async putDocument(document: Json) {
@@ -233,7 +234,10 @@ Object.assign(CheqdLedgerService.prototype, {
 		return { code: 0, transactionHash: 'in-memory' };
 	},
 	async resolve(did: string) {
-		return { didDocument: await ledger.document(did), didDocumentMetadata: {} };
+		return {
+			didDocument: await ledger.document(did),
+			didDocumentMetadata: { deactivated: ledger.deactivated.has(did) },
+		};
 	},
 	async resolveCollectionResources(did: string) {
 		return { resources: ledger.all(did).map(({ metadata }) => metadata) };

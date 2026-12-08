@@ -286,23 +286,105 @@ describe('a JWT that names no key, from a DID with several', () => {
 	});
 });
 
-describe('where the engines disagree on JWTs today', () => {
-	it('a DID document without assertionMethod: its credentials verify in Veramo and are refused by Credo', async () => {
+describe('a JWT from a DID whose document has no assertionMethod', () => {
+	const KEY_2018: KeySpec = { type: 'Ed25519VerificationKey2018' };
+	const withoutAssertion = (keys: KeySpec[] = [KEY_2018], change: (document: Json) => void = () => undefined) =>
+		engines.veramoDid(keys, (document) => {
+			delete document.assertionMethod;
+			change(document);
+		});
+	const refusal = /^No verification methods found for signer/;
+
+	it('verifies in Credo with its authentication key and a warning; a changed claim is refused', async () => {
 		// Studio wrote such documents before it filled in assertionMethod. This one is on mainnet.
 		const onMainnet = fixture('mainnet-did-without-assertion-method.json');
 		expect(onMainnet.authentication).toHaveLength(1);
 		expect(onMainnet.assertionMethod).toBeUndefined();
+		expect(onMainnet.controller).toEqual([onMainnet.id]);
 
+		const { did } = await withoutAssertion();
+		const credential = await engines.veramo.issue(payload(did, did));
+		expect(await engines.veramo.verify(credential)).toMatchObject({ verified: true });
+		expect(await engines.credo.verify(credential)).toMatchObject({
+			verified: true,
+			issuer: did,
+			warnings: [expect.stringContaining(`${did} has no assertionMethod`)],
+		});
+
+		const changed = tamperJwt(jwtOf(credential), (body) => {
+			body.vc.credentialSubject.name = 'Mallory';
+		});
+		expect(reasonOf(await engines.credo.verify(changed))).toContain('Invalid JWS signature');
+		const expired = await engines.veramo.issue({
+			...payload(did, did),
+			expirationDate: '2026-01-03T00:00:00.000Z',
+		});
+		expect(reasonOf(await engines.credo.verify(expired))).toMatch(/expired/i);
+	});
+
+	it('verifies inside a presentation', async () => {
+		const { did: issuer } = await withoutAssertion();
+		const holder = await engines.credoDid([ED25519]);
+		const credential = await engines.veramo.issue(payload(issuer, holder.did));
+		const presentation = await engines.credo.present(
+			{ holder: holder.did, verifiableCredential: [credential] },
+			bound
+		);
+		expect(await engines.credo.verifyPresentation(presentation, bound)).toMatchObject({
+			verified: true,
+			warnings: [expect.stringContaining(`${issuer} has no assertionMethod`)],
+		});
+		expect((await engines.credo.verifyPresentation(presentation, { challenge: 'challenge-2' })).verified).toBe(
+			false
+		);
+	});
+
+	it("is refused when a key that is not an authentication key, or is another DID's, signed it", async () => {
+		const { did } = await withoutAssertion([KEY_2018, KEY_2018], (document) => {
+			document.authentication = [document.authentication[1]];
+		});
+		// Veramo signs with the first key, which is now in the document for no purpose
+		const credential = jwtOf(await engines.veramo.issue(payload(did, did)));
+		expect(reasonOf(await engines.credo.verify(credential))).toContain('Invalid JWS signature');
+
+		const other = await withoutAssertion();
+		const forged = await signAgain(jwtOf(await engines.veramo.issue(payload(did, did))), other);
+		expect(reasonOf(await engines.credo.verify(forged))).toContain('Invalid JWS signature');
+	});
+
+	it('is refused when another DID controls the issuer, so that its own keys cannot update it', async () => {
+		const controller = await engines.veramoDid([ED25519]);
+		for (const controllers of [[controller.did], undefined]) {
+			const { did } = await withoutAssertion([KEY_2018], (document) => {
+				document.controller = controllers ?? [document.id, controller.did];
+			});
+			const credential = await engines.veramo.issue(payload(did, did));
+			expect(reasonOf(await engines.credo.verify(credential))).toMatch(refusal);
+		}
+	});
+
+	it('is refused when the issuer is deactivated', async () => {
+		const { did } = await withoutAssertion();
+		const credential = await engines.veramo.issue(payload(did, did));
+		ledger.deactivated.add(did);
+		expect(reasonOf(await engines.credo.verify(credential))).toMatch(refusal);
+	});
+
+	it('is refused when the document has an assertion key, and another key signed', async () => {
+		const { did } = await engines.veramoDid([ED25519, ED25519], (document) => {
+			document.assertionMethod = [document.assertionMethod[1]];
+		});
+		const credential = await engines.veramo.issue(payload(did, did));
+		expect(await engines.veramo.verify(credential)).toMatchObject({ verified: true });
+		expect(reasonOf(await engines.credo.verify(credential))).toContain('Invalid JWS signature');
+	});
+});
+
+describe('where the engines disagree on JWTs today', () => {
+	it('a DID document without assertionMethod cannot issue once it is imported into an account on Credo', async () => {
 		const did = await engines.veramoDid([{ type: 'Ed25519VerificationKey2018' }], (document) => {
 			delete document.assertionMethod;
 		});
-		const credential = await engines.veramo.issue(payload(did.did, did.did));
-		expect(await engines.veramo.verify(credential)).toMatchObject({ verified: true });
-		const inCredo = await engines.credo.verify(credential);
-		expect(inCredo.verified).toBe(false);
-		expect(inCredo.error.message).toMatch(/^No verification methods found for signer/);
-
-		// Nor can such a DID issue once it is imported into an account on Credo
 		await engines.importIntoCredo(did);
 		await expect(engines.credo.issue(payload(did.did, did.did))).rejects.toThrow(/has no assertion key/);
 	});

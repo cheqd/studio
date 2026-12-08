@@ -345,6 +345,11 @@ export class CredoCredentials {
 				`These terms are not defined by any @context, so their values are not covered by the signature: ${outcome.undefinedTerms.join(', ')}`
 			);
 		}
+		for (const issuer of outcome.issuersWithoutAssertionKey ?? []) {
+			warnings.push(
+				`The DID document of ${issuer} has no assertionMethod, so its authentication keys were used: add assertionMethod to it, as other verifiers may refuse its credentials`
+			);
+		}
 		const result: EngineVerificationResult = { verified: outcome.isValid, ...extra };
 		if (outcome.signer) result.signer = outcome.signer;
 		if (!outcome.isValid) {

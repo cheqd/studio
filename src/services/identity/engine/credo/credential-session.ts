@@ -1,11 +1,13 @@
 import {
 	ClaimFormat,
+	type DidDocument,
 	JsonLdModuleConfig,
 	JsonTransformer,
 	Jwt,
 	RecordNotFoundError,
 	W3cCredential,
 	W3cCredentialRecord,
+	W3cCredentialService,
 	W3cJsonLdVerifiableCredential,
 	W3cJsonLdVerifiablePresentation,
 	W3cJwtVerifiableCredential,
@@ -15,7 +17,7 @@ import {
 import type { JsonObject } from '../types.js';
 import type { CredentialSession, CredoVerification, CredoVerificationCheck } from './credential-ports.js';
 import { CredoUndefinedTermsError } from './errors.js';
-import { hasNoIssuerKey, nameIssuerKey } from './jwt-issuer-key.js';
+import { findIssuerKey, hasNoIssuerKey, withStandIns } from './jwt-issuer-key.js';
 
 /**
  * The Credo side of credentials, presentations and signing: the one place these operations touch Credo's API. It is
@@ -117,19 +119,20 @@ function flatten(prefix: string, value: unknown, out: CredoVerificationCheck[]):
 	void rest;
 }
 
-function toVerification(result: {
-	isValid: boolean;
-	validations?: Record<string, unknown>;
-	error?: unknown;
-}): CredoVerification {
+function toVerification(
+	result: { isValid: boolean; validations?: object; error?: unknown },
+	standIns: DidDocument[] = []
+): CredoVerification {
+	const validations = (result.validations ?? {}) as Record<string, unknown>;
 	const checks: CredoVerificationCheck[] = [];
-	for (const [name, entry] of Object.entries(result.validations ?? {})) flatten(name, entry, checks);
-	const vcJs = (result.validations?.vcJs ?? {}) as { undefinedTerms?: string[] };
+	for (const [name, entry] of Object.entries(validations)) flatten(name, entry, checks);
+	const vcJs = (validations.vcJs ?? {}) as { undefinedTerms?: string[] };
 	return {
 		isValid: result.isValid,
 		checks,
 		...(result.error ? { error: message(result.error) } : {}),
 		...(vcJs.undefinedTerms?.length ? { undefinedTerms: vcJs.undefinedTerms } : {}),
+		...(standIns.length > 0 ? { issuersWithoutAssertionKey: [...new Set(standIns.map(({ id }) => id))] } : {}),
 	};
 }
 
@@ -181,12 +184,21 @@ export function credentialSession(agent: TenantAgent): CredentialSession {
 						})
 					);
 				}
-				const verify = (candidate: string | W3cJwtVerifiableCredential) =>
-					agent.w3cCredentials.verifyCredential({ credential: candidate, verifyCredentialStatus: false });
-				const result = await verify(credential);
+				const result = await agent.w3cCredentials.verifyCredential({
+					credential,
+					verifyCredentialStatus: false,
+				});
 				if (!hasNoIssuerKey(result)) return toVerification(result);
+
 				const parsed = W3cJwtVerifiableCredential.fromSerializedJwt(credential);
-				return toVerification((await nameIssuerKey(agent.context, parsed)) ? await verify(parsed) : result);
+				const key = await findIssuerKey(agent.context, parsed);
+				if (!key) return toVerification(result);
+				const standIns = key.standIn ? [key.standIn] : [];
+				const context = withStandIns(agent.context, standIns);
+				const second = await context
+					.resolve(W3cCredentialService)
+					.verifyCredential(context, { credential: parsed, verifyCredentialStatus: false });
+				return toVerification(second, standIns);
 			} catch (error) {
 				return { isValid: false, checks: [], error: message(error) };
 			}
@@ -205,26 +217,31 @@ export function credentialSession(agent: TenantAgent): CredentialSession {
 						})
 					);
 				}
-				const verify = (candidate: string | W3cJwtVerifiablePresentation) =>
-					agent.w3cCredentials.verifyPresentation({
-						presentation: candidate,
-						challenge,
-						domain,
-						verifyCredentialStatus: false,
-					});
-				const result = await verify(jwtPresentation(presentation, challenge));
+				const options = { challenge, domain, verifyCredentialStatus: false };
+				const result = await agent.w3cCredentials.verifyPresentation({
+					presentation: jwtPresentation(presentation, challenge),
+					...options,
+				});
 				const credentialResults = [result.validations?.credentials ?? []].flat();
 				if (!credentialResults.some(hasNoIssuerKey)) return toVerification(result);
 
 				// Only the credentials are looked at again: the presentation's own key is for Credo to find
 				const parsed = new W3cJwtVerifiablePresentation({ jwt: Jwt.fromSerializedJwt(presentation) });
-				let named = false;
+				const standIns: DidDocument[] = [];
+				let found = false;
 				for (const [index, credential] of [parsed.verifiableCredential].flat().entries()) {
 					if (!(credential instanceof W3cJwtVerifiableCredential)) continue;
 					if (!hasNoIssuerKey(credentialResults[index])) continue;
-					if (await nameIssuerKey(agent.context, credential)) named = true;
+					const key = await findIssuerKey(agent.context, credential);
+					if (key) found = true;
+					if (key?.standIn) standIns.push(key.standIn);
 				}
-				return toVerification(named ? await verify(parsed) : result);
+				if (!found) return toVerification(result);
+				const context = withStandIns(agent.context, standIns);
+				const second = await context
+					.resolve(W3cCredentialService)
+					.verifyPresentation(context, { presentation: parsed, ...options } as never);
+				return toVerification(second, standIns);
 			} catch (error) {
 				return { isValid: false, checks: [], error: message(error) };
 			}
