@@ -50,6 +50,12 @@ export class LedgerRuntime extends FakeRuntime {
 	beforeUpdate: (() => Promise<void>) | undefined;
 	/** Set to have the next DID update reach the ledger and then fail before the tenant's record is saved. */
 	loseNextRecord = false;
+	/**
+	 * Set to have the next resource go unheard of: it is on the ledger already, or is still on its way. One on its way lands
+	 * with `arrive`, unless another was published first: both have the payer's next sequence number.
+	 */
+	loseNextPublish: 'landed' | 'on its way' | undefined;
+	arrive = () => undefined as void;
 	/** Set to make publishing fail. */
 	failPublish: string | undefined;
 
@@ -162,13 +168,16 @@ export class LedgerRuntime extends FakeRuntime {
 					if (this.failPublish) return { state: 'failed', reason: this.failPublish };
 					if (!canSign(did)) return { state: 'failed', reason: 'unknownError: key not found' };
 					const text = new TextDecoder().decode(resource.data as Uint8Array);
-					this.published.push({
-						did,
-						id: resource.id,
-						name: resource.name,
-						type: resource.resourceType,
-						text,
-					});
+					const { id, name, resourceType: type } = resource;
+					const land = () => {
+						this.arrive = () => undefined;
+						this.published.push({ did, id, name, type, text });
+					};
+					const lost = this.loseNextPublish;
+					this.loseNextPublish = undefined;
+					if (lost === 'on its way') this.arrive = land;
+					else land();
+					if (lost) return { state: 'failed', reason: 'unknownError: the transaction was not found in time' };
 					return { state: 'finished' };
 				},
 				importDid: async (input) => {

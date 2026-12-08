@@ -232,6 +232,11 @@ describe('overlapping changes to one grant (Postgres)', { skip }, () => {
 			assert.deepEqual(await versions.last(...list), written);
 		}
 		assert.equal(await versions.last(issuerId, registryName, 'StatusList2021Revocation'), undefined);
+		assert.equal(await versions.unsettled(...list), false);
+		await versions.sending(...list);
+		assert.deepEqual([await versions.unsettled(...list), (await versions.last(...list))?.resourceId], [true, 'b']);
+		await versions.record(...list, { resourceId: 'c', version: new Date().toISOString() });
+		assert.equal(await versions.unsettled(...list), false);
 		const [row] = await db.query<{ metadata: { kept: boolean } }>(
 			`SELECT "metadata" FROM "statusRegistry" WHERE "registryName" = $1`,
 			[registryName]

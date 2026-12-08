@@ -23,6 +23,7 @@ let agentStore: FakeAgentStore;
 let bitstrings: string[];
 let pauses: number;
 let failLookup: boolean;
+let unsettled: Set<string>;
 
 beforeEach(() => {
 	store = new FakeStore();
@@ -32,6 +33,7 @@ beforeEach(() => {
 	bitstrings = [];
 	pauses = 0;
 	failLookup = false;
+	unsettled = new Set();
 	engine = new CredoEngine({
 		store,
 		runtime,
@@ -47,6 +49,12 @@ beforeEach(() => {
 					...bitstrings.map((name) => ({ name, type: 'BitstringStatusListCredential' })),
 				];
 			},
+		},
+		statusListVersions: {
+			last: async () => undefined,
+			record: async (_did, name) => void unsettled.delete(name),
+			sending: async (_did, name) => void unsettled.add(name),
+			unsettled: async (_did, name) => unsettled.has(name),
 		},
 		ledgerSleep: async () => void pauses++,
 	});
@@ -414,6 +422,54 @@ describe('a DID update that reached the ledger but was not recorded', () => {
 		runtime.behind = [old];
 		expect(await engine.finishDidUpdate(did, alice)).toMatchObject({ recoveredKeys: [], signedLists: 0 });
 		expect(recorded(did)).toEqual([`${did}#key-3`, `${did}#key-2`]);
+	});
+});
+
+describe('a reactivation whose ledger write is not heard of again', () => {
+	const setStatus = (agentId: string, status: string) => agents.update(alice, agentId, { status });
+	const onLedger = async (uri: string) => (await engine.getTokenStatus(uri, 0)).status;
+	const suspended = async () => {
+		const made = await agentWithList();
+		await setStatus(made.agent.agentId, 'suspended');
+		return { ...made, agentId: made.agent.agentId };
+	};
+
+	it.each(['landed', 'on its way'] as const)('is taken back, and says so, when the write is %s', async (where) => {
+		const { agentId, uri } = await suspended();
+		runtime.loseNextPublish = where;
+		await expect(setStatus(agentId, 'active')).rejects.toMatchObject({ status: 502, code: 'status_not_changed' });
+		runtime.arrive();
+		expect([(await agents.get(alice, agentId)).status, await onLedger(uri)]).toEqual(['suspended', 2]);
+		// And it can be sent again
+		await setStatus(agentId, 'active');
+		expect(await onLedger(uri)).toBe(0);
+	});
+
+	it.each(['landed', 'on its way'] as const)(
+		'says the outcome is unknown when it cannot be taken back, and the status sent again holds (%s)',
+		async (where) => {
+			const { agentId, uri } = await suspended();
+			runtime.loseNextPublish = where;
+			const sign = runtime.withTenant.bind(runtime);
+			// Every write after the lost one fails
+			const spy = jest.spyOn(runtime, 'withTenant').mockImplementation((tenantId, work) => {
+				if (unsettled.size > 0 && !runtime.loseNextPublish) runtime.failPublish = 'node unreachable';
+				return sign(tenantId, work);
+			});
+			await expect(setStatus(agentId, 'active')).rejects.toMatchObject({ status: 502, code: 'status_unknown' });
+			spy.mockRestore();
+			runtime.failPublish = undefined;
+			expect((await setStatus(agentId, 'suspended')).status).toBe('suspended');
+			runtime.arrive();
+			expect(await onLedger(uri)).toBe(2);
+		}
+	);
+
+	it('is not taken for one when nothing was sent', async () => {
+		const { agentId, uri } = await suspended();
+		runtime.failPublish = "Account 'cheqd1abc' does not exist on chain";
+		await expect(setStatus(agentId, 'active')).rejects.toThrow('does not exist on chain');
+		expect(await onLedger(uri)).toBe(2);
 	});
 });
 

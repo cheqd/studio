@@ -30,7 +30,7 @@ describe('agent key rotation through the Credo engine (ledger in memory)', { ski
 	const updates: { signers: string[] }[] = [];
 	const resources: { id: string; name: string; version: string; data: Uint8Array; created: Date }[] = [];
 
-	/** Set to have the next update land with its answer lost, as when the wait for it times out. */
+	/** Set to have the next DID update or resource land with its answer lost, as when the wait for it times out. */
 	let loseAnswer = false;
 	/** Awaited while an update is being written, with the payer lock held. */
 	let beforeUpdateLands: (() => Promise<void>) | undefined;
@@ -87,6 +87,10 @@ describe('agent key rotation through the Credo engine (ledger in memory)', { ski
 		};
 		fake.createResource = async (_context: unknown, _did: string, payload: (typeof resources)[number]) => {
 			resources.push({ ...payload, created: new Date(Date.UTC(2026, 0, 1) + resources.length * 6000) });
+			if (loseAnswer) {
+				loseAnswer = false;
+				throw new Error('Transaction was submitted but was not yet found on the chain');
+			}
 			return { code: 0 };
 		};
 		fake.resolveLatestResource = async (_did: string, _collection: string, name: string) => {
@@ -213,6 +217,23 @@ describe('agent key rotation through the Credo engine (ledger in memory)', { ski
 		assert.deepEqual(await engine.getTokenStatus(uri, 0), { status: 1, verified: true });
 		// The recovered key signs the next rotation
 		assert.equal((await rotate('#key-4')).newKeyId, `${did}#key-5`);
+	});
+
+	it('takes a reactivation back when its answer is lost', async () => {
+		const { AgentService } = await import('../../src/services/agent/agent-service.js');
+		const { TypeormAgentStore } = await import('../../src/services/agent/agent-store.js');
+		const engine = studio.engine;
+		const agents = new AgentService({ store: new TypeormAgentStore(), engineFor: async () => engine });
+		const { agentId, did } = await agents.register(alice, { name: 'paused', network: 'testnet' });
+		await agents.bindPaymentAddress(alice, agentId, { account: `eip155:8453:0x${'ef'.repeat(20)}` });
+		const [{ uri }] = await db.query<{ uri: string }>(`SELECT "uri" FROM "statusRegistry" WHERE "issuerId" = $1`, [
+			did,
+		]);
+		await agents.update(alice, agentId, { status: 'suspended' });
+		loseAnswer = true;
+		await assert.rejects(agents.update(alice, agentId, { status: 'active' }), { code: 'status_not_changed' });
+		assert.equal((await agents.get(alice, agentId)).status, 'suspended');
+		assert.deepEqual(await engine.getTokenStatus(uri, 0), { status: 2, verified: true });
 	});
 
 	it('keeps a rotation that lands while another update waits for the payer lock', async () => {

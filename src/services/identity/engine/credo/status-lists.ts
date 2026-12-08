@@ -118,7 +118,12 @@ interface ReadVersion {
 /** The last version of each status list that Studio wrote, kept in the database. `type` is the list's resource type. */
 export interface StatusListVersions {
 	last(did: string, name: string, type: string): Promise<StatusListVersion | undefined>;
+	/** Also settles the list. */
 	record(did: string, name: string, type: string, written: StatusListVersion): Promise<void>;
+	/** Notes that a version is about to be sent. The list is unsettled until a version is recorded. */
+	sending(did: string, name: string, type: string): Promise<void>;
+	/** Whether a version was sent that Studio did not hear of again, so it can be on the ledger or still reach it. */
+	unsettled(did: string, name: string, type: string): Promise<boolean>;
 }
 
 /** Owner of status lists by registry row: counts, never the shape of a result. */
@@ -1260,10 +1265,15 @@ export class CredoStatusLists {
 					const now = statusAt(entries, index);
 					return now !== status && now !== TOKEN_STATUS_REVOKED;
 				});
-				if (applied.length === 0 && (await this.followsRecord(customerId, did, token, following))) return false;
+				// The list can still change behind what was just read, so the statuses asked for are written even if it has
+				// them. Once that write is on the ledger the earlier one cannot follow it: both have the payer's next sequence.
+				const unchanged =
+					applied.length === 0 &&
+					(updates.length === 0 ||
+						!(await this.deps.versions?.unsettled(did, name, tokenStatusListResourceType)));
+				if (unchanged && (await this.followsRecord(customerId, did, token, following))) return false;
 				const state = await this.signingState(customerId, did, following);
-				if (applied.length === 0 && state.documents.every((document) => signedByKeyOf(token, document)))
-					return false;
+				if (unchanged && state.documents.every((document) => signedByKeyOf(token, document))) return false;
 				const { didUrl, alg } = this.tokenSigner(did, state);
 				const written = {
 					resourceId: randomUUID(),
@@ -1278,6 +1288,7 @@ export class CredoStatusLists {
 						token,
 						updates: applied,
 					});
+					await this.deps.versions?.sending(did, name, tokenStatusListResourceType);
 					const result = await session.createResource(did, {
 						id: written.resourceId,
 						name,

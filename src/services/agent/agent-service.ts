@@ -1,4 +1,4 @@
-import { payerNotOnChain } from '../../helpers/ledger-errors.js';
+import { payerNotOnChain, unfundedPayerFailure } from '../../helpers/ledger-errors.js';
 import { LedgerUnavailableError, withPayerLock } from '../identity/ledger-lock.js';
 import type { LockDataSource } from '../identity/ledger-lock.js';
 import type { LockHolder } from '../identity/lock-admission.js';
@@ -54,6 +54,8 @@ import {
 	credentialNotStored,
 	featureDisabled,
 	notFound,
+	statusNotChanged,
+	statusUnknown,
 	unauthorised,
 	upstreamFailure,
 } from './agent-errors.js';
@@ -467,13 +469,40 @@ export class AgentService {
 		// every live binding has it. Once the agent is suspended the store takes no new binding.
 		const status = change.status === 'suspended' ? STATUS_SUSPENDED : STATUS_VALID;
 		const followed = new Set<string>();
-		for (let round = 0; round < MAX_REVOCATION_ROUNDS; round++) {
-			await this.setLiveBindingsStatus(customer, agentId, status, followed);
-			const updated = await this.store.updateAgentStatus(customer.customerId, agentId, change, followed);
-			if (!updated) throw notFound();
-			if (updated !== 'binding-added') return updated;
+		const ledger = { touched: false };
+		try {
+			for (let round = 0; round < MAX_REVOCATION_ROUNDS; round++) {
+				await this.setLiveBindingsStatus(customer, agentId, status, followed, ledger);
+				const updated = await this.store.updateAgentStatus(customer.customerId, agentId, change, followed);
+				if (!updated) throw notFound();
+				if (updated !== 'binding-added') return updated;
+			}
+			throw conflict('Payment addresses kept being added while the status was being changed. Try again');
+		} catch (error) {
+			if (!ledger.touched || error instanceof AgentServiceError) throw error;
+			console.error(`Changing the status of agent ${agentId} stopped after a ledger write was sent:`, error);
+			throw await this.statusChangeStopped(customer, agentId);
 		}
-		throw conflict('Payment addresses kept being added while the status was being changed. Try again');
+	}
+
+	/**
+	 * A status change failed once a ledger write may have landed, for example because the wait for it timed out. If the agent
+	 * is still suspended here, its bindings are suspended again, so that a failed reactivation leaves none of them valid. The
+	 * engine writes that even where the list looks right, as long as it has not heard of the earlier write. Returns the
+	 * error that says how things are.
+	 */
+	private async statusChangeStopped(customer: CustomerEntity, agentId: string): Promise<AgentServiceError> {
+		try {
+			const agent = await this.store.getAgent(customer.customerId, agentId);
+			if (!agent) return notFound();
+			if (agent.status === 'suspended') {
+				await this.setLiveBindingsStatus(customer, agentId, STATUS_SUSPENDED, new Set());
+				return statusNotChanged();
+			}
+		} catch (error) {
+			console.error(`Could not suspend the payment addresses of agent ${agentId} again:`, error);
+		}
+		return statusUnknown();
 	}
 
 	/**
@@ -1789,13 +1818,14 @@ export class AgentService {
 
 	/**
 	 * Suspends (2) or restores (0) the status list entries of the agent's live bindings that are not in `followed`, and adds
-	 * them to it. A no-op with none.
+	 * them to it. A no-op with none. `ledger.touched` is set once a write has landed, or may have.
 	 */
 	private async setLiveBindingsStatus(
 		customer: CustomerEntity,
 		agentId: string,
 		status: 0 | 2,
-		followed: Set<string>
+		followed: Set<string>,
+		ledger = { touched: false }
 	): Promise<void> {
 		const added = (await this.store.listLiveBindings(customer.customerId, agentId)).filter(
 			(binding) => !followed.has(binding.id)
@@ -1810,12 +1840,18 @@ export class AgentService {
 		// One ledger write per list, however many of its entries change
 		for (const uri of new Set(live.map((binding) => binding.statusListUri as string))) {
 			const onList = live.filter((binding) => binding.statusListUri === uri);
-			await setStatus(
-				onList[0].issuerDid as string,
-				uri,
-				onList.map((binding) => ({ index: binding.statusIndex as number, status })),
-				customer
-			);
+			try {
+				await setStatus(
+					onList[0].issuerDid as string,
+					uri,
+					onList.map((binding) => ({ index: binding.statusIndex as number, status })),
+					customer
+				);
+			} catch (error) {
+				ledger.touched ||= !this.nothingWritten(error) && !unfundedPayerFailure(error);
+				throw error;
+			}
+			ledger.touched = true;
 			for (const binding of onList) followed.add(binding.id);
 		}
 	}

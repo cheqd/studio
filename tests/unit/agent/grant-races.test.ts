@@ -178,8 +178,13 @@ describe('a suspension that was answered holds', () => {
 		const account = 'eip155:8453:0x1111111111111111111111111111111111111111';
 		const { credential } = await one.bindPaymentAddress(customerA, agentId, { account });
 		await one.update(customerA, agentId, { status: 'suspended' });
-		jest.spyOn(store, 'updateAgentStatus').mockRejectedValueOnce(new Error('database gone'));
-		await expect(one.update(customerA, agentId, { status: 'active' })).rejects.toThrow('database gone');
+		jest.spyOn(store, 'updateAgentStatus').mockImplementationOnce(async () => {
+			jest.spyOn(store, 'getAgent').mockRejectedValueOnce(new Error('still gone'));
+			throw new Error('database gone');
+		});
+		await expect(one.update(customerA, agentId, { status: 'active' })).rejects.toMatchObject({
+			code: 'status_unknown',
+		});
 		expect(statusOf(setup.world, credential.value)).toBe(0);
 		expect((await two.update(customerA, agentId, { status: 'suspended' })).status).toBe('suspended');
 		expect(statusOf(setup.world, credential.value)).toBe(2);

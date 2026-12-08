@@ -5812,6 +5812,12 @@
           },
           "404": {
             "description": "No such agent in your account, or actsForDid is not a DID in your account."
+          },
+          "502": {
+            "description": "A change of `status` could not be finished on the ledger. `status_not_changed`: the agent and its payment addresses are suspended, as before. `status_unknown`: its payment addresses on the ledger may not have the status Studio shows; send the status you want again, even if Studio already shows it."
+          },
+          "503": {
+            "description": "Another change of status is still being written. Nothing was changed; retry after the time in Retry-After."
           }
         }
       },

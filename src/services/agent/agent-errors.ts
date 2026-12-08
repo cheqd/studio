@@ -67,6 +67,19 @@ export const actsForIsAgent = (did: string) =>
 		'acts_for_is_agent',
 		`${did} is the DID of an agent (or of a deleted agent), so no agent can act for it. Choose one of your own DIDs that is not an agent's`
 	);
+/** A reactivation that failed after its ledger write was sent, and was taken back. */
+export const statusNotChanged = () =>
+	new AgentServiceError(
+		StatusCodes.BAD_GATEWAY,
+		'status_not_changed',
+		'The change of status could not be finished. The agent is still suspended, and so are its payment addresses on the ledger. Send the request again to reactivate it'
+	);
+export const statusUnknown = () =>
+	new AgentServiceError(
+		StatusCodes.BAD_GATEWAY,
+		'status_unknown',
+		"It is not known whether the change of status reached the ledger, so the agent's payment addresses there may not have the status that Studio shows. Send the status you want again, even if Studio already shows it"
+	);
 export const unauthorised = () =>
 	new AgentServiceError(StatusCodes.UNAUTHORIZED, 'unauthorised', 'A customer account is required');
 export const featureDisabled = (message: string) =>

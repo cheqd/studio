@@ -586,6 +586,8 @@ describe.each([
 					if (recordFails) throw new Error('database gone');
 					versions.set(`${name}|${type}`, written);
 				},
+				sending: async () => undefined,
+				unsettled: async () => false,
 			},
 			ledgerSleep: async () => undefined,
 		});
@@ -1077,6 +1079,8 @@ describe('Token Status List', () => {
 				statusListVersions: {
 					last: async () => recorded,
 					record: async (_did, _name, _type, written) => void recordedVersions.push(written),
+					sending: async () => undefined,
+					unsettled: async () => false,
 				},
 				ledgerSleep: async () => void pauses++,
 			});
