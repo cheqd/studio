@@ -143,6 +143,11 @@ export class Ledger {
 		});
 	}
 
+	/** The services of a DID in the form the chain stores. */
+	services(did: string): Json[] {
+		return structuredClone(this.documents.get(did)?.service ?? []);
+	}
+
 	async document(did: string): Promise<Json> {
 		const stored = this.documents.get(did);
 		if (!stored) throw new Error(`DID Doc not found: ${did}`);
