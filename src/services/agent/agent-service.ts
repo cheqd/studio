@@ -24,7 +24,7 @@ import type {
 } from '../../types/agent.js';
 import { AGENT_SETTABLE_STATUSES, CAPABILITY_NAMES, VCT, defaultCapabilities } from '../../types/agent.js';
 import type { IdentityEngine } from '../identity/engine/identity-engine.js';
-import type { EngineDidDocument } from '../identity/engine/types.js';
+import type { EngineDidDocument, EngineDidUpdateRemainder } from '../identity/engine/types.js';
 import {
 	buildAgentDidDocument,
 	documentWithNewKey,
@@ -1016,7 +1016,8 @@ export class AgentService {
 	 *
 	 * The engine then signs the agent's status lists with its current keys. If that is left unfinished the rotation stands
 	 * and is recorded, the caller gets `StatusListsNotSignedError`, and the same request again finishes the lists: the key is
-	 * `rotated` by then, so nothing is rotated twice.
+	 * `rotated` by then, so nothing is rotated twice. The same goes for a rotation that reached the ledger after its request
+	 * had failed, for example because the wait for it timed out: the same request again records and finishes it.
 	 */
 	async rotateKey(
 		customerIn: CustomerEntity | undefined,
@@ -1043,9 +1044,20 @@ export class AgentService {
 			const keys = viewKeys(resolved.document, false, await this.keyHistory(customer, agentId), agent.createdAt);
 			const key = keys.find((candidate) => candidate.keyId === keyId);
 			if (!key) throw notFound('Key');
-			if (key.status === 'rotated' && (await engine.signStatusLists?.(agent.did, customer))) {
-				const current = keys.find((candidate) => candidate.type === key.type && candidate.status === 'active');
-				if (current) return { oldKeyId: keyId, newKeyId: current.keyId, didUpdate: { txHash: null } };
+			const current = keys.find((candidate) => candidate.type === key.type && candidate.status === 'active');
+			const recordRotation = async (newKeyId: string) => {
+				const detail = { oldKeyId: keyId, newKeyId };
+				await this.record(customer, agentId, 'key-rotated', ctx, { ...detail, keyType: key.type });
+				await this.audit(customer, ctx, 'agent.key.rotated', { agentId, ...detail });
+			};
+			if (key.status === 'rotated' && current) {
+				const earlier = await this.finishKeyChange(engine, customer, agent.did);
+				const unrecorded = earlier.recoveredKeys.includes(current.keyId);
+				if (unrecorded) await recordRotation(current.keyId);
+				if (earlier.unfinished) throw earlier.unfinished;
+				if (unrecorded || earlier.signedLists > 0) {
+					return { oldKeyId: keyId, newKeyId: current.keyId, didUpdate: { txHash: null } };
+				}
 			}
 			if (key.status !== 'active') throw conflict(`The key is ${key.status}, only an active key can be rotated`);
 
@@ -1068,8 +1080,7 @@ export class AgentService {
 				}
 			);
 			const newKeyId = `${agent.did}#${fragment}`;
-			await this.record(customer, agentId, 'key-rotated', ctx, { oldKeyId: keyId, newKeyId, keyType: key.type });
-			await this.audit(customer, ctx, 'agent.key.rotated', { agentId, oldKeyId: keyId, newKeyId });
+			await recordRotation(newKeyId);
 			if (unfinished) throw unfinished;
 			return { oldKeyId: keyId, newKeyId, didUpdate: { txHash } };
 		});
@@ -1095,9 +1106,18 @@ export class AgentService {
 			const history = await this.keyHistory(customer, agentId);
 			const existing = viewKeys(resolved.document, false, history, agent.createdAt);
 			const present = existing.find((key) => key.type === 'Ed25519' && key.status === 'active');
+			const recordAddition = async (keyId: string) => {
+				await this.record(customer, agentId, 'key-added', ctx, { keyId, keyType: 'Ed25519' });
+				await this.audit(customer, ctx, 'agent.key.added', { agentId, keyId, keyType: 'Ed25519' });
+			};
 			if (present) {
-				// As for a rotation: the same request again finishes the status lists an earlier one left
-				if (await engine.signStatusLists?.(agent.did, customer)) return present;
+				// As for a rotation: the same request again finishes what an earlier one left
+				const earlier = await this.finishKeyChange(engine, customer, agent.did);
+				const unrecorded = earlier.recoveredKeys.includes(present.keyId);
+				if (unrecorded) await recordAddition(present.keyId);
+				if (earlier.unfinished) throw earlier.unfinished;
+				if (unrecorded) return { ...present, createdAt: this.now() };
+				if (earlier.signedLists > 0) return present;
 				throw conflict('The agent already has an Ed25519 key');
 			}
 			const created = await engine.createKey('Ed25519', customer, `agent-${agent.name}-ed25519-added`);
@@ -1115,8 +1135,7 @@ export class AgentService {
 			);
 			const keyId = `${agent.did}#${fragment}`;
 			const addedAt = this.now();
-			await this.record(customer, agentId, 'key-added', ctx, { keyId, keyType: 'Ed25519' });
-			await this.audit(customer, ctx, 'agent.key.added', { agentId, keyId, keyType: 'Ed25519' });
+			await recordAddition(keyId);
 			if (unfinished) throw unfinished;
 			const added = viewKeys(
 				document,
@@ -1341,6 +1360,20 @@ export class AgentService {
 					`Could not remove the unused key ${kid}: ${error instanceof Error ? error.message : 'unknown error'}`
 				);
 			}
+		}
+	}
+
+	/** Finishes a key change that an earlier request left. `unfinished` is set when its status lists still cannot be signed. */
+	private async finishKeyChange(
+		engine: IdentityEngine,
+		customer: CustomerEntity,
+		did: string
+	): Promise<EngineDidUpdateRemainder & { unfinished?: StatusListsNotSignedError }> {
+		try {
+			return (await engine.finishDidUpdate?.(did, customer)) ?? { recoveredKeys: [], signedLists: 0 };
+		} catch (error) {
+			if (!(error instanceof StatusListsNotSignedError)) throw error;
+			return { recoveredKeys: error.recoveredKeys, signedLists: 0, unfinished: error };
 		}
 	}
 

@@ -18,7 +18,7 @@ import { createTestDatabase, type TestDatabase } from './helpers/credo-database.
 const adminUrl = process.env.CREDO_TEST_DATABASE_URL;
 const skip = adminUrl ? false : 'set CREDO_TEST_DATABASE_URL to run (see the comment at the top of this file)';
 
-type LedgerEntry = { didDocument: Record<string, unknown>; versionId: string };
+type LedgerEntry = { didDocument: Record<string, unknown>; versionId: string; updated: string };
 type SignInput = { verificationMethodId: string };
 
 describe('agent key rotation through the Credo engine (ledger in memory)', { skip }, () => {
@@ -30,6 +30,11 @@ describe('agent key rotation through the Credo engine (ledger in memory)', { ski
 	const updates: { signers: string[] }[] = [];
 	const resources: { id: string; name: string; version: string; data: Uint8Array; created: Date }[] = [];
 
+	/** Set to have the next update land with its answer lost, as when the wait for it times out. */
+	let loseAnswer = false;
+	/** Awaited while an update is being written, with the payer lock held. */
+	let beforeUpdateLands: (() => Promise<void>) | undefined;
+
 	before(async () => {
 		db = await createTestDatabase(adminUrl as string);
 		studio = db.studio;
@@ -37,14 +42,23 @@ describe('agent key rotation through the Credo engine (ledger in memory)', { ski
 		const { CheqdLedgerService } = await import('@credo-ts/cheqd');
 		const { DIDModule } = await import('@cheqd/sdk');
 		const fake = CheqdLedgerService.prototype as unknown as Record<string, unknown>;
-		const store = (payload: { id: string }) =>
-			ledger.set(payload.id, { didDocument: structuredClone(payload), versionId: randomUUID() });
+		const store = (payload: { id: string }, versionId: string) =>
+			ledger.set(payload.id, {
+				didDocument: structuredClone(payload),
+				versionId,
+				updated: new Date().toISOString(),
+			});
 		fake.connect = async () => undefined;
-		fake.create = async (_context: unknown, payload: { id: string }) => {
-			store(payload);
+		fake.create = async (_context: unknown, payload: { id: string }, _signers: unknown, versionId: string) => {
+			store(payload, versionId);
 			return { code: 0 };
 		};
-		fake.update = async (_context: unknown, payload: { id: string }, signInputs: SignInput[]) => {
+		fake.update = async (
+			_context: unknown,
+			payload: { id: string },
+			signInputs: SignInput[],
+			versionId: string
+		) => {
 			const previous = ledger.get(payload.id);
 			assert.ok(previous, 'the DID is on the fake ledger');
 			const check = await DIDModule.validateAuthenticationAgainstSignaturesKeyRotation(
@@ -55,7 +69,12 @@ describe('agent key rotation through the Credo engine (ledger in memory)', { ski
 			);
 			if (!check.valid) throw new Error(`DID authentication is not valid: ${check.error}`);
 			updates.push({ signers: signInputs.map((input) => input.verificationMethodId) });
-			store(payload);
+			await beforeUpdateLands?.();
+			store(payload, versionId);
+			if (loseAnswer) {
+				loseAnswer = false;
+				throw new Error('Transaction was submitted but was not yet found on the chain');
+			}
 			return { code: 0, transactionHash: `TX-UPDATE-${updates.length}` };
 		};
 		fake.resolve = async (did: string) => {
@@ -63,7 +82,7 @@ describe('agent key rotation through the Credo engine (ledger in memory)', { ski
 			if (!entry) throw new Error(`${did} not found`);
 			return {
 				didDocument: structuredClone(entry.didDocument),
-				didDocumentMetadata: { versionId: entry.versionId, deactivated: false },
+				didDocumentMetadata: { versionId: entry.versionId, updated: entry.updated, deactivated: false },
 			};
 		};
 		fake.createResource = async (_context: unknown, _did: string, payload: (typeof resources)[number]) => {
@@ -166,5 +185,60 @@ describe('agent key rotation through the Credo engine (ledger in memory)', { ski
 			`SELECT "metadata"->'lastWritten' AS "last" FROM "statusRegistry"`
 		);
 		assert.deepEqual([last.resourceId, last.builtOn], [resources.at(-1)?.id, resources.at(-2)?.created.getTime()]);
+	});
+
+	it('finishes a rotation that landed with its answer lost, and loses no key', async () => {
+		const { AgentService } = await import('../../src/services/agent/agent-service.js');
+		const { TypeormAgentStore } = await import('../../src/services/agent/agent-store.js');
+		const engine = studio.engine;
+		const agents = new AgentService({ store: new TypeormAgentStore(), engineFor: async () => engine });
+		const { agentId, did } = await agents.register(alice, { name: 'lost', network: 'testnet' });
+		const account = `eip155:8453:0x${'cd'.repeat(20)}`;
+		const { binding } = await agents.bindPaymentAddress(alice, agentId, { account });
+		const rotate = (keyId: string) => agents.rotateKey(alice, agentId, { keyId, confirm: true });
+		// A first rotation, so the second is compared with a version that was noted in Credo's store
+		await rotate('#key-2');
+		loseAnswer = true;
+		await assert.rejects(rotate('#key-1'), /not yet found/);
+		assert.deepEqual(await rotate('#key-1'), {
+			oldKeyId: `${did}#key-1`,
+			newKeyId: `${did}#key-4`,
+			didUpdate: { txHash: null },
+		});
+		await assert.rejects(rotate('#key-1'), { status: 409 });
+		const [{ uri }] = await db.query<{ uri: string }>(`SELECT "uri" FROM "statusRegistry" WHERE "issuerId" = $1`, [
+			did,
+		]);
+		await agents.revokePaymentAddress(alice, agentId, binding.id);
+		assert.deepEqual(await engine.getTokenStatus(uri, 0), { status: 1, verified: true });
+		// The recovered key signs the next rotation
+		assert.equal((await rotate('#key-4')).newKeyId, `${did}#key-5`);
+	});
+
+	it('keeps a rotation that lands while another update waits for the payer lock', async () => {
+		const { AgentService } = await import('../../src/services/agent/agent-service.js');
+		const { TypeormAgentStore } = await import('../../src/services/agent/agent-store.js');
+		const { relationshipIds } = await import('../../src/services/agent/agent-keys.js');
+		const engine = studio.engine;
+		const agents = new AgentService({ store: new TypeormAgentStore(), engineFor: async () => engine });
+		const { agentId, did } = await agents.register(alice, { name: 'overlap', network: 'testnet' });
+		const before = (await engine.resolveDid(did, { fresh: true })).didDocument;
+		const service = [{ id: `${did}#web`, type: 'LinkedDomains', serviceEndpoint: ['https://a.example'] }];
+		let waiting: Promise<PromiseSettledResult<unknown>[]> | undefined;
+		beforeUpdateLands = async () => {
+			beforeUpdateLands = undefined;
+			waiting = Promise.allSettled([
+				engine.changeDid(did, (current: object) => ({ ...current, service }), alice),
+				engine.updateDid({ ...before, service }, alice),
+			]);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+		};
+		await agents.rotateKey(alice, agentId, { keyId: '#key-1', confirm: true });
+		const [section, whole] = (await waiting) as PromiseSettledResult<unknown>[];
+		assert.equal(section.status, 'fulfilled');
+		assert.equal(whole.status === 'rejected' && whole.reason.code, 'did_changed');
+		const after = (await engine.resolveDid(did, { fresh: true })).didDocument;
+		assert.deepEqual(relationshipIds(after, 'authentication'), [`${did}#key-3`, `${did}#key-2`]);
+		assert.equal(after.service.length, 1);
 	});
 });

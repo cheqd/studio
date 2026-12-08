@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { CredentialPlugin } from '@veramo/credential-w3c';
 import { Cheqd } from '@cheqd/did-provider-cheqd';
 import { AgentService } from '../../../../src/services/agent/agent-service.js';
-import { documentWithNewKey } from '../../../../src/services/agent/agent-keys.js';
+import { documentWithNewKey, ed25519MultibaseFromPublicKeyHex } from '../../../../src/services/agent/agent-keys.js';
 import { CredoEngine } from '../../../../src/services/identity/engine/credo/credo-engine.js';
 import { FakeStore as FakeAgentStore, World } from '../../agent/fakes.js';
 import { customer, FakeStore } from './fakes.js';
@@ -256,6 +256,102 @@ describe('a rotation whose lists cannot be signed', () => {
 		runtime.failPublish = undefined;
 		await engine.updateDid(document, alice);
 		expect(await engine.getTokenStatus(uri, 0)).toEqual({ status: 0, verified: true });
+	});
+});
+
+describe('a DID update that reached the ledger but was not recorded', () => {
+	/** An agent whose only key, if `single`, or whose P-256 key has been rotated without Studio hearing of it. */
+	async function lostRotation(single: boolean) {
+		const made = await agentWithList();
+		const { agent, did } = made;
+		if (single) {
+			const document = runtime.document(did);
+			document.authentication = document.assertionMethod = [`${did}#key-1`];
+			await engine.updateDid(document, alice);
+		}
+		runtime.loseNextRecord = true;
+		await expect(rotate(agent.agentId, '#key-1')).rejects.toThrow('not found in time');
+		return made;
+	}
+	const recorded = (did: string) => runtime.records.get(did)!.didDocument.authentication;
+
+	it.each([true, false])('is finished by the same request again (a single key: %s)', async (single) => {
+		const { agent, did, uri } = await lostRotation(single);
+		expect(runtime.deletedKeys).toEqual([]);
+		expect(await rotate(agent.agentId, '#key-1')).toEqual({
+			oldKeyId: `${did}#key-1`,
+			newKeyId: `${did}#key-3`,
+			didUpdate: { txHash: null },
+		});
+		expect(await engine.getTokenStatus(uri, 0)).toEqual({ status: 0, verified: true });
+		expect(recorded(did)).toEqual(runtime.document(did).authentication);
+		expect((await store.getIdentifier('alice', did))?.keys).toHaveLength(3);
+		expect(agentStore.events.filter((event) => event.type === 'key-rotated')).toHaveLength(1);
+		expect(agentStore.audit.filter((entry) => entry.action === 'agent.key.rotated')).toHaveLength(1);
+		// And from here it is a key that is already rotated
+		await expect(rotate(agent.agentId, '#key-1')).rejects.toMatchObject({ status: 409 });
+	});
+
+	it('is recorded once when its lists cannot be signed at first', async () => {
+		const { agent } = await lostRotation(true);
+		runtime.failPublish = 'node unreachable';
+		await expect(rotate(agent.agentId, '#key-1')).rejects.toMatchObject({ code: 'status_lists_not_signed' });
+		runtime.failPublish = undefined;
+		await rotate(agent.agentId, '#key-1');
+		expect(agentStore.events.filter((event) => event.type === 'key-rotated')).toHaveLength(1);
+	});
+
+	it.each([true, false])('does not stop the next revocation (a single key: %s)', async (single) => {
+		const { agent, binding, uri } = await lostRotation(single);
+		await agents.revokePaymentAddress(alice, agent.agentId, binding.id);
+		expect(await engine.getTokenStatus(uri, 0)).toEqual({ status: 1, verified: true });
+		expect(pauses).toBe(0);
+	});
+
+	it('does not stop the next resource, or a record from before versions were kept', async () => {
+		const { did } = await lostRotation(true);
+		runtime.records.get(did)!.metadata.clear();
+		const resource = { collectionId: did.split(':')[3], name: 'r', resourceType: 'T', data: new Uint8Array([1]) };
+		await engine.createResource('testnet', resource, alice);
+		expect(recorded(did)).toEqual([`${did}#key-3`]);
+	});
+
+	it('is an added key that the same request again answers with', async () => {
+		const { agent, did } = await agentWithList();
+		const document = runtime.document(did);
+		document.verificationMethod = (document.verificationMethod as { id: string }[]).slice(0, 1);
+		document.authentication = document.assertionMethod = [`${did}#key-1`];
+		await engine.updateDid(document, alice);
+		runtime.loseNextRecord = true;
+		const add = () => agents.addKey(alice, agent.agentId, { type: 'Ed25519' });
+		await expect(add()).rejects.toThrow('not found in time');
+		expect(await add()).toMatchObject({ keyId: `${did}#key-2`, status: 'active' });
+		await expect(add()).rejects.toMatchObject({ status: 409 });
+		expect(agentStore.events.filter((event) => event.type === 'key-added')).toHaveLength(1);
+	});
+
+	it.each([
+		['a key of their own', { publicKeyMultibase: ed25519MultibaseFromPublicKeyHex('ab'.repeat(32)) }],
+		['a key Studio cannot read', {}],
+	])('is not taken in when somebody else authenticates with %s', async (_label, material) => {
+		const { did, uri } = await agentWithList();
+		const document = runtime.document(did);
+		const theirs = { id: `${did}#theirs`, type: 'Ed25519VerificationKey2020', controller: did, ...material };
+		document.verificationMethod = [...(document.verificationMethod as object[]), theirs] as never;
+		document.authentication = [...(document.authentication as string[]), theirs.id];
+		runtime.publish(document);
+		expect(await engine.finishDidUpdate(did, alice)).toEqual({ recoveredKeys: [], signedLists: 0 });
+		expect(recorded(did)).toEqual([`${did}#key-1`, `${did}#key-2`]);
+		expect(await engine.getTokenStatus(uri, 0)).toEqual({ status: 0, verified: true });
+	});
+
+	it('is not confused with an older copy from a node that is behind', async () => {
+		const { agent, did } = await agentWithList();
+		await rotate(agent.agentId, '#key-1');
+		const [old] = runtime.versions.get(did)!;
+		runtime.behind = [old];
+		expect(await engine.finishDidUpdate(did, alice)).toEqual({ recoveredKeys: [], signedLists: 0 });
+		expect(recorded(did)).toEqual([`${did}#key-3`, `${did}#key-2`]);
 	});
 });
 

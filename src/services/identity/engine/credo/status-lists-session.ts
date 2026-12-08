@@ -80,6 +80,7 @@ export function createStatusListSession(tenantAgent: TenantAgentLike): StatusLis
 				didDocument: record.didDocument.toJSON() as EngineDidDocument,
 				keys: record.keys ?? [],
 				...(written ? { written } : {}),
+				savedAt: (record.updatedAt ?? record.createdAt)?.getTime(),
 			};
 		},
 

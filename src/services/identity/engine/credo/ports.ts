@@ -134,7 +134,13 @@ export interface CredoTenantSession extends CredentialSession {
 	 * KMS key ids of the methods it signs with. A local write only: nothing goes to the ledger. Replaces the tenant's
 	 * earlier record of the same DID.
 	 */
-	importDid(input: { did: string; didDocument: EngineDidDocument; keys: DidKeyLink[] }): Promise<void>;
+	importDid(input: {
+		did: string;
+		didDocument: EngineDidDocument;
+		keys: DidKeyLink[];
+		/** The version `didDocument` is, noted with the record. */
+		version?: WrittenDidVersion;
+	}): Promise<void>;
 	/**
 	 * Imports a private key into the KMS (and so into Studio's key store through the adapter) under `keyId`.
 	 * Rejects with `CredoKeyExistsError` when the key store already holds that key id.

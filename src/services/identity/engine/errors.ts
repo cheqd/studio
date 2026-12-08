@@ -48,11 +48,13 @@ export class StatusListsNotSignedError extends Error {
 	readonly reason?: string;
 	/** The ledger transaction of the DID update, when this request made it. */
 	readonly txHash?: string;
+	/** See `EngineDidUpdateRemainder`. Set when the engine was finishing an earlier update. */
+	readonly recoveredKeys: string[];
 
 	/** `reason` is shown to the caller: only for something they can put right. */
 	constructor(
 		readonly did: string,
-		detail: { lists?: string[]; reason?: string; txHash?: string } = {}
+		detail: { lists?: string[]; reason?: string; txHash?: string; recoveredKeys?: string[] } = {}
 	) {
 		const { lists, reason, txHash } = detail;
 		super(
@@ -66,6 +68,7 @@ export class StatusListsNotSignedError extends Error {
 		this.lists = lists;
 		this.reason = reason;
 		this.txHash = txHash;
+		this.recoveredKeys = detail.recoveredKeys ?? [];
 		this.name = 'StatusListsNotSigned';
 	}
 }

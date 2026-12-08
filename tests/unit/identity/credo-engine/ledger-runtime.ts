@@ -15,6 +15,7 @@ import {
 } from '../../../../src/services/identity/engine/credo/status-lists-session.js';
 import type { CredoTenantSession, DidKeyLink } from '../../../../src/services/identity/engine/credo/ports.js';
 import type { EngineDidDocument } from '../../../../src/services/identity/engine/types.js';
+import { authenticationMethods } from '../../../../src/services/identity/engine/credo/key-material.js';
 import { FakeRuntime } from './fakes.js';
 
 const clone = <T>(value: T): T => structuredClone(value);
@@ -28,6 +29,7 @@ interface DidRecordLike {
 	didDocument: EngineDidDocument;
 	keys: DidKeyLink[];
 	metadata: Map<string, WrittenDidVersion>;
+	updatedAt: Date;
 }
 
 /**
@@ -46,6 +48,8 @@ export class LedgerRuntime extends FakeRuntime {
 	didReads = 0;
 	/** Awaited before a DID update is broadcast, so a test can hold one while another request runs. */
 	beforeUpdate: (() => Promise<void>) | undefined;
+	/** Set to have the next DID update reach the ledger and then fail before the tenant's record is saved. */
+	loseNextRecord = false;
 	/** Set to make publishing fail. */
 	failPublish: string | undefined;
 
@@ -120,9 +124,24 @@ export class LedgerRuntime extends FakeRuntime {
 				[...(this.records.get(did)?.keys ?? []), ...input.keys].map((k) => [k.didDocumentRelativeKeyId, k])
 			);
 			this.publish(input.didDocument, input.version?.versionId);
-			const metadata = new Map(input.version ? [[WRITTEN_DID_VERSION, input.version]] : []);
-			this.records.set(did, { didDocument: clone(input.didDocument), keys: [...keys.values()], metadata });
+			if (!this.loseNextRecord) record(input.didDocument, [...keys.values()], input.version);
 		};
+		/** Saved a second after the ledger recorded the latest version. */
+		const record = (didDocument: EngineDidDocument, keys: DidKeyLink[], version?: WrittenDidVersion) => {
+			const updatedAt = new Date(Date.parse(this.versions.get(didDocument.id)!.at(-1)!.updated) + 1000);
+			const metadata = new Map(version ? [[WRITTEN_DID_VERSION, version]] : []);
+			this.records.set(didDocument.id, { didDocument: clone(didDocument), keys, metadata, updatedAt });
+		};
+		/** As Credo's registrar, which signs a resource with the recorded key of each authentication method on the ledger. */
+		const canSign = (did: string) =>
+			authenticationMethods(this.document(did)).every((method) =>
+				this.records
+					.get(did)
+					?.keys.some(
+						(key) =>
+							key.didDocumentRelativeKeyId === method.relativeId && key.kmsKeyId === method.publicKeyHex
+					)
+			);
 		return super.withTenant(tenantId, (session) =>
 			work({
 				...session,
@@ -133,10 +152,15 @@ export class LedgerRuntime extends FakeRuntime {
 				updateDid: async (input) => {
 					await this.beforeUpdate?.();
 					write(input);
+					if (this.loseNextRecord) {
+						this.loseNextRecord = false;
+						return { state: 'failed', reason: 'unknownError: the transaction was not found in time' };
+					}
 					return session.updateDid(input);
 				},
 				createResource: async (did, resource) => {
 					if (this.failPublish) return { state: 'failed', reason: this.failPublish };
+					if (!canSign(did)) return { state: 'failed', reason: 'unknownError: key not found' };
 					const text = new TextDecoder().decode(resource.data as Uint8Array);
 					this.published.push({
 						did,
@@ -146,6 +170,10 @@ export class LedgerRuntime extends FakeRuntime {
 						text,
 					});
 					return { state: 'finished' };
+				},
+				importDid: async (input) => {
+					record(input.didDocument, input.keys, input.version);
+					return session.importDid(input);
 				},
 				statusLists: createStatusListSession(this.tenantAgent() as never),
 			})

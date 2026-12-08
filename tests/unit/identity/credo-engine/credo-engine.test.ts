@@ -731,7 +731,7 @@ describe('methods another agent will build', () => {
 			'reinstateCredentials',
 			'createTokenStatusList',
 			'setTokenStatus',
-			'signStatusLists',
+			'finishDidUpdate',
 			'getTokenStatus',
 		];
 		const proto = Object.getOwnPropertyNames(Object.getPrototypeOf(engine)).filter(

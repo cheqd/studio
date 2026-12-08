@@ -44,6 +44,8 @@ export interface RecordedDid {
 	keys: DidKeyLink[];
 	/** Absent until Studio updates the DID. */
 	written?: WrittenDidVersion;
+	/** When the record was last saved, by the clock of that instance, in milliseconds. */
+	savedAt?: number;
 }
 
 /** What the engine needs from a customer's Credo tenant beyond creating resources. Signing only; no ledger writes. */

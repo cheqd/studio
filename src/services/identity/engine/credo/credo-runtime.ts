@@ -240,8 +240,9 @@ function session(tenantAgent: TenantAgentLike): CredoTenantSession {
 			const result = await tenantAgent.modules.cheqd.createResource(did, resource);
 			return { state: result.resourceState.state, reason: result.resourceState.reason };
 		},
-		async importDid({ did, didDocument, keys }) {
+		async importDid({ did, didDocument, keys, version }) {
 			await tenantAgent.dids.import({ did, didDocument: toCredoDocument(didDocument), keys, overwrite: true });
+			if (version) await noteVersion(did, version);
 		},
 		async importKey(privateJwk, keyId) {
 			try {

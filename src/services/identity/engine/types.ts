@@ -66,6 +66,14 @@ export interface EngineDidResolution {
 	didResolutionMetadata: JsonObject;
 }
 
+/** What an earlier DID update had left to do after it reached the ledger, and has been done now. */
+export interface EngineDidUpdateRemainder {
+	/** The keys (full DID URLs) that were on the ledger and not in Studio's own record of the DID. */
+	recoveredKeys: string[];
+	/** How many status lists were signed with the DID's current keys. */
+	signedLists: number;
+}
+
 export interface EngineImportKey {
 	privateKeyHex: string;
 	type: EngineKeyType | string;
