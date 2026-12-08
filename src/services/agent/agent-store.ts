@@ -35,7 +35,7 @@ import type {
 	StoredCredentialOwners,
 	TokenStatusListRecord,
 } from '../../types/agent.js';
-import { actsForExists, conflict } from './agent-errors.js';
+import { actsForExists, conflict, notFound } from './agent-errors.js';
 
 export interface NewAgent {
 	customerId: string;
@@ -72,8 +72,13 @@ export interface NewAuditEntry {
 	metadata: Record<string, unknown>;
 }
 
+/** The status list entry of a grant's credential. It changes when the expiry does, so it names the credential. */
+export type GrantStatusEntry = Pick<AuthorityGrantRecord, 'statusListId' | 'statusIndex'>;
+
 /** What replaces a grant's credential when its expiry changes. The grant keeps its id. */
 export interface GrantReplacement {
+	/** The entry of the credential being replaced, already revoked on the ledger. */
+	replaces: GrantStatusEntry;
 	issuerDid: string;
 	subjectDid: string;
 	format: 'sd-jwt-vc' | 'jwt';
@@ -163,7 +168,21 @@ export interface AgentStore {
 		page: { limit: number; offset: number; q?: string }
 	): Promise<{ items: AgentRecord[]; total: number }>;
 	updateAgent(customerId: string, agentId: string, patch: AgentPatch): Promise<AgentRecord | null>;
-	softDeleteAgent(customerId: string, agentId: string): Promise<boolean>;
+	/**
+	 * `updateAgent` for a patch that changes the status, once the payment address bindings in `followed` have it on the
+	 * ledger. Changes nothing and answers `binding-added` when the agent has an unrevoked binding that is not among them.
+	 */
+	updateAgentStatus(
+		customerId: string,
+		agentId: string,
+		patch: AgentPatch,
+		followed: ReadonlySet<string>
+	): Promise<AgentRecord | null | 'binding-added'>;
+	/**
+	 * Deletes the agent only if it has no unrevoked grant or payment address (`in-use` otherwise). Once it is deleted,
+	 * `createGrant` and `createBinding` refuse it, so nothing live can be attached to a deleted agent.
+	 */
+	softDeleteAgent(customerId: string, agentId: string): Promise<'deleted' | 'in-use' | 'not-found'>;
 
 	latestCardVersion(customerId: string, agentId: string): Promise<number>;
 	createCard(card: NewAgentCard): Promise<AgentCardRecord>;
@@ -179,10 +198,21 @@ export interface AgentStore {
 	/** Every grant of several agents of one customer (one query), with issuer DIDs. No credential is loaded. */
 	listGrantsForAgents(customerId: string, agentIds: string[]): Promise<AuthorityGrantWithStatus[]>;
 	createGrant(grant: NewGrant): Promise<AuthorityGrantRecord>;
-	markGrantRevoked(customerId: string, agentId: string, grantId: string): Promise<AuthorityGrantWithStatus | null>;
+	/**
+	 * Marks the grant revoked if `revoked`, the entry the caller revoked on the ledger, is still the grant's. Returns the
+	 * grant as it now is: without `revokedAt` when its credential was replaced meanwhile, so the caller must revoke the
+	 * new entry. Null when the grant is not found.
+	 */
+	markGrantRevoked(
+		customerId: string,
+		agentId: string,
+		grantId: string,
+		revoked: GrantStatusEntry
+	): Promise<AuthorityGrantWithStatus | null>;
 	/**
 	 * In one transaction: records a new credential for the grant, points the grant at it (new status list entry and
-	 * expiry), and marks the old credential revoked. The grant id does not change. Null when the grant is not found.
+	 * expiry), and marks the old credential revoked. The grant id does not change. Null, with nothing written, when the
+	 * grant is not found, is revoked, or no longer has the entry in `replaces`.
 	 */
 	replaceGrantCredential(
 		customerId: string,
@@ -209,7 +239,7 @@ export interface AgentStore {
 	/** Every binding of the agent (live and revoked), newest first. Rows only: no credential is loaded. */
 	listBindings(customerId: string, agentId: string): Promise<PaymentAddressBindingRecord[]>;
 	listLiveBindings(customerId: string, agentId: string): Promise<PaymentAddressBindingWithStatus[]>;
-	/** Throws a 409 `conflict` when the account is already bound to the agent and not revoked. */
+	/** Throws a 409 `conflict` when the account is already bound to the agent and not revoked, or the agent is not active. */
 	createBinding(binding: NewPaymentAddressBinding): Promise<PaymentAddressBindingRecord>;
 	markBindingRevoked(
 		customerId: string,
@@ -439,26 +469,87 @@ export class TypeormAgentStore implements AgentStore {
 		return this.getAgent(customerId, agentId);
 	}
 
-	async softDeleteAgent(customerId: string, agentId: string): Promise<boolean> {
+	async updateAgentStatus(
+		customerId: string,
+		agentId: string,
+		patch: AgentPatch,
+		followed: ReadonlySet<string>
+	): Promise<AgentRecord | null | 'binding-added'> {
 		need(customerId, agentId);
-		const repository = this.db.getRepository(AgentEntity);
-		const updated = await repository.update({ agentId, customer: { customerId } }, { status: 'deleted' });
-		if (!updated.affected) return false;
-		const row = await repository.findOne({
-			where: { agentId, customer: { customerId } },
-			relations: { identifier: true },
+		const outcome = await this.db.transaction(async (manager: EntityManager) => {
+			if (!(await this.lockAgent(manager, customerId, agentId))) return null;
+			const live = await manager.getRepository(PaymentAddressBindingEntity).find({
+				where: { agent: { agentId }, customer: { customerId }, revokedAt: IsNull() },
+				select: { id: true },
+			});
+			if (live.some(({ id }) => !followed.has(id))) return 'binding-added' as const;
+			await manager.getRepository(AgentEntity).update({ agentId, customer: { customerId } }, patch as never);
+			return 'updated' as const;
 		});
-		const deleted = await repository.softDelete({ agentId, customer: { customerId } });
-		if (row?.identifier?.did) {
-			// Only a record on the DID: nothing is deactivated on the ledger
-			await this.db
-				.getRepository(IdentifierEntity)
-				.update(
-					{ did: row.identifier.did, customer: { customerId } },
-					{ kind: 'agent', agentDeletedAt: new Date() }
-				);
-		}
-		return (deleted.affected ?? 0) > 0;
+		return outcome === 'updated' ? this.getAgent(customerId, agentId) : outcome;
+	}
+
+	async softDeleteAgent(customerId: string, agentId: string): Promise<'deleted' | 'in-use' | 'not-found'> {
+		need(customerId, agentId);
+		return this.db.transaction(async (manager: EntityManager) => {
+			if (!(await this.lockAgent(manager, customerId, agentId))) return 'not-found';
+			const live = { where: { agent: { agentId }, customer: { customerId }, revokedAt: IsNull() } };
+			if ((await manager.getRepository(AuthorityGrantEntity).count(live)) > 0) return 'in-use';
+			if ((await manager.getRepository(PaymentAddressBindingEntity).count(live)) > 0) return 'in-use';
+			const repository = manager.getRepository(AgentEntity);
+			await repository.update({ agentId, customer: { customerId } }, { status: 'deleted' });
+			const row = await repository.findOne({
+				where: { agentId, customer: { customerId } },
+				relations: { identifier: true },
+			});
+			await repository.softDelete({ agentId, customer: { customerId } });
+			if (row?.identifier?.did) {
+				// Only a record on the DID: nothing is deactivated on the ledger
+				await manager
+					.getRepository(IdentifierEntity)
+					.update(
+						{ did: row.identifier.did, customer: { customerId } },
+						{ kind: 'agent', agentDeletedAt: new Date() }
+					);
+			}
+			return 'deleted';
+		});
+	}
+
+	/**
+	 * Locks the agent's row for the rest of the transaction, so a new grant or payment address, a change of the
+	 * agent's status and its deletion take turns. Undefined when there is no such agent, or it has been deleted.
+	 */
+	private async lockAgent(
+		manager: EntityManager,
+		customerId: string,
+		agentId: string
+	): Promise<{ status: string } | undefined> {
+		const rows: { status: string }[] = await manager.query(
+			`SELECT "status" FROM "agent" WHERE "agentId" = $1 AND "customerId" = $2 AND "deletedAt" IS NULL FOR UPDATE`,
+			[agentId, customerId]
+		);
+		return rows[0];
+	}
+
+	/**
+	 * Locks the grant's row for the rest of the transaction if it is unrevoked and still has this status list entry.
+	 * Postgres checks the conditions again after waiting for the row, so of two changes at once only one finds it.
+	 */
+	private async lockGrantAt(
+		manager: EntityManager,
+		customerId: string,
+		agentId: string,
+		grantId: string,
+		entry: GrantStatusEntry
+	): Promise<{ issuedCredentialId: string | null } | undefined> {
+		const rows: { issuedCredentialId: string | null }[] = await manager.query(
+			`SELECT "issuedCredentialId" FROM "authorityGrant"
+			 WHERE "id" = $1 AND "agentId" = $2 AND "customerId" = $3 AND "revokedAt" IS NULL
+			 AND "statusListId" IS NOT DISTINCT FROM $4 AND "statusIndex" IS NOT DISTINCT FROM $5 FOR UPDATE`,
+			[grantId, agentId, customerId, entry.statusListId ?? null, entry.statusIndex ?? null]
+		);
+		return rows[0];
 	}
 
 	async latestCardVersion(customerId: string, agentId: string): Promise<number> {
@@ -552,16 +643,12 @@ export class TypeormAgentStore implements AgentStore {
 	}
 
 	/**
-	 * One active-or-suspended acts-for grant per agent, safe against concurrent requests: the agent row is locked
-	 * (`FOR UPDATE`) for the rest of the transaction, so two requests for the same agent take turns and the second
+	 * One active-or-suspended acts-for grant per agent, safe against concurrent requests: the caller has locked the agent
+	 * row (`lockAgent`) for the rest of the transaction, so two requests for the same agent take turns and the second
 	 * sees the first's grant. "Live" is not revoked and not expired, which cannot be a unique index (expiry depends
 	 * on the current time), hence the lock. Rows that already break the rule are left alone and only block a new one.
 	 */
 	private async assertNoLiveActsFor(manager: EntityManager, grant: NewGrant, now: Date): Promise<void> {
-		await manager.query(`SELECT "agentId" FROM "agent" WHERE "agentId" = $1 AND "customerId" = $2 FOR UPDATE`, [
-			grant.agentId,
-			grant.customerId,
-		]);
 		const existing = await manager.getRepository(AuthorityGrantEntity).find({
 			where: {
 				agent: { agentId: grant.agentId },
@@ -578,6 +665,7 @@ export class TypeormAgentStore implements AgentStore {
 		const sealed = await this.seal(grant.credential);
 		return this.db.transaction(async (manager: EntityManager) => {
 			const now = new Date();
+			if (!(await this.lockAgent(manager, grant.customerId, grant.agentId))) throw notFound();
 			if (grant.grantType === 'acts-for') await this.assertNoLiveActsFor(manager, grant, now);
 			const credential = new IssuedCredentialEntity(
 				'studio',
@@ -700,6 +788,10 @@ export class TypeormAgentStore implements AgentStore {
 		const sealed = await this.seal(binding.credential);
 		try {
 			return await this.db.transaction(async (manager: EntityManager) => {
+				const agent = await this.lockAgent(manager, binding.customerId, binding.agentId);
+				if (!agent) throw notFound();
+				// Suspended since the request was checked: the binding would stay valid on the ledger
+				if (agent.status !== 'active') throw conflict(`The agent is ${agent.status}`);
 				const credential = new IssuedCredentialEntity(
 					'studio',
 					'sd-jwt-vc',
@@ -793,27 +885,27 @@ export class TypeormAgentStore implements AgentStore {
 	async markGrantRevoked(
 		customerId: string,
 		agentId: string,
-		grantId: string
+		grantId: string,
+		revoked: GrantStatusEntry
 	): Promise<AuthorityGrantWithStatus | null> {
 		need(customerId, agentId, grantId);
-		const grant = await this.getGrant(customerId, agentId, grantId);
-		if (!grant) return null;
-		if (grant.revokedAt) return grant;
-		const revokedAt = new Date();
 		await this.db.transaction(async (manager: EntityManager) => {
+			const current = await this.lockGrantAt(manager, customerId, agentId, grantId, revoked);
+			if (!current) return;
+			const revokedAt = new Date();
 			await manager
 				.getRepository(AuthorityGrantEntity)
 				.update({ id: grantId, agent: { agentId }, customer: { customerId } }, { revokedAt });
-			if (grant.issuedCredentialId) {
+			if (current.issuedCredentialId) {
 				await manager
 					.getRepository(IssuedCredentialEntity)
 					.update(
-						{ issuedCredentialId: grant.issuedCredentialId, customer: { customerId } },
+						{ issuedCredentialId: current.issuedCredentialId, customer: { customerId } },
 						{ status: 'revoked', statusUpdatedAt: revokedAt }
 					);
 			}
 		});
-		return { ...grant, revokedAt };
+		return this.getGrant(customerId, agentId, grantId);
 	}
 
 	async replaceGrantCredential(
@@ -826,7 +918,9 @@ export class TypeormAgentStore implements AgentStore {
 		const grant = await this.getGrant(customerId, agentId, grantId);
 		if (!grant) return null;
 		const sealed = await this.seal(replacement.credential);
-		await this.db.transaction(async (manager: EntityManager) => {
+		const replaced = await this.db.transaction(async (manager: EntityManager) => {
+			const current = await this.lockGrantAt(manager, customerId, agentId, grantId, replacement.replaces);
+			if (!current) return false;
 			const now = new Date();
 			const credential = new IssuedCredentialEntity(
 				'studio',
@@ -842,7 +936,11 @@ export class TypeormAgentStore implements AgentStore {
 					expiresAt: replacement.expiresAt,
 					credentialStatus: { status_list: { idx: replacement.statusIndex, uri: replacement.statusUri } },
 					statusRegistry: { registryId: replacement.statusListId } as StatusRegistryEntity,
-					metadata: { agentId, grantType: grant.grantType, replaces: grant.issuedCredentialId ?? undefined },
+					metadata: {
+						agentId,
+						grantType: grant.grantType,
+						replaces: current.issuedCredentialId ?? undefined,
+					},
 				}
 			);
 			credential.engine = 'credo';
@@ -857,11 +955,11 @@ export class TypeormAgentStore implements AgentStore {
 					expiresAt: replacement.expiresAt,
 				}
 			);
-			if (grant.issuedCredentialId) {
+			if (current.issuedCredentialId) {
 				await manager
 					.getRepository(IssuedCredentialEntity)
 					.update(
-						{ issuedCredentialId: grant.issuedCredentialId, customer: { customerId } },
+						{ issuedCredentialId: current.issuedCredentialId, customer: { customerId } },
 						{ status: 'revoked', statusUpdatedAt: now }
 					);
 			}
@@ -879,8 +977,9 @@ export class TypeormAgentStore implements AgentStore {
 							}
 						: undefined,
 			});
+			return true;
 		});
-		return this.getGrant(customerId, agentId, grantId);
+		return replaced ? this.getGrant(customerId, agentId, grantId) : null;
 	}
 
 	async getStoredCredential(

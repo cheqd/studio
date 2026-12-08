@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { Cheqd } from '@cheqd/did-provider-cheqd';
+import { Cheqd, setOutboundFetch } from '@cheqd/did-provider-cheqd';
 import {
 	createBitstring,
 	decodeBitstring,
@@ -120,8 +120,7 @@ function veramoRun(input: Input, action: 'revoke' | 'suspend' | 'reinstate', ind
 		resourceType: string;
 	}[] = [];
 	const listUrl = `${RESOLVER}${DID}?resourceName=${input.name}&resourceType=${input.type}`;
-	const realFetch = globalThis.fetch;
-	globalThis.fetch = (async (url: string | URL) => {
+	setOutboundFetch(async (url) => {
 		const text = String(url);
 		if (text.endsWith('/metadata')) {
 			return Response.json({
@@ -141,7 +140,7 @@ function veramoRun(input: Input, action: 'revoke' | 'suspend' | 'reinstate', ind
 		}
 		if (text.split('#')[0] === listUrl || text === listUrl) return Response.json(input.content);
 		throw new Error(`unexpected fetch ${text}`);
-	}) as typeof fetch;
+	});
 
 	const broadcast = async (args: { payload: any }) => {
 		captured.push(args.payload);
@@ -183,7 +182,7 @@ function veramoRun(input: Input, action: 'revoke' | 'suspend' | 'reinstate', ind
 	};
 	return run()
 		.finally(() => {
-			globalThis.fetch = realFetch;
+			setOutboundFetch(undefined);
 		})
 		.then((result: any) => ({ result, captured }));
 }
@@ -347,17 +346,20 @@ describe('T4: the next version of a legacy list is byte-identical on Credo and V
 });
 
 describe('T3: Veramo reads and updates what Credo writes', () => {
+	const publicKeyHex = '11'.repeat(32);
+	const publicKeyJwk = { kty: 'OKP', crv: 'Ed25519', x: Buffer.from(publicKeyHex, 'hex').toString('base64url') };
+	const didDocument = {
+		id: DID,
+		verificationMethod: [{ id: `${DID}#key-1`, type: 'JsonWebKey2020', publicKeyJwk }],
+		authentication: [`${DID}#key-1`],
+	};
 	const runtime = (written: any[]) =>
 		({
 			readResource: async () => {
 				throw new Error('not needed');
 			},
 			resolveDid: async () => ({
-				didDocument: {
-					id: DID,
-					verificationMethod: [{ id: `${DID}#key-1`, type: 'Ed25519VerificationKey2020' }],
-					authentication: [`${DID}#key-1`],
-				},
+				didDocument,
 				didDocumentMetadata: {},
 				didResolutionMetadata: {},
 			}),
@@ -367,12 +369,22 @@ describe('T3: Veramo reads and updates what Credo writes', () => {
 						written.push(resource);
 						return { state: 'finished' };
 					},
-					statusLists: { signBitstringProof: async () => 'eyJhbGciOiJFZERTQSJ9.eyJpc3MiOiJ4In0.c2ln' },
+					statusLists: {
+						recordedDid: async () => ({
+							didDocument,
+							keys: [{ didDocumentRelativeKeyId: '#key-1', kmsKeyId: publicKeyHex }],
+						}),
+						signBitstringProof: async () => 'eyJhbGciOiJFZERTQSJ9.eyJpc3MiOiJ4In0.c2ln',
+					},
 				}),
 		}) as any;
 	const lists = (written: any[]) =>
 		new CredoStatusLists({
-			store: { isDidOwned: async () => true, findPayerAccount: async () => ({ address: 'cheqd1x', kid: 'k' }) },
+			store: {
+				isDidOwned: async () => true,
+				findPayerAccount: async () => ({ address: 'cheqd1x', kid: 'k' }),
+				findOwnedKey: async () => ({ kid: publicKeyHex }) as never,
+			},
 			runtime: { ...runtime(written) },
 			withPayerLock: (_a, work) => work(),
 			ensureTenant: async () => 'tenant',

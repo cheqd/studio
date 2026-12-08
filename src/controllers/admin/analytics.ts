@@ -3,6 +3,7 @@ import { query } from 'express-validator';
 import { StatusCodes } from 'http-status-codes';
 import { validate } from '../validator/decorator.js';
 import { singleChoice } from '../validator/single-choice.js';
+import { internalErrorBody } from '../../middleware/internal-errors.js';
 import { LedgerIndexer } from '../../services/ledger/ledger-indexer.js';
 import {
 	AdminAnalyticsService,
@@ -129,14 +130,12 @@ export class AnalyticsAdminController {
 		...paginationValidators,
 	];
 
-	private async run(response: Response, work: () => Promise<unknown>) {
+	private async run(request: Request, response: Response, work: () => Promise<unknown>) {
 		if (!requireStaffScope(response, STAFF_SCOPES.analyticsRead)) return response;
 		try {
 			return response.status(StatusCodes.OK).json(await work());
 		} catch (error) {
-			return response
-				.status(StatusCodes.INTERNAL_SERVER_ERROR)
-				.json({ error: `Internal error: ${(error as Error)?.message || error}` });
+			return response.status(StatusCodes.INTERNAL_SERVER_ERROR).json(internalErrorBody(request, error));
 		}
 	}
 
@@ -196,7 +195,7 @@ export class AnalyticsAdminController {
 	 */
 	@validate
 	public async overview(request: Request, response: Response) {
-		return this.run(response, () => this.service().overview(windowOf(request), segmentOf(request)));
+		return this.run(request, response, () => this.service().overview(windowOf(request), segmentOf(request)));
 	}
 
 	/**
@@ -243,7 +242,7 @@ export class AnalyticsAdminController {
 	 */
 	@validate
 	public async endpoints(request: Request, response: Response) {
-		return this.run(response, () => this.service().endpoints(windowOf(request), segmentOf(request)));
+		return this.run(request, response, () => this.service().endpoints(windowOf(request), segmentOf(request)));
 	}
 
 	/**
@@ -294,7 +293,9 @@ export class AnalyticsAdminController {
 	@validate
 	public async topAccounts(request: Request, response: Response) {
 		const limit = Number(request.query.limit ?? DEFAULT_TOP_LIMIT);
-		return this.run(response, () => this.service().topAccounts(windowOf(request), segmentOf(request), limit));
+		return this.run(request, response, () =>
+			this.service().topAccounts(windowOf(request), segmentOf(request), limit)
+		);
 	}
 
 	/**
@@ -330,8 +331,8 @@ export class AnalyticsAdminController {
 	 *       500:
 	 *         $ref: '#/components/schemas/InternalError'
 	 */
-	public async planMix(_request: Request, response: Response) {
-		return this.run(response, () => this.service().planMix());
+	public async planMix(request: Request, response: Response) {
+		return this.run(request, response, () => this.service().planMix());
 	}
 
 	/**
@@ -409,7 +410,7 @@ export class AnalyticsAdminController {
 	public async funnels(request: Request, response: Response) {
 		const journey = request.query.journey as Journey;
 		const cohort = request.query.cohort === 'week' ? ('week' as const) : undefined;
-		return this.run(response, () =>
+		return this.run(request, response, () =>
 			cohort
 				? this.service().funnel(journey, windowOf(request), segmentOf(request), cohort)
 				: this.service().funnel(journey, windowOf(request), segmentOf(request))
@@ -484,7 +485,7 @@ export class AnalyticsAdminController {
 	public async stalled(request: Request, response: Response) {
 		const journey = request.query.journey as Journey;
 		const step = request.query.step as string;
-		return this.run(response, () =>
+		return this.run(request, response, () =>
 			this.service().stalledAccounts(
 				journey,
 				step,
@@ -556,8 +557,10 @@ export class AnalyticsAdminController {
 	 */
 	@validate
 	public async faucetToLedger(request: Request, response: Response) {
-		LedgerIndexer.instance.maybeRun();
-		return this.run(response, () => this.service().faucetToLedger(windowOf(request), segmentOf(request)));
+		return this.run(request, response, () => {
+			LedgerIndexer.instance.maybeRun();
+			return this.service().faucetToLedger(windowOf(request), segmentOf(request));
+		});
 	}
 
 	/**
@@ -616,7 +619,9 @@ export class AnalyticsAdminController {
 	 */
 	@validate
 	public async ledgerWritesReport(request: Request, response: Response) {
-		LedgerIndexer.instance.maybeRun();
-		return this.run(response, () => this.ledgerWrites().ledgerWrites(rangeOf(request)));
+		return this.run(request, response, () => {
+			LedgerIndexer.instance.maybeRun();
+			return this.ledgerWrites().ledgerWrites(rangeOf(request));
+		});
 	}
 }

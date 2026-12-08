@@ -1,9 +1,14 @@
 import type { Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
-import { UnusableStatusListError } from './issuance-status.js';
+import { StatusListIndexError, UnusableStatusListError } from './issuance-status.js';
 import { LedgerUnavailableError } from '../services/identity/ledger-lock.js';
 import { EngineNotImplementedError } from '../services/identity/engine/credo-engine.js';
-import { EngineGoneError, EngineRoutingUnavailableError } from '../services/identity/engine/errors.js';
+import {
+	EngineGoneError,
+	EngineRoutingUnavailableError,
+	StatusListsNotSignedError,
+} from '../services/identity/engine/errors.js';
+import { NOT_FOUND_MESSAGE } from '../services/identity/ownership-error.js';
 import {
 	CredoConfigurationError,
 	CredoExtraSignersNotSupportedError,
@@ -42,6 +47,7 @@ export interface MappedEngineError {
  * `{ error }` envelope the legacy routes use and adds `code`.
  *
  *   LedgerUnavailable / EngineRoutingUnavailable -> 503 + Retry-After (nothing was written)
+ *   StatusListsNotSigned                          -> 502 (the DID was updated, its status lists are not finished)
  *   Gone                                          -> 410
  *   NotSupported                                  -> 501
  *   NotImplementedByEngine                        -> 501, without naming the method
@@ -49,6 +55,7 @@ export interface MappedEngineError {
  *   CredoExtraSignersNotSupported                 -> 400 (publicKeyHexs on a Credo DID)
  *   CredoUndefinedTerms                           -> 400 (JSON-LD attributes no @context defines)
  *   UnusableStatusList                            -> 400 (a list that cannot be issued against)
+ *   StatusListIndex                               -> 400 (a position other than the next one)
  *   JSON-LD context that cannot be loaded         -> 400, naming it when the library does
  *   CredoConfigurationError                       -> 503, without the variable names (they are logged)
  *   CredoTenantMissing                            -> 500, as before
@@ -74,6 +81,9 @@ export function mapEngineError(error: unknown, options: { log?: boolean } = {}):
 			retryAfterSeconds: error.retryAfterSeconds,
 		};
 	}
+	if (error instanceof StatusListsNotSignedError) {
+		return { status: error.status, code: error.code, error: error.message };
+	}
 	if (error instanceof EngineGoneError) return { status: StatusCodes.GONE, code: error.code, error: error.message };
 	if (error instanceof CredoNotSupportedError) {
 		return { status: StatusCodes.NOT_IMPLEMENTED, code: error.code, error: error.message };
@@ -91,13 +101,15 @@ export function mapEngineError(error: unknown, options: { log?: boolean } = {}):
 	if (error instanceof CredoUndefinedTermsError) {
 		return { status: StatusCodes.BAD_REQUEST, code: error.code, error: error.message };
 	}
-	if (error instanceof UnusableStatusListError) {
+	if (error instanceof UnusableStatusListError || error instanceof StatusListIndexError) {
 		return { status: StatusCodes.BAD_REQUEST, code: error.code, error: error.message };
 	}
 	const context = unloadableContext(error);
 	if (context) return { status: StatusCodes.BAD_REQUEST, code: 'context_unavailable', error: context };
 	if (error instanceof CredoOwnershipError) {
-		return { status: StatusCodes.NOT_FOUND, code: 'not_found', error: error.message };
+		// The body every other "not yours" gets, with no code: an unknown identifier and another account's can be looked
+		// for by different engines, and a body per engine would tell the two apart
+		return { status: StatusCodes.NOT_FOUND, error: NOT_FOUND_MESSAGE };
 	}
 	if (error instanceof CredoConfigurationError) {
 		if (log) console.error(`Identity engine is not configured: ${error.problems.join('; ')}`);

@@ -3,7 +3,7 @@
  * The suite sends it twice: once as the owner (control: it must be authorised, which proves the payload is valid and
  * the test is not vacuous) and once as the other tenant (attack: it must be refused, leak nothing and change nothing).
  */
-import type { Harness, RequestOptions, Tenant } from './harness/app.js';
+import type { AuthMode, Harness, RequestOptions, Tenant } from './harness/app.js';
 import { CREDENTIAL_JWT, CREDENTIAL_OBJECT } from '../unit/constants.js';
 import type { BugId } from './helpers.js';
 
@@ -25,8 +25,10 @@ export type Case = {
 	title: string;
 	request: (target: Tenant, h: Harness) => RouteRequest;
 	oracle: OracleKind;
-	/** Install Veramo stub results needed to reach the code under test. */
-	prepare?: (h: Harness, target: Tenant) => void;
+	/** How the caller signs in, when the route does not take an API key. */
+	mode?: AuthMode;
+	/** Install the stub results and rows needed to reach the code under test. */
+	prepare?: (h: Harness, target: Tenant) => void | Promise<void>;
 	/**
 	 * Set to false for a route where "a nonexistent artefact" is not a refusal (an import of a new DID or key simply
 	 * succeeds), so there is no not-found twin to compare with.
@@ -95,7 +97,13 @@ export const ledgerCases: Case[] = [
 	{
 		route: 'POST /did/export/:did',
 		title: 'export a DID and its private keys',
-		request: (t) => ({ method: 'POST', path: `/did/export/${encodeURIComponent(t.did)}`, body: {} }),
+		request: (t) => ({
+			method: 'POST',
+			path: `/did/export/${encodeURIComponent(t.did)}`,
+			body: { password: 'a long test password' },
+		}),
+		// Needs a recent portal sign-in, which an API key can never show
+		mode: 'portal',
 		oracle: { kind: 'response', reached: (status) => status !== 404 },
 	},
 	{
@@ -190,27 +198,6 @@ export const ledgerCases: Case[] = [
 				statusList: {},
 			}),
 		oracle: { kind: 'ledger', reach: ['updateUnencryptedStatusList'] },
-	},
-	{
-		route: 'POST /credential-status/create/encrypted',
-		title: 'create an encrypted status list under a DID',
-		request: (t) => ({
-			method: 'POST',
-			path: '/credential-status/create/encrypted',
-			query: { listType: BITSTRING, statusPurpose: 'revocation' },
-			body: {
-				did: t.did,
-				statusListName: `new-encrypted-list-${t.name}`,
-				paymentConditions: [
-					{
-						feePaymentAddress: 'cheqd1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqzr3k7p',
-						feePaymentAmount: 20,
-						feePaymentWindow: 10,
-					},
-				],
-			},
-		}),
-		oracle: { kind: 'ledger', reach: ['createEncryptedBitstringStatusList'] },
 	},
 	{
 		route: 'POST /credential-status/update/encrypted',

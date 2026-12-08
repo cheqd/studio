@@ -88,6 +88,31 @@
         }
       }
     },
+    "responses": {
+      "APIKeyNotAllowed": {
+        "description": "The caller authenticated with an API key and asked for more than that key allows (`code` is `api_key_not_allowed`), or the account lacks the scope (`forbidden`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "type": "string",
+                  "example": "An API key can only read or revoke itself. Sign in to the cheqd Studio portal to manage API keys."
+                },
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "api_key_not_allowed",
+                    "forbidden"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "schemas": {
       "AdminDayCount": {
         "type": "object",
@@ -1593,7 +1618,7 @@
     "/admin/api-key/create": {
       "post": {
         "summary": "Create a new API key",
-        "description": "Create a new API key",
+        "description": "Create a new API key. Needs a signed-in user; an API key cannot create API keys.",
         "tags": [
           "API Key"
         ],
@@ -1623,6 +1648,9 @@
           "401": {
             "$ref": "#/components/schemas/UnauthorizedError"
           },
+          "403": {
+            "$ref": "#/components/responses/APIKeyNotAllowed"
+          },
           "409": {
             "description": "The account already holds the maximum number of active API keys (API_KEY_MAX_ACTIVE_PER_CUSTOMER, default 10). Revoke one first."
           },
@@ -1635,7 +1663,7 @@
     "/admin/api-key/update": {
       "post": {
         "summary": "Update an existing API key",
-        "description": "Update an existing API key",
+        "description": "Update an existing API key. Needs a signed-in user; an API key cannot update API keys, itself included.",
         "tags": [
           "API Key"
         ],
@@ -1665,6 +1693,9 @@
           "401": {
             "$ref": "#/components/schemas/UnauthorizedError"
           },
+          "403": {
+            "$ref": "#/components/responses/APIKeyNotAllowed"
+          },
           "500": {
             "$ref": "#/components/schemas/InternalError"
           }
@@ -1674,7 +1705,7 @@
     "/admin/api-key/revoke": {
       "delete": {
         "summary": "Revoke an existing API key",
-        "description": "Revoke an existing API key",
+        "description": "Revoke an existing API key. A caller that authenticates with an API key can revoke only that key.",
         "tags": [
           "API Key"
         ],
@@ -1704,6 +1735,9 @@
           "401": {
             "$ref": "#/components/schemas/UnauthorizedError"
           },
+          "403": {
+            "$ref": "#/components/responses/APIKeyNotAllowed"
+          },
           "500": {
             "$ref": "#/components/schemas/InternalError"
           }
@@ -1713,7 +1747,7 @@
     "/admin/api-key/list": {
       "get": {
         "summary": "List all API keys",
-        "description": "List all API keys",
+        "description": "List all API keys. Needs a signed-in user; an API key cannot list API keys.",
         "tags": [
           "API Key"
         ],
@@ -1734,6 +1768,9 @@
           "401": {
             "$ref": "#/components/schemas/UnauthorizedError"
           },
+          "403": {
+            "$ref": "#/components/responses/APIKeyNotAllowed"
+          },
           "404": {
             "$ref": "#/components/schemas/NotFoundError"
           },
@@ -1746,7 +1783,7 @@
     "/admin/api-key/get": {
       "get": {
         "summary": "Get an API key",
-        "description": "Get an API key. If the API key is not provided, the latest not revoked API key it returns.",
+        "description": "Get an API key. If the API key is not provided, the latest not revoked API key is returned. A caller that authenticates with an API key can get only that key.",
         "tags": [
           "API Key"
         ],
@@ -1776,6 +1813,9 @@
           },
           "401": {
             "$ref": "#/components/schemas/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/APIKeyNotAllowed"
           },
           "404": {
             "$ref": "#/components/schemas/NotFoundError"
@@ -2264,7 +2304,7 @@
     "/admin/organisation/update": {
       "post": {
         "summary": "Update an organisation",
-        "description": "Update an organisation",
+        "description": "Update the name or description of an organisation. The email is the address the account signed up with and cannot be changed here.",
         "tags": [
           "Organisation"
         ],

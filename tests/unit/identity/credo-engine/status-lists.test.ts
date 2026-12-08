@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it } from '@jest/globals';
-import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, type JsonWebKey } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import {
 	createBitstring,
@@ -9,8 +9,12 @@ import {
 	decodeBitstring,
 } from '@credo-ts/cheqd';
 import { CredoEngine } from '../../../../src/services/identity/engine/credo/credo-engine.js';
-import { EncryptedStatusListNotSupportedError } from '../../../../src/services/identity/engine/credo/status-lists.js';
-import type { CredoTenantSession } from '../../../../src/services/identity/engine/credo/ports.js';
+import {
+	EncryptedStatusListNotSupportedError,
+	type StatusListVersion,
+} from '../../../../src/services/identity/engine/credo/status-lists.js';
+import type { CredoTenantSession, DidKeyLink } from '../../../../src/services/identity/engine/credo/ports.js';
+import { publicKeyHexFromJwk } from '../../../../src/services/identity/engine/credo/key-material.js';
 import type { LedgerResourceRead } from '../../../../src/services/identity/engine/credo/status-list-types.js';
 import { SafeFetchError, type SafeFetch } from '../../../../src/helpers/safe-fetch.js';
 import { EngineGoneError } from '../../../../src/services/identity/engine/errors.js';
@@ -42,6 +46,8 @@ class StatusRuntime extends FakeRuntime {
 	resources = new Map<string, { resource: unknown; meta: ReturnType<typeof metaOf> }>(); // by did url
 	tokenLists = new Map<string, string>(); // `${did}|${name}`
 	didDocuments = new Map<string, Record<string, unknown>>();
+	/** The KMS key of each method, in the tenant's record of its DIDs. */
+	links: DidKeyLink[] = [];
 	signed: unknown[] = [];
 	written: {
 		did: string;
@@ -70,7 +76,9 @@ class StatusRuntime extends FakeRuntime {
 	}
 	async readTokenStatusList(did: string, name: string) {
 		const jwt = this.tokenLists.get(`${did}|${name}`);
-		return jwt ? { format: 'jwt' as const, statusList: jwt, resourceId: 'r', version: 'v' } : null;
+		return jwt
+			? { format: 'jwt' as const, statusList: jwt, resourceId: 'r', version: 'v', created: new Date(0) }
+			: null;
 	}
 	async resolveDid(did?: string) {
 		const didDocument = this.didDocuments.get(did ?? '') ?? null;
@@ -95,6 +103,10 @@ class StatusRuntime extends FakeRuntime {
 					return result;
 				},
 				statusLists: {
+					recordedDid: async (did) => {
+						const didDocument = this.didDocuments.get(did) as never;
+						return didDocument ? { didDocument, keys: this.links } : null;
+					},
 					signBitstringProof: async (input) => {
 						this.signed.push(input);
 						return 'proof.jwt.value';
@@ -145,6 +157,7 @@ function harness(): Harness {
 				claimed.asked.push(`${customerId}|${did}|${name}`);
 				return claimed.count;
 			},
+			signedLists: async () => [],
 		},
 		withPayerLock: async (address, work) => {
 			events.push(`lock:${address}`);
@@ -158,15 +171,38 @@ function harness(): Harness {
 	store.addPayer('alice', 'testnet', 'cheqd1alice');
 	store.addPayer('bob', 'testnet', 'cheqd1bob');
 	store.identifiers.push({ did: DID, provider: 'did:cheqd:testnet', keyIds: [], services: [], customerId: 'alice' });
+	const h = { engine, store, runtime, events, fetchCalls, fetchBody, claimed };
 	runtime.didDocuments.set(DID, {
 		id: DID,
 		verificationMethod: [
-			{ id: `${DID}#key-1`, type: 'JsonWebKey2020', publicKeyJwk: { kty: 'EC', crv: 'P-256' } },
-			{ id: `${DID}#key-2`, type: 'Ed25519VerificationKey2020' },
+			{ id: `${DID}#key-1`, type: 'JsonWebKey2020', publicKeyJwk: hold(h, '#key-1', newJwk('ec')) },
+			{ id: `${DID}#key-2`, type: 'JsonWebKey2020', publicKeyJwk: hold(h, '#key-2', newJwk('ed25519')) },
 		],
 		authentication: [`${DID}#key-1`, `${DID}#key-2`],
 	});
-	return { engine, store, runtime, events, fetchCalls, fetchBody, claimed };
+	return h;
+}
+
+const newJwk = (type: 'ec' | 'ed25519'): JsonWebKey =>
+	(type === 'ec'
+		? generateKeyPairSync('ec', { namedCurve: 'P-256' })
+		: generateKeyPairSync('ed25519')
+	).publicKey.export({ format: 'jwk' }) as JsonWebKey;
+
+/** Makes a key one that alice holds in Studio, linked to this method of her DID. */
+function hold(h: Pick<Harness, 'store' | 'runtime'>, relativeId: string, jwk: JsonWebKey): JsonWebKey {
+	const kid = publicKeyHexFromJwk(jwk);
+	h.store.keys.push({
+		kid,
+		type: jwk.kty === 'EC' ? 'Secp256r1' : 'Ed25519',
+		publicKeyHex: kid,
+		customerId: 'alice',
+	});
+	h.runtime.links = [
+		...h.runtime.links.filter((link) => link.didDocumentRelativeKeyId !== relativeId),
+		{ didDocumentRelativeKeyId: relativeId, kmsKeyId: kid },
+	];
+	return jwk;
 }
 
 const sl2021Content = (indices: number[] = [], purpose = 'revocation', extra: Record<string, unknown> = {}) => {
@@ -500,6 +536,103 @@ describe('status list updates', () => {
 				alice
 			)
 		).rejects.toThrow(/newStatus must be 0-3/);
+	});
+});
+
+describe.each([
+	['StatusList2021', 'StatusList2021Revocation', (set: number[]) => sl2021Content(set)],
+	[
+		'BitstringStatusList',
+		'BitstringStatusListCredential',
+		(set: number[]) => bitstringContent(set.map((index): [number, number] => [index, 1])),
+	],
+])('%s updates when the node that answers is behind the last write', (listType, resourceType, content) => {
+	const block = (n: number) => new Date(Date.UTC(2026, 11, 1) + n * 6000);
+	const size = listType === 'StatusList2021' ? 1 : 2;
+	let h: Harness;
+	let engine: CredoEngine;
+	let versions: Map<string, StatusListVersion>;
+	let ledger: LedgerResourceRead[];
+	/** How many versions the node that answers is behind, for each read in turn; then it is up to date. */
+	let lag: number[];
+	let recordFails: boolean;
+
+	beforeEach(() => {
+		h = harness();
+		versions = new Map();
+		const first = { ...metaOf(DID, 'first', 'list', resourceType), created: block(0) };
+		ledger = [{ resource: content([]), resourceMetadata: first }];
+		lag = [];
+		recordFails = false;
+		h.runtime.readResource = async (url) => {
+			const byId = ledger.find((read) => url.endsWith(`/resources/${read.resourceMetadata?.id}`));
+			if (url.includes('/resources/')) return byId ?? { error: 'notFound' };
+			return ledger.at(-1 - (lag.shift() ?? 0)) as LedgerResourceRead;
+		};
+		h.runtime.put = (did, name, type, resource, id = 'x') => {
+			// A version the customer wrote could be called anything; Studio's are times by its own clock
+			const meta = { ...metaOf(did, id, name, type, 'v'), created: block(ledger.length) };
+			ledger.push({ resource, resourceMetadata: meta });
+			return id;
+		};
+		engine = new CredoEngine({
+			store: h.store,
+			runtime: h.runtime,
+			withPayerLock: async (_address, work) => work(),
+			resolverUrl: URL_BASE,
+			statusListVersions: {
+				last: async (_did, name, type) => versions.get(`${name}|${type}`),
+				record: async (_did, name, type, written) => {
+					if (recordFails) throw new Error('database gone');
+					versions.set(`${name}|${type}`, written);
+				},
+			},
+			statusListSleep: async () => undefined,
+		});
+	});
+	const revoke = (index: number) =>
+		engine.updateUnencryptedStatusList(
+			DID,
+			listType,
+			{ statusListName: 'list', statusAction: 1, indices: [index] },
+			alice
+		);
+	const revoked = () => {
+		const stored = ledger.at(-1)!.resource as any;
+		const list = stored.StatusList2021 ?? stored.bitstringStatusListCredential.credentialSubject;
+		const bits = decodeBitstring(list.encodedList);
+		return [5, 6, 7].filter((index) => getBitstringStatus(bits, index, size) === 1);
+	};
+
+	it('keeps the earlier revocation', async () => {
+		await revoke(5);
+		lag = [1, 1];
+		await revoke(6);
+		lag = [2, 1];
+		await revoke(7);
+		expect(revoked()).toEqual([5, 6, 7]);
+	});
+
+	it('writes nothing and answers unavailable if the node does not catch up', async () => {
+		await revoke(5);
+		lag = Array(50).fill(1);
+		await expect(revoke(6)).rejects.toMatchObject({ code: 'LedgerUnavailable' });
+		expect(ledger).toHaveLength(2);
+	});
+
+	it('builds on a version written elsewhere since', async () => {
+		await revoke(5);
+		h.runtime.put(DID, 'list', resourceType, content([5, 7]));
+		await revoke(6);
+		expect(revoked()).toEqual([5, 6, 7]);
+	});
+
+	it('reports a revocation that is on the ledger even if its version could not be noted', async () => {
+		const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+		recordFails = true;
+		expect(await revoke(5)).toMatchObject({ published: true });
+		expect(error).toHaveBeenCalled();
+		error.mockRestore();
 	});
 });
 
@@ -837,7 +970,7 @@ describe('Token Status List', () => {
 		h.runtime.didDocuments.set(DID, {
 			id: DID,
 			verificationMethod: [
-				{ id: `${DID}#key-1`, type: 'JsonWebKey2020', publicKeyJwk: { kty: 'EC', crv: 'P-256' } },
+				{ id: `${DID}#key-1`, type: 'JsonWebKey2020', publicKeyJwk: hold(h, '#key-1', newJwk('ec')) },
 			],
 			assertionMethod: [`${DID}#key-1`],
 		});
@@ -877,6 +1010,108 @@ describe('Token Status List', () => {
 		expect(h.runtime.signed[0]).toMatchObject({ alg: 'ES256', updates: [{ index: 5, status: 1 }] });
 		expect(new TextDecoder().decode(h.runtime.written[0].resource.data as Uint8Array)).toBe('updated.token.jwt');
 		expect(h.events.indexOf('lock:cheqd1alice')).toBeLessThan(h.events.indexOf('createResource'));
+	});
+
+	it('signs every kind of list with a key Studio holds when the DID lists an outside key first', async () => {
+		const method = (id: string, publicKeyJwk: object) => ({
+			id: `${DID}#${id}`,
+			type: 'JsonWebKey2020',
+			controller: DID,
+			publicKeyJwk,
+		});
+		h.runtime.didDocuments.set(DID, {
+			id: DID,
+			verificationMethod: [
+				method('own-ec', newJwk('ec')),
+				method('own-ed', newJwk('ed25519')),
+				method('key-1', hold(h, '#key-1', newJwk('ed25519'))),
+			],
+			assertionMethod: [`${DID}#own-ec`, `${DID}#own-ed`, `${DID}#key-1`],
+			authentication: [`${DID}#key-1`],
+		});
+
+		await h.engine.createTokenStatusList(DID, { name: 'new' }, alice);
+		h.runtime.tokenLists.set(`${DID}|tsl`, signedToken({ alg: 'EdDSA' }).jwt);
+		await h.engine.setTokenStatus!(DID, uri, [{ index: 5, status: 1 }], alice);
+		expect(h.runtime.signed).toHaveLength(2);
+		for (const signed of h.runtime.signed) expect(signed).toMatchObject({ didUrl: `${DID}#key-1`, alg: 'EdDSA' });
+	});
+
+	it('never undoes a revocation: a later suspension or reactivation of that entry is left out', async () => {
+		const token = signedToken({ alg: 'ES256' }); // 3 revoked, 4 suspended
+		hold(h, '#key-1', token.jwk);
+		publish(token);
+		await h.engine.setTokenStatus!(DID, uri, [{ index: 3, status: 0 }], alice);
+		expect(h.runtime.written).toHaveLength(0);
+		const updates = [3, 4].map((index) => ({ index, status: 0 as const }));
+		await h.engine.setTokenStatus!(DID, uri, updates, alice);
+		expect(h.runtime.signed[0]).toMatchObject({ updates: [{ index: 4, status: 0 }] });
+	});
+
+	describe('when the node that answers is behind the last write', () => {
+		// `version` is by the clock of the instance that wrote it, `created` by the ledger's. The instance that wrote the
+		// first version is ten minutes ahead.
+		const block = (n: number) => new Date(Date.UTC(2026, 11, 1) + n * 6000);
+		const old = { resourceId: 'r', version: '2026-12-01T00:10:00.000Z', created: block(0) }; // what the node first serves
+		const last = { resourceId: 'r2', version: '2026-12-01T00:00:06.000Z', created: block(1) };
+		const recorded = { resourceId: last.resourceId, version: last.version, builtOn: block(0).getTime() };
+		let recordedVersions: unknown[];
+		let pauses: number;
+		let engine: CredoEngine;
+		/** The list as each read in turn finds it; the last one repeats. */
+		const serve = (...reads: { resourceId: string; version: string; created: Date; revoked: number[] }[]) => {
+			h.runtime.readTokenStatusList = async () => {
+				const { revoked, ...version } = (reads.length > 1 ? reads.shift() : reads[0])!;
+				const entries = revoked.map((index): [number, number] => [index, 1]);
+				return { format: 'jwt' as const, statusList: signedToken({ alg: 'ES256', entries }).jwt, ...version };
+			};
+		};
+		beforeEach(() => {
+			recordedVersions = [];
+			pauses = 0;
+			engine = new CredoEngine({
+				store: h.store,
+				runtime: h.runtime,
+				withPayerLock: async (_address, work) => work(),
+				resolverUrl: URL_BASE,
+				statusListVersions: {
+					last: async () => recorded,
+					record: async (_did, _name, _type, written) => void recordedVersions.push(written),
+				},
+				statusListSleep: async () => void pauses++,
+			});
+		});
+
+		it('reads again until it sees that write, so the next version keeps it', async () => {
+			serve({ ...old, revoked: [] }, { ...old, revoked: [] }, { ...last, revoked: [7] });
+			await engine.setTokenStatus!(DID, uri, [{ index: 8, status: 1 }], alice);
+			expect(pauses).toBe(2);
+			const { token } = h.runtime.signed[0] as { token: string };
+			const reread = JSON.parse(Buffer.from(token.split('.')[1] as string, 'base64url').toString());
+			expect(reread.status_list.lst).toBe(tokenList([[7, 1]]));
+			expect(recordedVersions).toEqual([
+				{
+					resourceId: h.runtime.written[0].resource.id,
+					version: h.runtime.written[0].resource.version,
+					builtOn: block(1).getTime(),
+				},
+			]);
+		});
+
+		it('writes nothing and answers unavailable if it does not catch up', async () => {
+			serve({ ...old, revoked: [] });
+			await expect(engine.setTokenStatus!(DID, uri, [{ index: 8, status: 1 }], alice)).rejects.toMatchObject({
+				code: 'LedgerUnavailable',
+			});
+			expect([h.runtime.written, recordedVersions]).toEqual([[], []]);
+		});
+
+		it('builds on a newer version than the one recorded', async () => {
+			// Written elsewhere, with a version that is not a time
+			serve({ resourceId: 'r3', version: '1.1', created: block(5), revoked: [] });
+			await engine.setTokenStatus!(DID, uri, [{ index: 8, status: 1 }], alice);
+			expect([pauses, h.runtime.written.length]).toEqual([0, 1]);
+		});
 	});
 
 	it('refuses to set statuses on a list of another DID or another customer, or a value that does not fit', async () => {

@@ -12,7 +12,7 @@ import {
 import { IdentityServiceStrategySetup } from '../identity/index.js';
 import type { RoutedService } from '../identity/index.js';
 import { credentialArtifact, credentialIssuerDid, didArtifact } from '../identity/engine/artifact-refs.js';
-import { assertIssuableList } from '../../helpers/issuance-status.js';
+import { StatusListIndexError, assertIssuableList } from '../../helpers/issuance-status.js';
 import { issuedStatusFromBitstring, statusFilterValues } from '../../helpers/issued-credential-status.js';
 import { credentialFromJwt } from '../../helpers/credential-jwt.js';
 import { DbArtifactEngineLookup } from '../identity/engine/db-lookups.js';
@@ -175,7 +175,7 @@ export class Credentials {
 
 			// Do not allow the issuer to override with a different index
 			if (statusOptions.statusListIndex && statusOptions.statusListIndex !== reservedIndex) {
-				throw new Error(`Expected statusListIndex ${reservedIndex} but got ${statusOptions.statusListIndex}`);
+				throw new StatusListIndexError(statusOptions.statusListIndex, reservedIndex);
 			}
 
 			statusOptions.statusListIndex = reservedIndex;

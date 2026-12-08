@@ -11,7 +11,6 @@ import inventory from './route-inventory.json' with { type: 'json' };
 import swaggerApi from '../../src/static/swagger-api.json' with { type: 'json' };
 import swaggerAdmin from '../../src/static/swagger-admin.json' with { type: 'json' };
 import { allAuthRules } from './harness/scopes.js';
-import { bugLabel, itFor } from './helpers.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (rel: string) => readFileSync(join(here, rel), 'utf8');
@@ -69,10 +68,7 @@ describe('route inventory', () => {
 	it('knows every route the OpenAPI specs document (the spec may not outrun the route table)', () => {
 		const inv = new Set(entries.map(key));
 		const unknown = routesInOpenApi().filter((r) => !inv.has(r));
-		// The spec spells DELETE /admin/api-key/revoke and /admin/subscription/cancel as POST; those are known spec drift.
-		expect(
-			unknown.filter((r) => !['POST /admin/api-key/revoke', 'POST /admin/subscription/cancel'].includes(r))
-		).toEqual([]);
+		expect(unknown).toEqual([]);
 	});
 
 	it('has an isolation test for every tenant-scoped route, and the named file really mentions it', () => {
@@ -89,12 +85,20 @@ describe('route inventory', () => {
 	});
 
 	it('classifies every route and gives each non-public route a sample path for the no-credentials sweep', () => {
-		const classes = new Set(['tenant', 'tenant-context', 'public', 'shared-catalogue', 'webhook', 'static']);
+		const classes = new Set([
+			'tenant',
+			'tenant-context',
+			'public',
+			'shared-catalogue',
+			'staff',
+			'webhook',
+			'static',
+		]);
 		expect(entries.filter((e) => !classes.has(e.classification)).map(key)).toEqual([]);
 		expect(entries.filter((e) => e.unauthenticated === 'must-refuse' && !e.sample).map(key)).toEqual([]);
 	});
 
-	itFor(it, 'ISO-009')(`gives every guarded route an auth rule for its method${bugLabel('ISO-009')}`, async () => {
+	it('gives every guarded route an auth rule for its method', async () => {
 		const rules = await allAuthRules();
 		const unguarded = entries
 			.filter((e) => e.unauthenticated === 'must-refuse')

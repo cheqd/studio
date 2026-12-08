@@ -209,6 +209,11 @@ export class IdempotencyService {
 				await this.store.remove(row.id);
 				throw error;
 			}
+			if ((error as { resumable?: unknown } | null)?.resumable === true) {
+				// Part of the work landed and the same request finishes the rest without repeating it: let it run
+				await this.store.remove(row.id);
+				throw error;
+			}
 			if (wroteNothing(error)) {
 				// A payer with no funds (the transaction is rejected before it is broadcast) or an error that declares
 				// itself raised before any write: nothing landed. Forget the key so a retry after the fix runs fresh,

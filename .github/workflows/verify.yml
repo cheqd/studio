@@ -1,0 +1,80 @@
+name: 'Verify'
+# Checks that need no secrets. The caller passes none, and nothing here may ask for one.
+on:
+    workflow_call:
+permissions:
+    contents: read
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    supply-chain:
+        name: 'Dependencies and vendored packages'
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+
+        steps:
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  persist-credentials: false
+
+            - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+              with:
+                  node-version: 22.23.4
+
+            # These read the lock file and vendor/ only, so nothing is installed
+            - name: 'Match vendored tarballs with vendor/manifest.json'
+              run: node scripts/ci/verify-vendor.mjs
+
+            - name: 'Test the audit gate'
+              run: node --test scripts/ci/audit-gate.test.mjs
+
+            - name: 'Audit production dependencies'
+              # Fails on a high or critical advisory that scripts/ci/audit-allowlist.json does not accept
+              run: node scripts/ci/audit-gate.mjs
+
+    isolation-and-contract:
+        name: 'Tenant isolation and contract'
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        services:
+            postgres:
+                image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+                env:
+                    # A throwaway database on the runner, not a secret
+                    POSTGRES_PASSWORD: test
+                    POSTGRES_DB: studio_test
+                ports:
+                    - 54329:5432
+                options: >-
+                    --health-cmd "pg_isready -h 127.0.0.1"
+                    --health-interval 2s
+                    --health-timeout 5s
+                    --health-retries 30
+
+        steps:
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  persist-credentials: false
+
+            - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+              with:
+                  node-version: 22.23.4
+                  cache: 'npm'
+
+            - name: 'Clean install dependencies'
+              run: npm ci
+              env:
+                  # A git dependency would otherwise download a Chromium that nothing uses
+                  PUPPETEER_SKIP_DOWNLOAD: true
+
+            - name: 'Tenant isolation suite'
+              run: npm run test:isolation
+              env:
+                  # A case marked as a known bug must pass like any other
+                  ISOLATION_ENFORCE_KNOWN_BUGS: 1
+
+            - name: 'Replay the recorded API contract'
+              if: ${{ !cancelled() }}
+              run: npm run test:contract

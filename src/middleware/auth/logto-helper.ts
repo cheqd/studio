@@ -14,6 +14,9 @@ dotenv.config();
 /** How long a user's role names are reused before Logto is asked again. */
 const ROLE_CACHE_TTL_MS = 30_000;
 
+/** Time allowed for one Logto call. Billing events hold a lock while they set roles, so a slow call must end. */
+const LOGTO_TIMEOUT_MS = 15_000;
+
 export class LogToHelper extends OAuthProvider implements IOAuthProvider {
 	private m2mToken: string;
 	private allScopes: string[];
@@ -371,6 +374,7 @@ export class LogToHelper extends OAuthProvider implements IOAuthProvider {
 
 		try {
 			const response = await fetch(uri, {
+				signal: AbortSignal.timeout(LOGTO_TIMEOUT_MS),
 				method: 'DELETE',
 				headers: {
 					Authorization: 'Bearer ' + (await this.getM2MToken()),
@@ -482,6 +486,7 @@ export class LogToHelper extends OAuthProvider implements IOAuthProvider {
 	// Utils
 	private async patchToLogto(uri: URL, body: any, headers: any = {}): Promise<ICommonErrorResponse> {
 		const response = await fetch(uri, {
+			signal: AbortSignal.timeout(LOGTO_TIMEOUT_MS),
 			headers: {
 				...headers,
 				Authorization: 'Bearer ' + this.m2mToken,
@@ -498,6 +503,7 @@ export class LogToHelper extends OAuthProvider implements IOAuthProvider {
 
 	private async postToLogto(uri: URL, body: any, headers: any = {}): Promise<ICommonErrorResponse> {
 		const response = await fetch(uri, {
+			signal: AbortSignal.timeout(LOGTO_TIMEOUT_MS),
 			headers: {
 				...headers,
 				Authorization: 'Bearer ' + (await this.getM2MToken()),
@@ -514,6 +520,7 @@ export class LogToHelper extends OAuthProvider implements IOAuthProvider {
 
 	private async deleteFromLogto(uri: URL, headers: any = {}): Promise<ICommonErrorResponse> {
 		const response = await fetch(uri, {
+			signal: AbortSignal.timeout(LOGTO_TIMEOUT_MS),
 			headers: {
 				...headers,
 				Authorization: 'Bearer ' + (await this.getM2MToken()),
@@ -532,6 +539,7 @@ export class LogToHelper extends OAuthProvider implements IOAuthProvider {
 
 	private async getToLogto(uri: URL, headers: any = {}): Promise<ICommonErrorResponse> {
 		const response = await fetch(uri, {
+			signal: AbortSignal.timeout(LOGTO_TIMEOUT_MS),
 			headers: {
 				...headers,
 				Authorization: 'Bearer ' + (await this.getM2MToken()),
@@ -558,6 +566,7 @@ export class LogToHelper extends OAuthProvider implements IOAuthProvider {
 
 		try {
 			const response = await fetch(uri, {
+				signal: AbortSignal.timeout(LOGTO_TIMEOUT_MS),
 				method: 'POST',
 				body: searchParams,
 				headers: {

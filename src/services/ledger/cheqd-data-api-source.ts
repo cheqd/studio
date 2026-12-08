@@ -1,3 +1,4 @@
+import { SafeFetchError, safeFetch, type SafeFetch } from '../../helpers/safe-fetch.js';
 import {
 	EMPTY_SUMMARY,
 	type DailyBucket,
@@ -20,6 +21,9 @@ import {
  * - `endDate` is deliberately not sent: an explicit end date is exclusive, so it would drop today's writes.
  * - Failed transactions are excluded by default (`success=true`), which is what is wanted here.
  * - Items come newest first, but the code takes the minimum and maximum `createdAt` anyway.
+ *
+ * The answers are outside data that ends up in the database, so every value is checked or made storable here. The
+ * request goes through `safeFetch`: https and public addresses only, no redirects, and a bounded body and time.
  */
 export interface DataApiOptions {
 	baseUrl: string;
@@ -28,7 +32,7 @@ export interface DataApiOptions {
 	/** Most pages read per address and endpoint; beyond that the address is marked `capped`. */
 	maxPages: number;
 	timeoutMs: number;
-	fetcher?: typeof fetch;
+	fetcher?: SafeFetch;
 }
 
 interface Item {
@@ -47,9 +51,18 @@ interface Page {
 
 const STATUS_LIST_TYPE = /status.?list|revoc/i;
 
-export class DataApiHttpError extends Error {
-	constructor(readonly status: number) {
-		super(`ledger data source answered HTTP ${status}`);
+/** A page of 100 items is about 50 KB. */
+const MAX_PAGE_BYTES = 2 * 1024 * 1024;
+/** The counts are stored in Postgres `integer` columns, and the two endpoints' totals are added together. */
+const MAX_TOTAL_COUNT = Math.floor(2_147_483_647 / 2);
+/** The ledger's own limit on a resource type. */
+const MAX_RESOURCE_TYPE_LENGTH = 64;
+const CLOCK_SKEW_MS = 86_400_000;
+
+/** The source could not be reached or refused the request. `reason` is a fixed code, never text from the source. */
+export class DataApiRequestError extends Error {
+	constructor(readonly reason: string) {
+		super(`ledger data source request failed: ${reason}`);
 	}
 }
 
@@ -59,10 +72,28 @@ const NCHEQ_PER_CHEQ = 1e9;
 /** Far enough back to include every write: the API's default window is the last 30 days. */
 const EPOCH_START = new Date('2020-01-01T00:00:00Z');
 
-/** Turns one API item into a write, or null when it is not one of the four operations this reports. */
-export function toWrite(endpoint: 'did' | 'resource', item: Item): LedgerWrite | null {
+/** When the item was written, or null for a value that is not a date the ledger could have produced. */
+function writtenAt(item: Item): Date | null {
 	const at = typeof item.createdAt === 'string' ? new Date(item.createdAt) : null;
 	if (!at || Number.isNaN(at.getTime())) return null;
+	return at >= EPOCH_START && at.getTime() <= Date.now() + CLOCK_SKEW_MS ? at : null;
+}
+
+/** Postgres stores neither NUL nor an unpaired surrogate, and one such character would refuse the whole row. */
+const storableText = (value: string): string =>
+	Buffer.from(value.slice(0, MAX_RESOURCE_TYPE_LENGTH), 'utf8').toString('utf8').replaceAll('\0', '\uFFFD');
+
+/** The fee in ncheq, or null when it is missing or not an amount that can be held exactly. */
+function feeOf(item: Item): number | null {
+	if (typeof item.amount !== 'number' || item.amount < 0) return null;
+	const fee = Math.round(item.amount * NCHEQ_PER_CHEQ);
+	return Number.isSafeInteger(fee) ? fee : null;
+}
+
+/** Turns one API item into a write, or null when it is not one of the four operations this reports. */
+export function toWrite(endpoint: 'did' | 'resource', item: Item): LedgerWrite | null {
+	const at = writtenAt(item);
+	if (!at) return null;
 	let operation: LedgerOperation;
 	if (endpoint === 'did') {
 		if (typeof item.operationType !== 'string' || !DID_OPERATIONS.has(item.operationType)) return null;
@@ -70,16 +101,13 @@ export function toWrite(endpoint: 'did' | 'resource', item: Item): LedgerWrite |
 	} else {
 		operation = 'createResource';
 	}
-	const feeNcheq =
-		typeof item.amount === 'number' && Number.isFinite(item.amount) && item.amount >= 0
-			? Math.round(item.amount * NCHEQ_PER_CHEQ)
-			: null;
 	return {
 		operation,
 		did: typeof item.didId === 'string' ? item.didId : null,
-		resourceType: endpoint === 'resource' && typeof item.resourceType === 'string' ? item.resourceType : null,
+		resourceType:
+			endpoint === 'resource' && typeof item.resourceType === 'string' ? storableText(item.resourceType) : null,
 		at,
-		feeNcheq,
+		feeNcheq: feeOf(item),
 	};
 }
 
@@ -117,17 +145,26 @@ export function dailyBuckets(reads: Array<{ endpoint: 'did' | 'resource'; head: 
 		const key = `${day}|${write.operation}|${resourceType}`;
 		const bucket = buckets.get(key) ?? { day, operation: write.operation, resourceType, count: 0, feeNcheq: 0 };
 		bucket.count++;
-		bucket.feeNcheq += write.feeNcheq ?? 0;
+		const fees = bucket.feeNcheq + (write.feeNcheq ?? 0);
+		if (Number.isSafeInteger(fees)) bucket.feeNcheq = fees;
 		buckets.set(key, bucket);
 	}
 	return { daily: [...buckets.values()].sort((a, b) => a.day.localeCompare(b.day)), completeFrom };
 }
 
+function parseJson(body: Uint8Array): unknown {
+	try {
+		return JSON.parse(new TextDecoder().decode(body));
+	} catch {
+		return null;
+	}
+}
+
 export class CheqdDataApiSource implements LedgerActivitySource, LedgerWriteReader {
-	private readonly fetcher: typeof fetch;
+	private readonly fetcher: SafeFetch;
 
 	constructor(private readonly options: DataApiOptions) {
-		this.fetcher = options.fetcher ?? fetch;
+		this.fetcher = options.fetcher ?? safeFetch;
 	}
 
 	private async page(
@@ -143,16 +180,27 @@ export class CheqdDataApiSource implements LedgerActivitySource, LedgerWriteRead
 		url.searchParams.set('startDate', since.toISOString().slice(0, 10));
 		url.searchParams.set('page', String(page));
 		url.searchParams.set('limit', String(limit));
-		const response = await this.fetcher(url, {
+		const response = await this.fetcher(url.toString(), {
 			headers: { accept: 'application/json' },
-			signal: AbortSignal.timeout(this.options.timeoutMs),
+			timeoutMs: this.options.timeoutMs,
+			maxBytes: MAX_PAGE_BYTES,
+			maxRedirects: 0,
+		}).catch((error: unknown) => {
+			throw new DataApiRequestError(error instanceof SafeFetchError ? error.code : 'network');
 		});
-		if (!response.ok) throw new DataApiHttpError(response.status);
-		const body = (await response.json()) as { totalCount?: unknown; items?: unknown };
-		if (typeof body.totalCount !== 'number' || !Array.isArray(body.items)) {
+		const body = parseJson(response.body) as { totalCount?: unknown; items?: unknown } | null;
+		const totalCount = body?.totalCount;
+		if (
+			typeof totalCount !== 'number' ||
+			!Number.isInteger(totalCount) ||
+			totalCount < 0 ||
+			totalCount > MAX_TOTAL_COUNT ||
+			!Array.isArray(body?.items)
+		) {
 			throw new Error('ledger data source answered an unexpected shape');
 		}
-		return { totalCount: body.totalCount, items: body.items as Item[] };
+		const items = body.items.slice(0, limit).filter((item) => typeof item === 'object' && item !== null);
+		return { totalCount, items };
 	}
 
 	/** Every item the cap allows, plus the oldest page when the cap cut the list short. */
@@ -183,8 +231,8 @@ export class CheqdDataApiSource implements LedgerActivitySource, LedgerWriteRead
 		const writeCount = dids.total + resources.total;
 		if (writeCount === 0) return { ...EMPTY_SUMMARY };
 		const times = [...dids.items, ...resources.items]
-			.map((item) => (typeof item.createdAt === 'string' ? Date.parse(item.createdAt) : NaN))
-			.filter((t) => Number.isFinite(t));
+			.map((item) => writtenAt(item)?.getTime())
+			.filter((t) => t !== undefined);
 		const statusLists = resources.items.filter((i) => STATUS_LIST_TYPE.test(String(i.resourceType ?? ''))).length;
 		const capped = dids.capped || resources.capped;
 		const { daily, completeFrom } = dailyBuckets([

@@ -33,6 +33,43 @@ export class EngineRoutingUnavailableError extends Error {
 	}
 }
 
+/**
+ * A DID document was updated on the ledger, but some of the DID's status lists could not then be signed with its current
+ * keys. Not a failed update, and not "nothing was written": the same request sent again signs the lists that are left.
+ * So an idempotent request does not keep this answer (`resumable`).
+ */
+export class StatusListsNotSignedError extends Error {
+	readonly code = 'status_lists_not_signed';
+	readonly status = 502;
+	readonly resumable = true;
+
+	/** The lists left; undefined when they could not be looked up. */
+	readonly lists?: string[];
+	readonly reason?: string;
+	/** The ledger transaction of the DID update, when this request made it. */
+	readonly txHash?: string;
+
+	/** `reason` is shown to the caller: only for something they can put right. */
+	constructor(
+		readonly did: string,
+		detail: { lists?: string[]; reason?: string; txHash?: string } = {}
+	) {
+		const { lists, reason, txHash } = detail;
+		super(
+			`The DID document of ${did} is updated on the ledger, but ` +
+				(lists
+					? `these status lists are not yet signed with its current keys: ${lists.join(', ')}. `
+					: 'its status lists may not yet be signed with its current keys. ') +
+				`Credentials on them may not verify until they are. ${reason ? `${reason} ` : ''}` +
+				'Send the same request again to finish.'
+		);
+		this.lists = lists;
+		this.reason = reason;
+		this.txHash = txHash;
+		this.name = 'StatusListsNotSigned';
+	}
+}
+
 /** True for a Postgres "undefined table" or "undefined column": the engine bookkeeping has not been migrated yet. */
 export function isMissingSchemaError(error: unknown): boolean {
 	const code = (error as { code?: unknown; driverError?: { code?: unknown } } | null)?.code;

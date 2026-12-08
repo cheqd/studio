@@ -1,3 +1,5 @@
+import { readdirSync } from 'node:fs';
+
 export type RuleInfo = { route: string; method: string; scope: string; allowUnauthorized: boolean };
 
 /** Every auth rule, read from the real rule providers so tests and stubs never drift from them. */
@@ -9,20 +11,13 @@ export function allAuthRules(): Promise<RuleInfo[]> {
 
 async function loadAuthRules(): Promise<RuleInfo[]> {
 	const base = '../../../src/middleware/auth/routes';
+	// Read from the folders, so the rules of a new route family are never left out
+	const files = ['api', 'admin'].flatMap((folder) =>
+		readdirSync(new URL(`${base}/${folder}/`, import.meta.url))
+			.sort()
+			.map((file) => `${folder}/${file.replace(/\.ts$/, '.js')}`)
+	);
 	// Sequential on purpose: jest's ESM linker can trip over parallel dynamic imports that share dependencies.
-	const files = [
-		'api/did-auth.js',
-		'api/key-auth.js',
-		'api/account-auth.js',
-		'api/resource-auth.js',
-		'api/credential-auth.js',
-		'api/credential-status-auth.js',
-		'api/presentation-auth.js',
-		'api/accreditation-auth.js',
-		'api/event-auth.js',
-		'api/provider-auth.js',
-		'admin/admin-auth.js',
-	];
 	const modules = [];
 	for (const file of files) modules.push(await import(`${base}/${file}`));
 	const rules: RuleInfo[] = [];

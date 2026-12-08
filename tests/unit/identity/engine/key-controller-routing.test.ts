@@ -185,6 +185,6 @@ describe('POST /key/import engine selection', () => {
 		});
 		const taken = await postImport({ type: 'Ed25519', privateKeyHex });
 		expect(taken.statusCode).toBe(404);
-		expect(taken.body).toEqual({ error: 'Key abc not found in wallet', code: 'not_found' });
+		expect(taken.body).toEqual({ error: 'Not found' });
 	});
 });

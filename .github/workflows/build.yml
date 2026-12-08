@@ -19,7 +19,7 @@ jobs:
                   cache: 'npm'
 
             - name: 'Clean install dependencies'
-              run: npm ci --force
+              run: npm ci
 
             - name: 'Run npm build'
               run: npm run build
@@ -44,7 +44,7 @@ jobs:
                   cache: 'npm'
 
             - name: 'Clean install dependencies'
-              run: npm ci --force
+              run: npm ci
 
             - name: Run unit tests
               run: npm run test:unit
@@ -104,7 +104,7 @@ jobs:
                   cache: 'npm'
 
             - name: 'Clean install dependencies'
-              run: npm ci --force
+              run: npm ci
 
             - name: 'Run npm build'
               run: npm run build

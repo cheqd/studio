@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CheqdDidResolver, CheqdLedgerService, CheqdModule } from '@credo-ts/cheqd';
+import { CheqdDidResolver, CheqdLedgerService, CheqdModule, tokenStatusListResourceType } from '@credo-ts/cheqd';
 import { StudioCheqdDidRegistrar } from './studio-did-registrar.js';
 import {
 	Agent,
@@ -344,7 +344,7 @@ export async function createCredoRuntime(options: CredoRuntimeOptions): Promise<
 				resolveOptions?.resourceMetadata !== undefined
 					? `${did}?resourceMetadata=${resolveOptions.resourceMetadata}`
 					: did;
-			const result = await agent.dids.resolve(url);
+			const result = await agent.dids.resolve(url, { useCache: !resolveOptions?.fresh });
 			return {
 				didDocument: (result.didDocument?.toJSON() as EngineDidDocument | undefined) ?? null,
 				didDocumentMetadata: (result.didDocumentMetadata ?? {}) as EngineDidResolution['didDocumentMetadata'],
@@ -359,8 +359,17 @@ export async function createCredoRuntime(options: CredoRuntimeOptions): Promise<
 			return { resource: result.resource, resourceMetadata: result.resourceMetadata };
 		},
 		async readTokenStatusList(did, name) {
-			// biome-ignore lint/suspicious/noExplicitAny: ditto
-			return (agent as any).modules.cheqd.fetchTokenStatusList(did, name).catch(() => null);
+			// Straight from the ledger: Credo's own read leaves out when the version was recorded
+			const ledger = agent.dependencyManager.resolve(CheqdLedgerService);
+			const { resource, metadata } = await ledger
+				.resolveLatestResource(did, did.split(':')[3], name, tokenStatusListResourceType)
+				.catch(() => ({ resource: undefined, metadata: undefined }));
+			if (!resource || !metadata) return null;
+			const text = new TextDecoder().decode(resource.data).trim();
+			const version = { resourceId: metadata.id, version: metadata.version, created: metadata.created };
+			return /^[\w-]+\.[\w-]+\.[\w-]+$/.test(text)
+				? { format: 'jwt', statusList: text, ...version }
+				: { format: 'cwt', statusList: resource.data, ...version };
 		},
 		async didVersionCount(did) {
 			// Straight from the ledger: Credo's resolver drops the `/versions` path before it reaches the cheqd resolver

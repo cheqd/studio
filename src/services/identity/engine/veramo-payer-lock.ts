@@ -43,7 +43,9 @@ export function createVeramoPayerLock(dependencies: VeramoPayerLockDependencies)
 			if (!customer || !network) return work();
 			const address = await dependencies.resolveAddress(customer, network);
 			if (!address) return work();
-			return dependencies.withPayerLock(dependencies.lockSource, address, work);
+			return dependencies.withPayerLock(dependencies.lockSource, address, work, {
+				holder: { customerId: customer.customerId, network },
+			});
 		},
 	};
 }

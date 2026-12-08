@@ -4,9 +4,9 @@ This suite defines "backward compatible" for the Veramo to Credo migration (migr
 and section 9 gate T1). Golden request and response fixtures are recorded from current `main` on testnet, then replayed
 against any Studio build, and the normalised responses are diffed.
 
-**Status: the machinery is built and tested; no golden fixtures have been recorded yet.** Nothing here was recorded
-against a live Studio, so `fixtures/` is empty and `coverage.md` shows every step as "to record". Recording needs testnet
-credentials and a running Studio.
+**Status: 30 routes were recorded from Veramo on testnet (13 November 2026).** CI replays the steps that need no ledger
+against every push, on the Credo engine. Most other routes have no fixture: `coverage.md` lists, per route, what is
+recorded and what CI replays.
 
 ## What is in here
 
@@ -19,11 +19,13 @@ credentials and a running Studio.
 | `lib/scenario.ts` | The scripted scenario: ordered steps, each tied to an inventory route. |
 | `lib/engine.ts` | Runs a scenario against a base URL, stores and compares fixtures. |
 | `scripts/record.ts` | RECORDER (CLI). |
+| `lib/in-process.ts` | Which recorded steps CI cannot replay (they need a ledger), and the known differences between Credo and the Veramo baseline. |
+| `__tests__/studio-replay.test.ts` | Replays the fixtures against this checkout of Studio, in process. Runs in CI. Needs Postgres. |
 | `__tests__/replay.test.ts` | REPLAYER (jest). Skips cleanly with no env or no fixtures. |
 | `__tests__/hermetic-replay.test.ts` | Records and replays against local stub servers. Runs anywhere. |
 | `__tests__/normaliser.test.ts`, `diff.test.ts`, `inventory.test.ts` | Hermetic unit tests, including inventory and coverage drift checks. |
-| `coverage.md` | Per-route coverage table (generated). Rows marked "to record" or "no scenario step" still need fixtures. |
-| `fixtures/` | Golden fixtures, one JSON file per scenario step. Empty until recorded. |
+| `coverage.md` | Per-route coverage table (generated), with what CI replays. Rows marked "to record" or "no scenario step" have no fixture. |
+| `fixtures/` | Golden fixtures, one JSON file per scenario step. |
 
 ## Tiers
 
@@ -39,13 +41,18 @@ Run only tier 1 with `CONTRACT_TIER=1`.
 ## Hermetic tests (no testnet, run in CI)
 
 ```sh
-NODE_OPTIONS=--experimental-vm-modules npx jest -c tests/contract/jest.config.cjs
+docker run -d --rm --name studio-isolation-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=studio_test -p 54329:5432 postgres:17-alpine
+npm run test:contract
 ```
 
-This exercises the normaliser, the diff, the recorder and replayer against stub servers (ids, timestamps, hashes,
+`studio-replay.test.ts` replays the recorded fixtures against the real Studio app and the real Credo engine, on the
+isolation suite's harness (`tests/tenant-isolation/README.md`). New response fields are allowed; a removed, changed or
+re-typed field fails, and so does a known difference that is no longer there. The other tests need no database.
+
+The rest exercises the normaliser, the diff, the recorder and replayer against stub servers (ids, timestamps, hashes,
 signatures and JWTs differ per stub instance; a removed, re-typed, changed or added field and a changed status are all
 caught), the safety gates, and drift between the inventory/coverage files and `src/app.ts`, the auth rules and the OpenAPI
-specs. The stubs are not Studio. The live replay test appears as one skipped test.
+specs. Those stubs are not Studio. The live replay test appears as one skipped test.
 
 After changing routes, auth rules, the scenario or fixtures, regenerate:
 
