@@ -24,6 +24,10 @@ describe('pool settings', () => {
 		expect(loadLockPoolSettings({ EXTERNAL_DB_LOCK_POOL_MAX: '4' }).max).toBe(4);
 	});
 
+	it('leave room for the lock a status change holds and the one its ledger write takes', () => {
+		expect(loadLockPoolSettings({ EXTERNAL_DB_LOCK_POOL_MAX: '1' }).max).toBe(2);
+	});
+
 	it('treat a blank value as unset', () => {
 		expect(loadMainPoolSettings({ EXTERNAL_DB_POOL_MAX: '  ' }).max).toBe(DEFAULT_MAIN_POOL.max);
 	});

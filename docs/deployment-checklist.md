@@ -94,7 +94,8 @@ does not start once shutdown has begun. `/health` (also `/healthz`, `/live`, `/l
 - [ ] The ledger-lock pool is shared between customers. `EXTERNAL_DB_LOCK_POOL_MAX_PER_CUSTOMER` (default 2) limits one
       customer; `EXTERNAL_DB_LOCK_POOL_RESERVED` (default 2) connections are never used by ledger writes, and testnet
       writes leave twice as many free. With the default pool of 10, per instance, at most 6 testnet writes and 8 ledger
-      writes in all run at once; the rest wait their turn, then answer `503`. Raise `EXTERNAL_DB_LOCK_POOL_MAX` for more.
+      writes in all run at once; the rest wait their turn, then answer `503`. A change of an agent's status uses two of
+      these at a time, and per instance only one such change on testnet, and two in all, run at once. Raise `EXTERNAL_DB_LOCK_POOL_MAX` for more.
 - [ ] Ledger indexer (optional, off by default). `LEDGER_INDEXER_ENABLED=true` fills the staff faucet-to-ledger
       ledger figures. Steps: run the migration `1791702200000` (new table `ledgerAddressActivity`, reversible); check the
       pod can reach `LEDGER_INDEXER_SOURCE_URL` (default `https://data-api.cheqd.io`, outbound HTTPS, no key); set

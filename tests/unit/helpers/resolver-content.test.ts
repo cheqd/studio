@@ -62,14 +62,36 @@ describe('content returned by the resolver', () => {
 		expect(response.headers.get('content-disposition')).toBe('attachment');
 	});
 
-	it.each(['image/png', 'application/pdf', 'application/cbor', 'application/octet-stream', 'text/html'])(
-		'sends %s content byte for byte',
-		async (type) => {
-			const bytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x00, 0xff, 0xfe]);
-			const response = await get(type, 200, bytes);
-			expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
-		}
-	);
+	it.each([
+		'image/png',
+		'application/pdf',
+		'application/cbor',
+		'application/octet-stream',
+		'text/html',
+		'text/plain',
+		'application/json',
+		'application/did+json',
+		'application/statuslist+jwt',
+	])('sends %s content byte for byte', async (type) => {
+		// Starts with a byte order mark, and is not UTF-8
+		const bytes = Uint8Array.from([0xef, 0xbb, 0xbf, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x00, 0xff, 0xfe]);
+		const response = await get(type, 200, bytes);
+		expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+	});
+
+	it.each([
+		['application/json', 'application/json; charset=utf-8'],
+		['application/json;charset=UTF-8', 'application/json; charset=utf-8'],
+		['Text/Plain', 'text/plain; charset=utf-8'],
+		['text/plain; charset=iso-8859-1', 'text/plain; charset=iso-8859-1'],
+		[
+			'application/ld+json;profile="https://w3id.org/did-resolution"',
+			'application/ld+json; profile="https://w3id.org/did-resolution"; charset=utf-8',
+		],
+		['image/png', 'image/png'],
+	])('answers %s as %s', async (type, sent) => {
+		expect((await get(type)).headers.get('content-type')).toBe(sent);
+	});
 
 	it.each([
 		['text/plain; ,text/html=1', 'text/plain; charset=utf-8'],
