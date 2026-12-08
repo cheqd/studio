@@ -32,12 +32,15 @@ let inStripe: Stripe.Subscription;
 let linked: Customer | null;
 let owner: Customer | null;
 let running: unknown;
+/** The account with the email of the Stripe customer. */
+let matchedByEmail: Customer | null;
 /** The plan whose roles the user has: the last one assigned, or null once they were removed. */
 let roles: string | null;
 const saveCustomer = jest.fn(async (_update: unknown) => undefined);
 
 const stripe = {
 	subscriptions: { retrieve: jest.fn(async () => inStripe) },
+	customers: { retrieve: async () => ({ email: 'a@example.com' }) },
 	products: { retrieve: async (id: string) => ({ id, name: id }) },
 } as unknown as Stripe;
 
@@ -46,6 +49,11 @@ beforeEach(() => {
 	linked = { customerId: 'c-1', paymentProviderId: 'cus_1' };
 	owner = null;
 	running = null;
+	matchedByEmail = null;
+	CustomerService.instance.customerRepository = {
+		find: async () => [],
+		findOne: async () => matchedByEmail,
+	} as never;
 	roles = 'basic';
 	saveCustomer.mockClear();
 	jest.spyOn(eventTracker, 'notify').mockResolvedValue(undefined as never);
@@ -129,24 +137,33 @@ describe('an account with no stored Stripe customer (#943)', () => {
 
 describe('an account linked to another Stripe customer', () => {
 	const other = { customerId: 'c-3', paymentProviderId: 'cus_other' };
+	beforeEach(() => {
+		linked = null;
+		matchedByEmail = other;
+	});
 
-	it('is not given a new subscription because its email matches', async () => {
+	it('is not given a new subscription because its email matches; staff are told and the event is acknowledged', async () => {
 		const created = jest.spyOn(SubscriptionService.instance, 'create').mockResolvedValue({} as never);
-		CustomerService.instance.customerRepository = { find: async () => [], findOne: async () => other } as never;
-		const withCustomer = { ...stripe, customers: { retrieve: async () => ({ email: 'a@example.com' }) } };
-		await expect(
-			WebhookController.instance.handleSubscriptionCreate(withCustomer as never, subscription('build'))
-		).rejects.toThrow(/was not applied/);
+		await WebhookController.instance.handleSubscriptionCreate(stripe, subscription('build'));
 		expect(created).not.toHaveBeenCalled();
 		expect(saveCustomer).not.toHaveBeenCalled();
 		expect(roles).toBe('basic');
+		expect(eventTracker.notify).toHaveBeenCalledWith(
+			expect.objectContaining({ severity: 'error', message: expect.stringContaining('was not applied') })
+		);
 	});
 
-	it('gets no roles from an update, and loses them to a cancellation', async () => {
-		linked = null;
-		owner = other;
-		await expect(update(subscription('build'))).rejects.toThrow(/linked to another Stripe customer/);
+	it('is left alone by later events about that subscription, which are acknowledged', async () => {
+		jest.spyOn(SubscriptionService.instance, 'update').mockRejectedValue(new Error('not found'));
+		await update(subscription('build'));
+		await cancel(subscription('build', 'canceled'));
 		expect(roles).toBe('basic');
+	});
+
+	it('goes on with a subscription that is already stored', async () => {
+		owner = other;
+		await update(subscription('build'));
+		expect(roles).toBe('build');
 		await cancel(subscription('build', 'canceled'));
 		expect(roles).toBeNull();
 	});
