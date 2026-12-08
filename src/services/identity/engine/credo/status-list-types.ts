@@ -31,6 +31,8 @@ export interface RawTokenStatusList {
 	statusList: string | Uint8Array;
 	resourceId: string;
 	version: string;
+	/** When the ledger recorded this version. */
+	created: LedgerResourceMetadata['created'];
 }
 
 export type TokenStatusListAlg = 'ES256' | 'EdDSA';

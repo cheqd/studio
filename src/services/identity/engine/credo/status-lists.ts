@@ -100,10 +100,19 @@ export class EncryptedStatusListNotSupportedError extends NotImplementedByEngine
 	}
 }
 
-/** A published version of a Token Status List. `version` is the time Studio wrote it. */
+/** A published version of a Token Status List. `version` is the time Studio wrote it, by the clock of that instance. */
 export interface StatusListVersion {
 	resourceId: string;
 	version: string;
+	/** When the ledger recorded the version this one was built on, in milliseconds. Absent on rows from before it was kept. */
+	builtOn?: number;
+}
+
+/** A version as read from the ledger. */
+interface ReadVersion {
+	resourceId: string;
+	version: string;
+	created?: LedgerResourceMetadata['created'];
 }
 
 /** The last version of each Token Status List that Studio wrote, kept in the database. */
@@ -146,14 +155,25 @@ interface ParsedList {
 }
 
 const utf8 = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
-const resolverTimestamp = (created: LedgerResourceMetadata['created']): string => {
-	let date: Date;
-	if (created instanceof Date) date = created;
-	else if (typeof created === 'string') date = new Date(created);
-	else if (created && created.seconds !== undefined) date = new Date(Number(created.seconds) * 1000);
-	else date = new Date(0);
-	return `${date.toISOString().slice(0, 19)}Z`;
+const ledgerDate = (created: LedgerResourceMetadata['created']): Date => {
+	if (created instanceof Date) return created;
+	if (typeof created === 'string') return new Date(created);
+	if (created?.seconds === undefined) return new Date(0);
+	return new Date(Number(created.seconds) * 1000 + Math.floor((created.nanos ?? 0) / 1e6));
 };
+const resolverTimestamp = (created: LedgerResourceMetadata['created']): string =>
+	`${ledgerDate(created).toISOString().slice(0, 19)}Z`;
+
+/**
+ * Whether a copy read from the ledger has everything Studio last wrote: it is that version, or a later one. A later one
+ * was recorded after the version Studio's was built on, and a stale copy is that version or an older one. Both times are
+ * the ledger's, so the clocks of Studio's instances play no part.
+ */
+function includesLastWrite(current: ReadVersion, last: StatusListVersion): boolean {
+	if (current.resourceId === last.resourceId) return true;
+	if (last.builtOn === undefined) return current.version > last.version;
+	return ledgerDate(current.created).getTime() > last.builtOn;
+}
 
 /** The resolver's `linkedResourceMetadata` shape, which is what `resourceMetadata` has always been on these routes. */
 export function toResolverMetadata(did: string, meta: LedgerResourceMetadata): JsonObject {
@@ -1177,7 +1197,11 @@ export class CredoStatusLists {
 				if (applied.length === 0 && state.documents.every((document) => signedByKeyOf(token, document)))
 					return false;
 				const { didUrl, alg } = this.tokenSigner(did, state);
-				const written = { resourceId: randomUUID(), version: this.now().toISOString() };
+				const written = {
+					resourceId: randomUUID(),
+					version: this.now().toISOString(),
+					builtOn: ledgerDate(current.created).getTime(),
+				};
 				await this.deps.runtime.withTenant(tenantId, async (session) => {
 					if (!session.statusLists) throw new NotImplementedByEngineError(ENGINE, 'updateTokenStatusList');
 					const jwt = await session.statusLists.updateTokenStatusList({
@@ -1213,8 +1237,7 @@ export class CredoStatusLists {
 		const last = await this.deps.versions?.last(did, name);
 		for (let attempt = 1; ; attempt++) {
 			const current = await read(did, name);
-			if (!last || (current && (current.resourceId === last.resourceId || current.version > last.version)))
-				return current;
+			if (!last || (current && includesLastWrite(current, last))) return current;
 			if (attempt === STALE_READ_ATTEMPTS) {
 				throw new LedgerUnavailableError(
 					`The ledger node has not yet caught up with the last update of status list '${name}'. Nothing was changed`

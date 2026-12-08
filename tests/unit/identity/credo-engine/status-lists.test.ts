@@ -73,7 +73,9 @@ class StatusRuntime extends FakeRuntime {
 	}
 	async readTokenStatusList(did: string, name: string) {
 		const jwt = this.tokenLists.get(`${did}|${name}`);
-		return jwt ? { format: 'jwt' as const, statusList: jwt, resourceId: 'r', version: 'v' } : null;
+		return jwt
+			? { format: 'jwt' as const, statusList: jwt, resourceId: 'r', version: 'v', created: new Date(0) }
+			: null;
 	}
 	async resolveDid(did?: string) {
 		const didDocument = this.didDocuments.get(did ?? '') ?? null;
@@ -947,13 +949,17 @@ describe('Token Status List', () => {
 	});
 
 	describe('when the node that answers is behind the last write', () => {
-		const old = { resourceId: 'r', version: '2026-12-01T00:00:00.000Z' }; // what the fake node first serves
-		const last = { resourceId: 'r2', version: '2026-12-01T00:00:06.000Z' };
+		// `version` is by the clock of the instance that wrote it, `created` by the ledger's. The instance that wrote the
+		// first version is ten minutes ahead.
+		const block = (n: number) => new Date(Date.UTC(2026, 11, 1) + n * 6000);
+		const old = { resourceId: 'r', version: '2026-12-01T00:10:00.000Z', created: block(0) }; // what the node first serves
+		const last = { resourceId: 'r2', version: '2026-12-01T00:00:06.000Z', created: block(1) };
+		const recorded = { resourceId: last.resourceId, version: last.version, builtOn: block(0).getTime() };
 		let recordedVersions: unknown[];
 		let pauses: number;
 		let engine: CredoEngine;
 		/** The list as each read in turn finds it; the last one repeats. */
-		const serve = (...reads: { resourceId: string; version: string; revoked: number[] }[]) => {
+		const serve = (...reads: { resourceId: string; version: string; created: Date; revoked: number[] }[]) => {
 			h.runtime.readTokenStatusList = async () => {
 				const { revoked, ...version } = (reads.length > 1 ? reads.shift() : reads[0])!;
 				const entries = revoked.map((index): [number, number] => [index, 1]);
@@ -969,7 +975,7 @@ describe('Token Status List', () => {
 				withPayerLock: async (_address, work) => work(),
 				resolverUrl: URL_BASE,
 				statusListVersions: {
-					last: async () => last,
+					last: async () => recorded,
 					record: async (_did, _name, written) => void recordedVersions.push(written),
 				},
 				statusListSleep: async () => void pauses++,
@@ -984,7 +990,11 @@ describe('Token Status List', () => {
 			const reread = JSON.parse(Buffer.from(token.split('.')[1] as string, 'base64url').toString());
 			expect(reread.status_list.lst).toBe(tokenList([[7, 1]]));
 			expect(recordedVersions).toEqual([
-				{ resourceId: h.runtime.written[0].resource.id, version: h.runtime.written[0].resource.version },
+				{
+					resourceId: h.runtime.written[0].resource.id,
+					version: h.runtime.written[0].resource.version,
+					builtOn: block(1).getTime(),
+				},
 			]);
 		});
 
@@ -997,7 +1007,8 @@ describe('Token Status List', () => {
 		});
 
 		it('builds on a newer version than the one recorded', async () => {
-			serve({ resourceId: 'r3', version: '2026-12-01T00:01:00.000Z', revoked: [] });
+			// Written elsewhere, with a version that is not a time
+			serve({ resourceId: 'r3', version: '1.1', created: block(5), revoked: [] });
 			await engine.setTokenStatus!(DID, uri, [{ index: 8, status: 1 }], alice);
 			expect([pauses, h.runtime.written.length]).toEqual([0, 1]);
 		});

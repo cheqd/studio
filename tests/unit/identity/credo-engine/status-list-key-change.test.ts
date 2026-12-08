@@ -132,7 +132,15 @@ class LedgerRuntime extends FakeRuntime {
 	}
 	async readTokenStatusList(did: string, name: string) {
 		const found = this.published.filter((r) => r.did === did && r.name === name).at(-1);
-		return found ? { format: 'jwt' as const, statusList: found.text, resourceId: found.id, version: 'v' } : null;
+		return found
+			? {
+					format: 'jwt' as const,
+					statusList: found.text,
+					resourceId: found.id,
+					version: 'v',
+					created: new Date(0),
+				}
+			: null;
 	}
 	async readResource(url: string) {
 		const name = /resourceName=([^&]+)/.exec(url)?.[1];
