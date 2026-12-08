@@ -2,11 +2,13 @@ import {
 	ClaimFormat,
 	JsonLdModuleConfig,
 	JsonTransformer,
+	Jwt,
 	RecordNotFoundError,
 	W3cCredential,
 	W3cCredentialRecord,
 	W3cJsonLdVerifiableCredential,
 	W3cJsonLdVerifiablePresentation,
+	W3cJwtVerifiablePresentation,
 	vcLibraries,
 } from '@credo-ts/core';
 import type { JsonObject } from '../types.js';
@@ -129,6 +131,17 @@ function toVerification(result: {
 	};
 }
 
+/**
+ * A JWT presentation as Credo takes it. Credo's parser refuses one with no `nonce`, which is what Veramo writes when the
+ * holder gave no challenge. When the verifier supplied none either there is nothing to compare, so it is parsed here and
+ * Credo runs every other check on it. With a challenge the compact form goes to Credo, which refuses a missing `nonce`.
+ */
+function jwtPresentation(compact: string, challenge: string | undefined): string | W3cJwtVerifiablePresentation {
+	if (challenge !== undefined) return compact;
+	const jwt = Jwt.fromSerializedJwt(compact);
+	return jwt.payload.additionalClaims.nonce === undefined ? new W3cJwtVerifiablePresentation({ jwt }) : compact;
+}
+
 export function credentialSession(agent: TenantAgent): CredentialSession {
 	return {
 		async sign({ keyId, alg, data }) {
@@ -176,7 +189,12 @@ export function credentialSession(agent: TenantAgent): CredentialSession {
 			try {
 				const result = await agent.w3cCredentials.verifyPresentation(
 					typeof presentation === 'string'
-						? { presentation, challenge, domain, verifyCredentialStatus: false }
+						? {
+								presentation: jwtPresentation(presentation, challenge),
+								challenge,
+								domain,
+								verifyCredentialStatus: false,
+							}
 						: {
 								presentation: JsonTransformer.fromJSON(presentation, W3cJsonLdVerifiablePresentation),
 								challenge,

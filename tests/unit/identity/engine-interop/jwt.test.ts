@@ -117,6 +117,82 @@ describe.each(directions)('JWT made by %s, verified by %s (did:cheqd)', (from) =
 	});
 });
 
+describe.each([
+	['Ed25519', [ED25519]],
+	['P-256 and Ed25519', [P256, ED25519]],
+])('a presentation Veramo made with no challenge (%s DID created on Credo)', (_label, keys) => {
+	// By default Studio creates presentations on Veramo, and verifies on Credo when the issuer DID is on Credo
+	let holder: Did;
+	let credential: Json;
+	let presentation: Json;
+	const create = (content: Json = {}, options: Json = { domain: VERIFIER }) =>
+		engines.veramo.present({ holder: holder.did, verifiableCredential: [credential], ...content }, options);
+	const verify = (candidate: Json, options: Json) => engines.credo.verifyPresentation(candidate, options);
+
+	beforeAll(async () => {
+		holder = await engines.credoDid(keys);
+		credential = await engines.credo.issue(payload(holder.did, holder.did));
+		await engines.shareWithVeramo(holder);
+		presentation = await create();
+	});
+
+	it('verifies in both engines when the verifier supplies none, and Credo warns about replay', async () => {
+		for (const options of [{}, { domain: VERIFIER }]) {
+			const inCredo = await verify(presentation, options);
+			expect(inCredo).toMatchObject({ verified: true, holder: holder.did });
+			expect(inCredo.warnings).toEqual([expect.stringMatching(/^No challenge was supplied/)]);
+			expect(await verify(jwtOf(presentation), options)).toMatchObject({ verified: true });
+		}
+		expect(await engines.veramo.verifyPresentation(presentation, { domain: VERIFIER })).toMatchObject({
+			verified: true,
+		});
+	});
+
+	it('is refused when the verifier supplies a challenge, or a domain it was not made for', async () => {
+		expect(reasonOf(await verify(presentation, bound))).toContain("required claim 'nonce'");
+		expect(reasonOf(await verify(presentation, { domain: `${VERIFIER}0` }))).toContain('does not include domain');
+		const unbound = await create({}, {});
+		expect(await verify(unbound, {})).toMatchObject({ verified: true });
+		expect((await verify(unbound, { domain: VERIFIER })).verified).toBe(false);
+	});
+
+	it('is refused when it is changed, has expired, names another holder or holds a changed credential', async () => {
+		const refused = async (edit: (body: Json) => void) => {
+			expect((await verify(tamperJwt(jwtOf(presentation), edit), {})).verified).toBe(false);
+		};
+		await refused((body) => {
+			body.nbf -= 1;
+		});
+		await refused((body) => {
+			body.iss = VERIFIER;
+		});
+		await refused((body) => {
+			body.vp.holder = VERIFIER;
+		});
+		// Taking the nonce out of a signed presentation breaks its signature
+		const withNonce = await create({}, bound);
+		const stripped = tamperJwt(jwtOf(withNonce), (body) => {
+			delete body.nonce;
+		});
+		expect(reasonOf(await verify(stripped, {}))).toMatch(/signature/i);
+
+		const expired = await create({ expirationDate: '2026-01-03T00:00:00.000Z' });
+		expect(reasonOf(await verify(expired, {}))).toMatch(/expired/i);
+		const changed = tamperJwt(jwtOf(credential), (body) => {
+			body.vc.credentialSubject.name = 'Mallory';
+		});
+		const withChanged = await create({ verifiableCredential: [changed] });
+		expect(reasonOf(await verify(withChanged, {}))).toMatch(/signature/i);
+	});
+
+	it('with a challenge, passes with that challenge or none, and not with another', async () => {
+		const withChallenge = await create({}, bound);
+		expect(await verify(withChallenge, bound)).toMatchObject({ verified: true });
+		expect(await verify(withChallenge, { domain: VERIFIER })).toMatchObject({ verified: true });
+		expect((await verify(withChallenge, { ...bound, challenge: 'challenge-2' })).verified).toBe(false);
+	});
+});
+
 describe('where the engines disagree on JWTs today', () => {
 	it('a DID document without assertionMethod: its credentials verify in Veramo and are refused by Credo', async () => {
 		// Studio wrote such documents before it filled in assertionMethod. This one is on mainnet.
@@ -153,32 +229,6 @@ describe('where the engines disagree on JWTs today', () => {
 		expect(jwtHeader(named).kid).toBe(`${onCredo.did}#key-1`);
 		expect(await engines.veramo.verify(named)).toMatchObject({ verified: true });
 	});
-
-	it.each([
-		['Ed25519', [ED25519]],
-		['P-256 and Ed25519', [P256, ED25519]],
-	])(
-		'a presentation Veramo made with no challenge is refused by Credo (%s DID created on Credo)',
-		async (_l, keys) => {
-			// By default Studio creates presentations on Veramo, and verifies on Credo when the issuer DID is on Credo
-			const holder = await engines.credoDid(keys);
-			const credential = await engines.credo.issue(payload(holder.did, holder.did));
-			await engines.shareWithVeramo(holder);
-			const content = { holder: holder.did, verifiableCredential: [credential] };
-
-			const without = await engines.veramo.present(content, { domain: VERIFIER });
-			expect(await engines.veramo.verifyPresentation(without, { domain: VERIFIER })).toMatchObject({
-				verified: true,
-			});
-			const inCredo = await engines.credo.verifyPresentation(without, { domain: VERIFIER });
-			expect(inCredo.verified).toBe(false);
-			expect(inCredo.error.message).toContain("does not contain required claim 'nonce'");
-
-			// With a challenge, the same route works
-			const withChallenge = await engines.veramo.present(content, bound);
-			expect(await engines.credo.verifyPresentation(withChallenge, bound)).toMatchObject({ verified: true });
-		}
-	);
 
 	it('a holder who is not the credential subject: Veramo accepts the presentation, Credo refuses it', async () => {
 		const holder = await engines.credoDid([ED25519]);

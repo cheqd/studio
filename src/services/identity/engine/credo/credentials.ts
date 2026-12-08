@@ -224,9 +224,8 @@ export class CredoCredentials {
 					? [presentation.verifiableCredential]
 					: []
 		).map((credential) => compactJwtOf(credential) ?? (credential as JsonValue));
-		// Credo reads a JWT presentation only if it carries a `nonce`, so one with no challenge gets a random one. It
-		// binds nothing, since no verifier knows it; `verifyPresentation` refuses a presentation unless the verifier
-		// supplies the challenge it issued.
+		// Credo's parser reads a JWT presentation only if it carries a `nonce`, so one with no challenge gets a random
+		// one, for verifiers outside Studio that use Credo. It binds nothing, since no verifier knows it.
 		const challenge = options.challenge ?? randomUUID();
 
 		const parts = {
@@ -296,8 +295,8 @@ export class CredoCredentials {
 		}
 		const input = jwt ?? (presentation as JsonObject);
 		// As on Veramo, the challenge and domain are checked only when the verifier supplies them. Without a challenge
-		// the presentation's own is used (Credo reads no presentation without one); that binds nothing, so the result
-		// says so. A supplied challenge or domain that does not match still fails.
+		// the presentation's own is used, if it has one; that binds nothing, so the result says so. A supplied challenge
+		// or domain that does not match, or that the presentation does not carry, still fails.
 		const suppliedChallenge =
 			typeof options.challenge === 'string' && options.challenge.length > 0 ? options.challenge : undefined;
 		const ownChallenge = jwt
