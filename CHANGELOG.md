@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.21.0-develop.24](https://github.com/cheqd/studio/compare/3.21.0-develop.23...3.21.0-develop.24) (2026-12-08)
+
+### Bug Fixes
+
+* answer 400 for a status list position that is not next ([8d3ec99](https://github.com/cheqd/studio/commit/8d3ec99b7870219d2aa5ffa867990cb09ccf9508))
+* answer 400 for a status list position that is not next ([#962](https://github.com/cheqd/studio/issues/962)) ([9588cca](https://github.com/cheqd/studio/commit/9588cca319c4f0388c34becc8477369e9d29393c))
+
 ## [3.21.0-develop.23](https://github.com/cheqd/studio/compare/3.21.0-develop.22...3.21.0-develop.23) (2026-12-08)
 
 ### Bug Fixes
