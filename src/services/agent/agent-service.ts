@@ -1,5 +1,6 @@
 import { payerNotOnChain } from '../../helpers/ledger-errors.js';
-import { LedgerUnavailableError } from '../identity/ledger-lock.js';
+import { LedgerUnavailableError, withPayerLock } from '../identity/ledger-lock.js';
+import type { LockDataSource } from '../identity/ledger-lock.js';
 import { StatusListsNotSignedError } from '../identity/engine/errors.js';
 import { sanitiseEventDetail } from './agent-event-detail.js';
 import { v4 as uuidv4 } from 'uuid';
@@ -120,6 +121,11 @@ export interface AgentServiceOptions {
 	issuerEngine?: (did: string) => Promise<unknown>;
 	/** KYA-OS delegations are off unless this is true (env `ENABLE_KYA_OS_DELEGATIONS`). */
 	kyaOsDelegationsEnabled?: () => boolean;
+	/**
+	 * Runs `work` while no other instance runs work under the same key. Ledger writes run inside it, so it must not hold a
+	 * connection of the main pool. Defaults to a queue in this process.
+	 */
+	withLock?: <T>(key: string, work: () => Promise<T>) => Promise<T>;
 	now?: () => Date;
 	newId?: () => string;
 	/** Number of entries in a status list this service creates. */
@@ -174,6 +180,11 @@ function removalView(progress: RemovalProgress): AgentRemoval {
 }
 
 const DEFAULT_REMOVAL_WAIT_MS = 8000;
+/** For a lock without a database: only the queue in memory is used. */
+const IN_PROCESS: LockDataSource = {
+	options: { type: 'none' },
+	transaction: () => Promise.reject(new Error('There is no database behind this lock')),
+};
 
 /** How often a revocation or a deletion starts again because the grant changed underneath it, before it gives up. */
 const MAX_REVOCATION_ROUNDS = 5;
@@ -248,6 +259,7 @@ export class AgentService {
 	private readonly engineFor: AgentEngineProvider;
 	private readonly issuerEngine?: (did: string) => Promise<unknown>;
 	private readonly kyaOsEnabled: () => boolean;
+	private readonly withLock: NonNullable<AgentServiceOptions['withLock']>;
 	private readonly now: () => Date;
 	private readonly newId: () => string;
 	private readonly statusListSize: number;
@@ -264,6 +276,7 @@ export class AgentService {
 		this.engineFor = options.engineFor;
 		this.issuerEngine = options.issuerEngine;
 		this.kyaOsEnabled = options.kyaOsDelegationsEnabled ?? (() => process.env.ENABLE_KYA_OS_DELEGATIONS === 'true');
+		this.withLock = options.withLock ?? ((key, work) => withPayerLock(IN_PROCESS, key, work));
 		this.now = options.now ?? (() => new Date());
 		this.newId = options.newId ?? uuidv4;
 		this.statusListSize = options.statusListSize ?? DEFAULT_STATUS_LIST_SIZE;
@@ -428,14 +441,21 @@ export class AgentService {
 			change.status = patch.status;
 		}
 		if (Object.keys(change).length === 0) throw badRequest('Nothing to update');
-		// Payment address bindings follow the agent's status on their status lists (suspended while the agent is
-		// suspended, valid again on reactivation), so a relying party stops accepting them. If the write cannot
-		// be made the status does not change.
-		if (change.status === undefined || change.status === current.status) {
+		if (change.status === undefined) {
 			const updated = await this.store.updateAgent(customer.customerId, agentId, change);
 			if (!updated) throw notFound();
 			return updated;
 		}
+		return this.oneStatusChangeAtATime(customer, current.did, () => this.changeStatus(customer, agentId, change));
+	}
+
+	/**
+	 * Payment address bindings follow the agent's status on their status lists (suspended while the agent is suspended,
+	 * valid again on reactivation), so a relying party stops accepting them. If the write cannot be made the status does
+	 * not change. The bindings are brought in line even when the agent already has the status: an earlier change that
+	 * stopped halfway can have left some with the other one. The engine writes nothing for those that are as they should be.
+	 */
+	private async changeStatus(customer: CustomerEntity, agentId: string, change: AgentPatch): Promise<AgentRecord> {
 		// A binding made while this runs is found in the next round, because the store does not change the status before
 		// every live binding has it. Once the agent is suspended the store takes no new binding.
 		const status = change.status === 'suspended' ? STATUS_SUSPENDED : STATUS_VALID;
@@ -1358,6 +1378,27 @@ export class AgentService {
 		}
 	}
 
+	/**
+	 * Runs status changes one after another across instances, so that one which has been answered is not undone by one that
+	 * started earlier. One queue per customer and network, not per agent: the ledger writes of a customer's agents wait for
+	 * each other anyway, and this way a customer holds at most one lock connection per network for it.
+	 */
+	private async oneStatusChangeAtATime<T>(customer: CustomerEntity, did: string, work: () => Promise<T>): Promise<T> {
+		let started = false;
+		try {
+			return await this.withLock(`agent-status:${customer.customerId}:${did.split(':')[2]}`, () => {
+				started = true;
+				return work();
+			});
+		} catch (error) {
+			if (started || !(error instanceof LedgerUnavailableError)) throw error;
+			throw new LedgerUnavailableError(
+				'Another change of agent status is still being written to the ledger. Nothing was changed; try again shortly',
+				error.retryAfterSeconds
+			);
+		}
+	}
+
 	/** One key change at a time per agent in this process: the second gets a 409 instead of racing the first. */
 	private async withAgentLock<T>(agentId: string, work: () => Promise<T>): Promise<T> {
 		const lock = `agent:${agentId}`;
@@ -1653,14 +1694,16 @@ export class AgentService {
 		const engine = await this.engineFor(customer);
 		requireCapabilities(engine, 'setTokenStatus');
 		const setStatus = engineMethod(engine, 'setTokenStatus');
-		for (const binding of live) {
+		// One ledger write per list, however many of its entries change
+		for (const uri of new Set(live.map((binding) => binding.statusListUri as string))) {
+			const onList = live.filter((binding) => binding.statusListUri === uri);
 			await setStatus(
-				binding.issuerDid as string,
-				binding.statusListUri as string,
-				[{ index: binding.statusIndex as number, status }],
+				onList[0].issuerDid as string,
+				uri,
+				onList.map((binding) => ({ index: binding.statusIndex as number, status })),
 				customer
 			);
-			followed.add(binding.id);
+			for (const binding of onList) followed.add(binding.id);
 		}
 	}
 

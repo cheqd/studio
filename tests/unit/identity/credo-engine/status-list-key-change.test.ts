@@ -99,6 +99,16 @@ describe('Token Status Lists of a DID whose key changes', () => {
 		expect(await engine.getTokenStatus(uri, 7)).toEqual({ status: 2, verified: true });
 	});
 
+	it('are not written again for a status they already have', async () => {
+		const { did, uri } = await agentWithList();
+		await engine.setTokenStatus(did, uri, [{ index: 7, status: 2 }], alice);
+		const before = runtime.published.length;
+		await engine.setTokenStatus(did, uri, [{ index: 7, status: 2 }], alice);
+		expect(runtime.published).toHaveLength(before);
+		await engine.setTokenStatus(did, uri, [{ index: 7, status: 0 }], alice);
+		expect(runtime.published).toHaveLength(before + 1);
+	});
+
 	it('are put right by the next update when an earlier version names a key that did not sign it', async () => {
 		const { did, uri } = await agentWithList();
 		const [header, ...rest] = latest().split('.');

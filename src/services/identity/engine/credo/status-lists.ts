@@ -1217,11 +1217,12 @@ export class CredoStatusLists {
 						throw new Error(`Status ${status} does not fit in ${bits} bit(s)`);
 					if (!Number.isInteger(index) || index < 0) throw new Error(`Invalid index ${index}`);
 				}
-				// Revocation is final: a suspension or reactivation decided before it must not undo it
-				const applied = updates.filter(
-					({ index, status }) =>
-						status === TOKEN_STATUS_REVOKED || statusAt(entries, index) !== TOKEN_STATUS_REVOKED
-				);
+				// Revocation is final: a suspension or reactivation decided before it must not undo it. An entry that has the
+				// status already needs no write.
+				const applied = updates.filter(({ index, status }) => {
+					const now = statusAt(entries, index);
+					return now !== status && now !== TOKEN_STATUS_REVOKED;
+				});
 				if (applied.length === 0 && state.documents.every((document) => signedByKeyOf(token, document)))
 					return false;
 				const { didUrl, alg } = this.tokenSigner(did, state);

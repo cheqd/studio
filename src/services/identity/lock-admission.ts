@@ -6,9 +6,10 @@
  *
  *   - per customer: `maxPerCustomer` connections at once;
  *   - testnet writes, which any free account can make, leave `2 x reserved` connections for everything else;
- *   - ledger writes of any kind leave `reserved` connections for other holders of a lock (billing events, creating a
- *     customer's store);
- *   - those other holders use at most half the pool, because they can wait on services such as Logto and Stripe.
+ *   - ledger writes of any kind leave `reserved` connections for other holders of a lock (billing events, changes of an
+ *     agent's status, creating a customer's store);
+ *   - those other holders use at most half the pool, because they can wait on services such as Logto and
+ *     Stripe, or on a ledger write that needs a connection of its own.
  *
  * A write over a limit waits its turn in arrival order. A payer has at most one write here at a time (the rest wait in
  * the payer's own queue), so a long backlog on one account never puts more than one write per payer ahead of others.
