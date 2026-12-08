@@ -300,7 +300,7 @@ describe('Credo engine credentials, presentations and signing', { skip }, () => 
 			assert.equal(inVeramo.verified, true, JSON.stringify(inVeramo.error));
 		});
 
-		it('a Veramo presentation with a challenge verifies in Credo; without one Credo rejects it (recorded difference)', async () => {
+		it('a Veramo presentation verifies in Credo, with a challenge and without one', async () => {
 			const holder = await veramoDid('alice');
 			const credential = await VeramoClass.instance.issueCredential(
 				veramo,
@@ -325,9 +325,11 @@ describe('Credo engine credentials, presentations and signing', { skip }, () => 
 			);
 			assert.deepEqual(keysOf(baseline), keysOf(fixture('presentation-create')));
 			const bare = await studio.engine.verifyPresentation(baseline, {}, bob);
-			assert.equal(bare.verified, false);
-			console.log(`# Credo on a Veramo presentation with no challenge: ${JSON.stringify(bare.error)}`);
-			assert.match(bare.error.message, /nonce/);
+			assert.equal(bare.verified, true, JSON.stringify(bare));
+			assert.match(bare.warnings[0], /No challenge was supplied/);
+			const demanded = await studio.engine.verifyPresentation(baseline, { challenge: 'n-0S6_WzA2Mj' }, bob);
+			assert.equal(demanded.verified, false);
+			assert.match(demanded.error.message, /nonce/);
 
 			const withChallenge = await create('n-0S6_WzA2Mj');
 			const options = { domain: 'https://verifier.example', challenge: 'n-0S6_WzA2Mj' };

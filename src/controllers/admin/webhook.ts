@@ -8,6 +8,7 @@ import { OperationNameEnum } from '../../types/constants.js';
 import { SubscriptionService } from '../../services/admin/subscription.js';
 import { CustomerService } from '../../services/api/customer.js';
 import { LogToHelper } from '../../middleware/auth/logto-helper.js';
+import { DeletedAccountRecordService } from '../../services/api/deleted-account-record.js';
 import { UserService } from '../../services/api/user.js';
 import type { CustomerEntity } from '../../database/entities/customer.entity.js';
 import { buildSubscriptionData } from '../../services/track/helpers.js';
@@ -108,7 +109,18 @@ export class WebhookController {
 		stripeSubscription: Stripe.Subscription,
 		customer?: CustomerEntity
 	): Promise<void> {
-		return this.oneAtATime(stripeSubscription, () => this.createSubscription(stripe, stripeSubscription, customer));
+		return this.oneAtATime(stripeSubscription, async () => {
+			// As for an update, only Stripe knows how it is now. A late event must not bring back a plan that has ended
+			const current = await stripe.subscriptions.retrieve(stripeSubscription.id);
+			if (current.status !== 'canceled') return this.createSubscription(stripe, current, customer);
+			await eventTracker.notify({
+				message: EventTracker.compileBasicNotification(
+					`Subscription with id: ${current.id} was not created: it is already canceled.`,
+					OperationNameEnum.SUBSCRIPTION_CREATE
+				),
+				severity: 'info',
+			});
+		});
 	}
 
 	private async createSubscription(
@@ -333,6 +345,17 @@ export class WebhookController {
 			severity: 'info',
 		} satisfies INotifyMessage);
 
+		if (await this.wentWithItsAccount(data.subscriptionId, data.paymentProviderId)) {
+			await eventTracker.notify({
+				message: EventTracker.compileBasicNotification(
+					`Subscription canceled with id: ${data.subscriptionId}. Nothing to change: its account was deleted.`,
+					operation
+				),
+				severity: 'info',
+			});
+			return;
+		}
+
 		const subscription = await SubscriptionService.instance.update(data.subscriptionId, data.status);
 		if (!subscription) {
 			const message = EventTracker.compileBasicNotification(
@@ -359,6 +382,18 @@ export class WebhookController {
 			),
 			severity: 'info',
 		});
+	}
+
+	/**
+	 * Whether Studio has neither the subscription nor its Stripe customer because the account was deleted. Deleting an
+	 * account cancels its subscription, and Stripe's event about that usually arrives once the records are gone. Absent
+	 * records alone do not show this: they may not have been written yet, and then the event has to fail so that Stripe
+	 * sends it again. The record that the deletion leaves tells the two apart.
+	 */
+	private async wentWithItsAccount(subscriptionId: string, paymentProviderId: string): Promise<boolean> {
+		if (await SubscriptionService.instance.get(subscriptionId)) return false;
+		if (await CustomerService.instance.findbyPaymentProviderId(paymentProviderId)) return false;
+		return DeletedAccountRecordService.instance.hasStripeCustomer(paymentProviderId);
 	}
 
 	/**

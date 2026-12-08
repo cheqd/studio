@@ -1,17 +1,33 @@
 import {
+	type AgentContext,
 	ClaimFormat,
+	type DidDocument,
 	JsonLdModuleConfig,
 	JsonTransformer,
+	Jwt,
 	RecordNotFoundError,
 	W3cCredential,
 	W3cCredentialRecord,
+	W3cCredentialService,
 	W3cJsonLdVerifiableCredential,
 	W3cJsonLdVerifiablePresentation,
+	W3cJwtVerifiableCredential,
+	W3cJwtVerifiablePresentation,
 	vcLibraries,
 } from '@credo-ts/core';
+import { everyClaimIsCovered } from '../../../../helpers/schema-org/coverage.js';
+import {
+	type DocumentLoader,
+	type LibraryAnswer,
+	PUBLISHED_NOT_READ,
+	SCHEMA_ORG,
+	verifyWithCopies,
+} from '../../../../helpers/schema-org/copies.js';
 import type { JsonObject } from '../types.js';
 import type { CredentialSession, CredoVerification, CredoVerificationCheck } from './credential-ports.js';
 import { CredoUndefinedTermsError } from './errors.js';
+import { hasNoIssuerKey, IssuerKeyFinder, MAX_CREDENTIALS_LOOKED_AT, withStandIns } from './jwt-issuer-key.js';
+import { withDocumentLoader } from './safe-document-loader.js';
 
 /**
  * The Credo side of credentials, presentations and signing: the one place these operations touch Credo's API. It is
@@ -22,8 +38,6 @@ import { CredoUndefinedTermsError } from './errors.js';
  */
 // biome-ignore lint/suspicious/noExplicitAny: the Credo API objects are generic over the module set
 type TenantAgent = { kms: any; w3cCredentials: any; modules: any; context?: any };
-
-type DocumentLoader = (url: string) => Promise<unknown>;
 
 /**
  * When JSON-LD signing failed because the document has a term no `@context` defines, returns `{ term }` with the
@@ -83,6 +97,34 @@ function documentLoaderOf(agent: TenantAgent): DocumentLoader | undefined {
 	}
 }
 
+type CredoResult = Parameters<typeof toVerification>[0];
+
+/** Verifies a JSON-LD document with each copy of schema.org that could make it valid (see `schema-org/copies.ts`). */
+async function verifyJsonLd(
+	agent: TenantAgent,
+	document: JsonObject,
+	verify: (service: W3cCredentialService, context: AgentContext) => Promise<CredoResult>
+): Promise<CredoVerification> {
+	const context: AgentContext = agent.context;
+	const load = context.resolve(JsonLdModuleConfig).documentLoader(context) as DocumentLoader;
+	const result = await verifyWithCopies<CredoResult>({
+		document,
+		load,
+		loadPublished: async () => (await load(SCHEMA_ORG)).document,
+		ownCopy: 'published',
+		verify: (loader) => verify(context.resolve(W3cCredentialService), withDocumentLoader(context, loader)),
+		isValid: ({ isValid }) => isValid,
+		answerOf: ({ validations, error }) => (validations as { vcJs?: LibraryAnswer })?.vcJs ?? { error },
+		withoutPublished: (refused) => ({
+			...refused,
+			validations: {},
+			error: new Error(`${message(refused.error)} ${PUBLISHED_NOT_READ}`),
+		}),
+		isCovered: (loader) => everyClaimIsCovered(document, loader),
+	});
+	return toVerification(result);
+}
+
 /** The error's message, with the messages of the errors it wraps (vc.js reports its failures in `errors`). */
 function message(error: unknown): string {
 	if (!(error instanceof Error)) return String(error);
@@ -113,20 +155,46 @@ function flatten(prefix: string, value: unknown, out: CredoVerificationCheck[]):
 	void rest;
 }
 
-function toVerification(result: {
-	isValid: boolean;
-	validations?: Record<string, unknown>;
-	error?: unknown;
-}): CredoVerification {
+function toVerification(
+	result: { isValid: boolean; validations?: object; error?: unknown },
+	standIns: DidDocument[] = []
+): CredoVerification {
+	const validations = (result.validations ?? {}) as Record<string, unknown>;
 	const checks: CredoVerificationCheck[] = [];
-	for (const [name, entry] of Object.entries(result.validations ?? {})) flatten(name, entry, checks);
-	const vcJs = (result.validations?.vcJs ?? {}) as { undefinedTerms?: string[] };
+	for (const [name, entry] of Object.entries(validations)) flatten(name, entry, checks);
+	const vcJs = (validations.vcJs ?? {}) as { undefinedTerms?: string[] };
 	return {
 		isValid: result.isValid,
 		checks,
 		...(result.error ? { error: message(result.error) } : {}),
 		...(vcJs.undefinedTerms?.length ? { undefinedTerms: vcJs.undefinedTerms } : {}),
+		...(standIns.length > 0 ? { issuersWithoutAssertionKey: [...new Set(standIns.map(({ id }) => id))] } : {}),
 	};
+}
+
+/**
+ * A JWT presentation as Credo takes it. Credo's parser refuses one with no `nonce`, which is what Veramo writes when the
+ * holder gave no challenge. When the verifier supplied none either there is nothing to compare, so it is parsed here and
+ * Credo runs every other check on it. With a challenge the compact form goes to Credo, which refuses a missing `nonce`.
+ */
+function jwtPresentation(compact: string, challenge: string | undefined): string | W3cJwtVerifiablePresentation {
+	if (challenge !== undefined) return compact;
+	const jwt = Jwt.fromSerializedJwt(compact);
+	return jwt.payload.additionalClaims.nonce === undefined ? new W3cJwtVerifiablePresentation({ jwt }) : compact;
+}
+
+/**
+ * Whether finding keys could make a refused JWT presentation valid: the holder signed it, some of its credentials lack
+ * only an issuer key, not too many of them, and nothing is wrong with the others.
+ */
+function worthLookingForKeys(validations: {
+	presentationSignature?: { isValid: boolean };
+	holderIsSigner?: { isValid: boolean };
+	credentials?: Parameters<typeof hasNoIssuerKey>[0][];
+}): boolean {
+	if (!validations?.presentationSignature?.isValid || !validations.holderIsSigner?.isValid) return false;
+	const refused = [validations.credentials ?? []].flat().filter(({ isValid }) => !isValid);
+	return refused.length > 0 && refused.length <= MAX_CREDENTIALS_LOOKED_AT && refused.every(hasNoIssuerKey);
 }
 
 export function credentialSession(agent: TenantAgent): CredentialSession {
@@ -157,16 +225,29 @@ export function credentialSession(agent: TenantAgent): CredentialSession {
 
 		async verifyCredential({ credential, allowUndefinedTerms }) {
 			try {
-				const result = await agent.w3cCredentials.verifyCredential(
-					typeof credential === 'string'
-						? { credential, verifyCredentialStatus: false }
-						: {
-								credential: JsonTransformer.fromJSON(credential, W3cJsonLdVerifiableCredential),
-								verifyCredentialStatus: false,
-								allowUndefinedTerms,
-							}
-				);
-				return toVerification(result);
+				if (typeof credential !== 'string') {
+					return await verifyJsonLd(agent, credential, (service, context) =>
+						service.verifyCredential(context, {
+							credential: JsonTransformer.fromJSON(credential, W3cJsonLdVerifiableCredential),
+							verifyCredentialStatus: false,
+							allowUndefinedTerms,
+						})
+					);
+				}
+				const result = await agent.w3cCredentials.verifyCredential({
+					credential,
+					verifyCredentialStatus: false,
+				});
+				if (!hasNoIssuerKey(result)) return toVerification(result);
+
+				const parsed = W3cJwtVerifiableCredential.fromSerializedJwt(credential);
+				const finder = new IssuerKeyFinder(agent.context);
+				if (!(await finder.find(parsed))) return toVerification(result);
+				const context = withStandIns(agent.context, finder.standIns);
+				const second = await context
+					.resolve(W3cCredentialService)
+					.verifyCredential(context, { credential: parsed, verifyCredentialStatus: false });
+				return toVerification(second, finder.standIns);
 			} catch (error) {
 				return { isValid: false, checks: [], error: message(error) };
 			}
@@ -174,18 +255,40 @@ export function credentialSession(agent: TenantAgent): CredentialSession {
 
 		async verifyPresentation({ presentation, challenge, domain, allowUndefinedTerms }) {
 			try {
-				const result = await agent.w3cCredentials.verifyPresentation(
-					typeof presentation === 'string'
-						? { presentation, challenge, domain, verifyCredentialStatus: false }
-						: {
-								presentation: JsonTransformer.fromJSON(presentation, W3cJsonLdVerifiablePresentation),
-								challenge,
-								domain,
-								verifyCredentialStatus: false,
-								allowUndefinedTerms,
-							}
-				);
-				return toVerification(result);
+				if (typeof presentation !== 'string') {
+					return await verifyJsonLd(agent, presentation, (service, context) =>
+						service.verifyPresentation(context, {
+							presentation: JsonTransformer.fromJSON(presentation, W3cJsonLdVerifiablePresentation),
+							challenge,
+							domain,
+							verifyCredentialStatus: false,
+							allowUndefinedTerms,
+						} as never)
+					);
+				}
+				const options = { challenge, domain, verifyCredentialStatus: false };
+				const result = await agent.w3cCredentials.verifyPresentation({
+					presentation: jwtPresentation(presentation, challenge),
+					...options,
+				});
+				if (!worthLookingForKeys(result.validations)) return toVerification(result);
+
+				// Only the credentials are looked at again: the presentation's own key is for Credo to find
+				const parsed = new W3cJwtVerifiablePresentation({ jwt: Jwt.fromSerializedJwt(presentation) });
+				const credentialResults = [result.validations.credentials].flat();
+				const finder = new IssuerKeyFinder(agent.context);
+				for (const [index, credential] of [parsed.verifiableCredential].flat().entries()) {
+					if (!hasNoIssuerKey(credentialResults[index])) continue;
+					// One credential without a key fails the presentation, so the rest need no looking at
+					if (!(credential instanceof W3cJwtVerifiableCredential) || !(await finder.find(credential))) {
+						return toVerification(result);
+					}
+				}
+				const context = withStandIns(agent.context, finder.standIns);
+				const second = await context
+					.resolve(W3cCredentialService)
+					.verifyPresentation(context, { presentation: parsed, ...options } as never);
+				return toVerification(second, finder.standIns);
 			} catch (error) {
 				return { isValid: false, checks: [], error: message(error) };
 			}

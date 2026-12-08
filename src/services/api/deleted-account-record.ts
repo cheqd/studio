@@ -62,4 +62,9 @@ export class DeletedAccountRecordService {
 		const existing = await this.repository.findOneBy({ email: normalizeEmail(email) });
 		return existing !== null;
 	}
+
+	/** True if the account last deleted for some email had this Stripe customer. */
+	public async hasStripeCustomer(stripeCustomerId: string): Promise<boolean> {
+		return (await this.repository.findOneBy({ stripeCustomerId })) !== null;
+	}
 }

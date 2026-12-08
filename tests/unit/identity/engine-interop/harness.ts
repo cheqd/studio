@@ -48,6 +48,8 @@ interface LedgerResource {
 /** Remote documents by URL: what a fetch of the address returns. Anything else fails as an unreachable host does. */
 const REMOTE_CONTEXTS = new Map<string, unknown>();
 const SCHEMA_ORG_DOCUMENT = 'https://schema.org/docs/jsonldcontext.jsonld';
+/** What https://schema.org publishes: the saved copy unless a test sets another, or null for a site that is down. */
+export const schemaOrgSite: { publishes: object | null; reads: number } = { publishes: null, reads: 0 };
 /** Every URL an engine tried to fetch that is not answered here. */
 export const refusedFetches: string[] = [];
 
@@ -55,12 +57,14 @@ const actualSafeFetch = await import('../../../../src/helpers/safe-fetch.js');
 jest.unstable_mockModule('../../../../src/helpers/safe-fetch.js', () => ({
 	...actualSafeFetch,
 	safeFetch: async (url: string) => {
+		if (url === SCHEMA_ORG_DOCUMENT) schemaOrgSite.reads++;
+		if (url.startsWith(SCHEMA_ORG) && !schemaOrgSite.publishes) throw new Error('unreachable');
 		if (url === SCHEMA_ORG) {
 			// The site answers with a web page that links to the context
 			const link = '</docs/jsonldcontext.jsonld>; rel="alternate"; type="application/ld+json"';
 			return { status: 200, headers: { 'content-type': 'text/html', link }, body: new Uint8Array(), url };
 		}
-		const document = REMOTE_CONTEXTS.get(url);
+		const document = url === SCHEMA_ORG_DOCUMENT ? schemaOrgSite.publishes : REMOTE_CONTEXTS.get(url);
 		if (!document) {
 			refusedFetches.push(url);
 			throw new Error('The remote resource could not be fetched');
@@ -106,6 +110,8 @@ const { Entities, PrivateKeyStore } = await import('@veramo/data-store');
 const { KeyManagementSystem, SecretBox } = await import('@veramo/kms-local');
 const { LdDefaultContexts } = await import('@veramo/credential-ld');
 const { DataSource } = await import('typeorm');
+const { savedSchemaOrg } = await import('../../../../src/helpers/schema-org/copies.js');
+schemaOrgSite.publishes = savedSchemaOrg;
 const { LdStatusContexts } = await import('../../../../src/helpers/ld-status-contexts.js');
 const { Veramo } = await import('../../../../src/services/identity/providers/studio/agent.js');
 const { createCredoRuntime } = await import('../../../../src/services/identity/engine/credo/credo-runtime.js');
@@ -270,7 +276,6 @@ export async function startEngines() {
 		// The address Studio's Veramo plugin uses for StatusList2021 does not exist on the web (ld-status-contexts.ts)
 		if (url !== 'https://w3id.org/vc-status-list-2021/v1') REMOTE_CONTEXTS.set(url, document);
 	}
-	REMOTE_CONTEXTS.set(SCHEMA_ORG_DOCUMENT, fixture('schema-org-live-excerpt.json'));
 
 	const db = await new DataSource({ type: 'sqljs', synchronize: true, entities: Entities }).initialize();
 	const privateKeyStore = new PrivateKeyStore(db, new SecretBox('0'.repeat(64)));
