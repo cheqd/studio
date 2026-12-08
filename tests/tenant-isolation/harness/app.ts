@@ -171,10 +171,7 @@ export function makeTenant(name: string, withStripeCustomer = true): Tenant {
 
 export async function startHarness(): Promise<Harness> {
 	// ---- stubs for the outside world (must be registered before the app is imported) ----
-	// The agent toolkit uses other parts of `jose`, which stay real
-	const jose = await import('jose');
 	jest.unstable_mockModule('jose', () => ({
-		...jose,
 		createRemoteJWKSet: () => ({}),
 		jwtVerify: async (token: string, _key: unknown, options: any) => verifyStubToken(token, options),
 	}));
