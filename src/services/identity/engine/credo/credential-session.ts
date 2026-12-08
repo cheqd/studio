@@ -8,12 +8,14 @@ import {
 	W3cCredentialRecord,
 	W3cJsonLdVerifiableCredential,
 	W3cJsonLdVerifiablePresentation,
+	W3cJwtVerifiableCredential,
 	W3cJwtVerifiablePresentation,
 	vcLibraries,
 } from '@credo-ts/core';
 import type { JsonObject } from '../types.js';
 import type { CredentialSession, CredoVerification, CredoVerificationCheck } from './credential-ports.js';
 import { CredoUndefinedTermsError } from './errors.js';
+import { hasNoIssuerKey, nameIssuerKey } from './jwt-issuer-key.js';
 
 /**
  * The Credo side of credentials, presentations and signing: the one place these operations touch Credo's API. It is
@@ -170,16 +172,21 @@ export function credentialSession(agent: TenantAgent): CredentialSession {
 
 		async verifyCredential({ credential, allowUndefinedTerms }) {
 			try {
-				const result = await agent.w3cCredentials.verifyCredential(
-					typeof credential === 'string'
-						? { credential, verifyCredentialStatus: false }
-						: {
-								credential: JsonTransformer.fromJSON(credential, W3cJsonLdVerifiableCredential),
-								verifyCredentialStatus: false,
-								allowUndefinedTerms,
-							}
-				);
-				return toVerification(result);
+				if (typeof credential !== 'string') {
+					return toVerification(
+						await agent.w3cCredentials.verifyCredential({
+							credential: JsonTransformer.fromJSON(credential, W3cJsonLdVerifiableCredential),
+							verifyCredentialStatus: false,
+							allowUndefinedTerms,
+						})
+					);
+				}
+				const verify = (candidate: string | W3cJwtVerifiableCredential) =>
+					agent.w3cCredentials.verifyCredential({ credential: candidate, verifyCredentialStatus: false });
+				const result = await verify(credential);
+				if (!hasNoIssuerKey(result)) return toVerification(result);
+				const parsed = W3cJwtVerifiableCredential.fromSerializedJwt(credential);
+				return toVerification((await nameIssuerKey(agent.context, parsed)) ? await verify(parsed) : result);
 			} catch (error) {
 				return { isValid: false, checks: [], error: message(error) };
 			}
@@ -187,23 +194,37 @@ export function credentialSession(agent: TenantAgent): CredentialSession {
 
 		async verifyPresentation({ presentation, challenge, domain, allowUndefinedTerms }) {
 			try {
-				const result = await agent.w3cCredentials.verifyPresentation(
-					typeof presentation === 'string'
-						? {
-								presentation: jwtPresentation(presentation, challenge),
-								challenge,
-								domain,
-								verifyCredentialStatus: false,
-							}
-						: {
-								presentation: JsonTransformer.fromJSON(presentation, W3cJsonLdVerifiablePresentation),
-								challenge,
-								domain,
-								verifyCredentialStatus: false,
-								allowUndefinedTerms,
-							}
-				);
-				return toVerification(result);
+				if (typeof presentation !== 'string') {
+					return toVerification(
+						await agent.w3cCredentials.verifyPresentation({
+							presentation: JsonTransformer.fromJSON(presentation, W3cJsonLdVerifiablePresentation),
+							challenge,
+							domain,
+							verifyCredentialStatus: false,
+							allowUndefinedTerms,
+						})
+					);
+				}
+				const verify = (candidate: string | W3cJwtVerifiablePresentation) =>
+					agent.w3cCredentials.verifyPresentation({
+						presentation: candidate,
+						challenge,
+						domain,
+						verifyCredentialStatus: false,
+					});
+				const result = await verify(jwtPresentation(presentation, challenge));
+				const credentialResults = [result.validations?.credentials ?? []].flat();
+				if (!credentialResults.some(hasNoIssuerKey)) return toVerification(result);
+
+				// Only the credentials are looked at again: the presentation's own key is for Credo to find
+				const parsed = new W3cJwtVerifiablePresentation({ jwt: Jwt.fromSerializedJwt(presentation) });
+				let named = false;
+				for (const [index, credential] of [parsed.verifiableCredential].flat().entries()) {
+					if (!(credential instanceof W3cJwtVerifiableCredential)) continue;
+					if (!hasNoIssuerKey(credentialResults[index])) continue;
+					if (await nameIssuerKey(agent.context, credential)) named = true;
+				}
+				return toVerification(named ? await verify(parsed) : result);
 			} catch (error) {
 				return { isValid: false, checks: [], error: message(error) };
 			}

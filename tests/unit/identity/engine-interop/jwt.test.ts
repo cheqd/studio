@@ -1,3 +1,4 @@
+import { createPrivateKey, sign } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import {
 	type Did,
@@ -7,6 +8,7 @@ import {
 	jwtHeader,
 	jwtOf,
 	type KeySpec,
+	ledger,
 	payload,
 	reasonOf,
 	refusedFetches,
@@ -44,6 +46,15 @@ const KEYS: [string, string, KeySpec[]][] = [
 ];
 const VERIFIER = 'did:cheqd:testnet:00000000-0000-4000-8000-000000000001';
 const bound = { domain: VERIFIER, challenge: 'challenge-1' };
+
+/** The same JWT, signed with the first (Ed25519) key of another DID. */
+async function signAgain(compact: string, { keys }: Did): Promise<string> {
+	const { privateKeyHex } = await engines.privateKeyStore.getKey({ alias: keys[0] });
+	const pkcs8 = Buffer.from(`302e020100300506032b657004220420${privateKeyHex.slice(0, 64)}`, 'hex');
+	const signed = compact.split('.').slice(0, 2).join('.');
+	const key = createPrivateKey({ key: pkcs8, format: 'der', type: 'pkcs8' });
+	return `${signed}.${sign(null, new TextEncoder().encode(signed), key).toString('base64url')}`;
+}
 
 const directions: ['Veramo' | 'Credo', string][] = [
 	['Veramo', 'Credo'],
@@ -193,6 +204,88 @@ describe.each([
 	});
 });
 
+describe('a JWT that names no key, from a DID with several', () => {
+	const ED25519_JWK: KeySpec = { type: 'JsonWebKey2020' };
+	const edit = async (did: string, change: (document: Json) => void) => {
+		const document = await ledger.document(did);
+		change(document);
+		await ledger.putDocument(document);
+	};
+	/** Veramo signs with the DID's first key. This moves it, so that Credo has to look past the others. */
+	const moveSignerLast = (did: string) =>
+		edit(did, (document) => {
+			for (const list of ['verificationMethod', 'authentication', 'assertionMethod']) document[list].reverse();
+		});
+
+	it.each([
+		['two Ed25519 keys', [ED25519, ED25519]],
+		['three Ed25519 keys of different types', [ED25519, { type: 'Ed25519VerificationKey2018' }, ED25519_JWK]],
+		['an Ed25519 and a P-256 key, both JsonWebKey2020', [ED25519_JWK, P256]],
+	] as [string, KeySpec[]][])('%s: verifies in Credo; a changed claim is refused', async (_label, keys) => {
+		const { did } = await engines.veramoDid(keys);
+		await moveSignerLast(did);
+		const credential = await engines.veramo.issue(payload(did, did));
+		expect(jwtHeader(credential)).toEqual({ alg: 'EdDSA', typ: 'JWT' });
+		expect(await engines.veramo.verify(credential)).toMatchObject({ verified: true });
+		expect(await engines.credo.verify(credential)).toMatchObject({ verified: true, issuer: did });
+
+		const changed = tamperJwt(jwtOf(credential), (body) => {
+			body.vc.credentialSubject.name = 'Mallory';
+		});
+		expect(reasonOf(await engines.credo.verify(changed))).toContain('Invalid JWS signature');
+	});
+
+	it('is refused when the key that signed it is not an assertion key, or has left the document', async () => {
+		const { did } = await engines.veramoDid([ED25519, ED25519, ED25519]);
+		const credential = await engines.veramo.issue(payload(did, did));
+		expect(await engines.credo.verify(credential)).toMatchObject({ verified: true });
+
+		const signer = `${did}#key-1`;
+		for (const lists of [['assertionMethod'], ['assertionMethod', 'authentication', 'verificationMethod']]) {
+			await edit(did, (document) => {
+				for (const list of lists) {
+					document[list] = document[list].filter((entry: Json) => (entry.id ?? entry) !== signer);
+				}
+			});
+			expect(reasonOf(await engines.credo.verify(credential))).toContain('Invalid JWS signature');
+		}
+	});
+
+	it('is refused when a key of another DID signed it', async () => {
+		const { did } = await engines.veramoDid([ED25519, ED25519]);
+		const other = await engines.veramoDid([ED25519, ED25519]);
+		const credential = jwtOf(await engines.veramo.issue(payload(did, did)));
+		expect(await engines.credo.verify(await signAgain(credential, other))).toMatchObject({
+			verified: false,
+			error: { message: 'Invalid JWS signature' },
+		});
+	});
+
+	it('verifies inside a presentation; a changed one beside a good one is refused', async () => {
+		const { did: issuer } = await engines.veramoDid([ED25519, ED25519]);
+		const holder = await engines.credoDid([ED25519]);
+		const credential = jwtOf(await engines.veramo.issue(payload(issuer, holder.did)));
+		const present = (verifiableCredential: string[]) =>
+			engines.credo.present({ holder: holder.did, verifiableCredential }, bound);
+		const good = await present([credential]);
+		expect(await engines.credo.verifyPresentation(good, bound)).toMatchObject({ verified: true });
+		expect((await engines.credo.verifyPresentation(good, { challenge: 'challenge-2' })).verified).toBe(false);
+
+		const changed = tamperJwt(credential, (body) => {
+			body.vc.credentialSubject.name = 'Mallory';
+		});
+		const refused = await engines.credo.verifyPresentation(await present([credential, changed]), bound);
+		expect(refused).toMatchObject({ verified: false, error: { errorCode: 'credentials[1].signature' } });
+	});
+
+	it('Credo names its key, so the other direction works', async () => {
+		const { did } = await engines.credoDid([ED25519, ED25519]);
+		const credential = await engines.credo.issue(payload(did, did));
+		expect(jwtHeader(credential).kid).toBe(`${did}#key-1`);
+		expect(await engines.veramo.verify(credential)).toMatchObject({ verified: true });
+	});
+});
+
 describe('where the engines disagree on JWTs today', () => {
 	it('a DID document without assertionMethod: its credentials verify in Veramo and are refused by Credo', async () => {
 		// Studio wrote such documents before it filled in assertionMethod. This one is on mainnet.
@@ -212,22 +305,6 @@ describe('where the engines disagree on JWTs today', () => {
 		// Nor can such a DID issue once it is imported into an account on Credo
 		await engines.importIntoCredo(did);
 		await expect(engines.credo.issue(payload(did.did, did.did))).rejects.toThrow(/has no assertion key/);
-	});
-
-	it('a DID with two Ed25519 keys: Veramo names no key in the JWT, and Credo refuses to choose one', async () => {
-		const { did } = await engines.veramoDid([ED25519, ED25519]);
-		const credential = await engines.veramo.issue(payload(did, did));
-		expect(jwtHeader(credential).kid).toBeUndefined();
-		expect(await engines.veramo.verify(credential)).toMatchObject({ verified: true });
-		const inCredo = await engines.credo.verify(credential);
-		expect(inCredo.verified).toBe(false);
-		expect(inCredo.error.message).toMatch(/^Multiple verification methods found for signer/);
-
-		// Credo names its key, so the other direction works
-		const onCredo = await engines.credoDid([ED25519, ED25519]);
-		const named = await engines.credo.issue(payload(onCredo.did, onCredo.did));
-		expect(jwtHeader(named).kid).toBe(`${onCredo.did}#key-1`);
-		expect(await engines.veramo.verify(named)).toMatchObject({ verified: true });
 	});
 
 	it('a holder who is not the credential subject: Veramo accepts the presentation, Credo refuses it', async () => {
