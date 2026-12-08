@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.21.0-develop.23](https://github.com/cheqd/studio/compare/3.21.0-develop.22...3.21.0-develop.23) (2026-12-08)
+
+### Bug Fixes
+
+* **account:** keep one sign-in per account ([59a6c47](https://github.com/cheqd/studio/commit/59a6c47562875beeac8c5a83d806161d480c9a5b))
+* **account:** keep one sign-in per account ([#960](https://github.com/cheqd/studio/issues/960)) ([baf4739](https://github.com/cheqd/studio/commit/baf47397407caac6a34033e4ac1fce49817c7d82))
+* **agents:** keep new payment addresses in step with a suspension ([9d4e7a5](https://github.com/cheqd/studio/commit/9d4e7a5b3cbbf3ff1f89f90e24cc6f8d6246408f))
+* **credo:** build every status list update on the last one written ([b87bd07](https://github.com/cheqd/studio/commit/b87bd07b0baad55d8aacf84a3bf8990c72f45427))
+* **credo:** keep status lists verifiable when a DID's keys change ([a80ce89](https://github.com/cheqd/studio/commit/a80ce896f34c1926f601feabd13adae1ad54b87f))
+* **credo:** keep status lists verifiable when a DID's keys change ([#961](https://github.com/cheqd/studio/issues/961)) ([bec3638](https://github.com/cheqd/studio/commit/bec36384510a3e986584e7e5a2548a718ef18d83))
+* **credo:** order status list versions by the ledger's time ([4f7242a](https://github.com/cheqd/studio/commit/4f7242acb51cc81f27df22dc6d686e775f2bc982))
+* **credo:** sign status lists only with keys Credo has a link for ([1991674](https://github.com/cheqd/studio/commit/199167433a94ebe65afef8ac61c788a309c48c45))
+* pass resolver content through unchanged and tolerate bad headers ([5b7ec95](https://github.com/cheqd/studio/commit/5b7ec9524530d0d2e75b99c05c3ce6d216026857))
+
 ## [3.21.0-develop.22](https://github.com/cheqd/studio/compare/3.21.0-develop.21...3.21.0-develop.22) (2026-12-08)
 
 ### Bug Fixes
