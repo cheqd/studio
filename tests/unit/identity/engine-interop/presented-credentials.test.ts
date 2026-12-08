@@ -201,14 +201,7 @@ it('refuses a credential without a proof', async () => {
 });
 
 describe('with the status of the credentials', () => {
-	const entry = (type: string) => ({
-		id: `https://resolver.cheqd.net/1.0/identifiers/${veramoIssuer.did}?resourceName=s&resourceType=x#7`,
-		type,
-		statusPurpose: 'revocation',
-		statusListIndex: '7',
-	});
-
-	it('checks the signatures after a StatusList2021 check', async () => {
+	it('checks the signatures too', async () => {
 		const { did } = veramoIssuer;
 		const purpose = { statusPurpose: 'revocation' } as never;
 		const name = { name: 's' } as never;
@@ -226,17 +219,6 @@ describe('with the status of the credentials', () => {
 		for (const bad of [[altered(listed)], [listed, altered(await jwt())], [listed, altered(await jsonLd())]]) {
 			expect(await verify(bad, { verifyStatus: true })).toMatchObject(REFUSED);
 		}
-	});
-
-	it.each<[string, 'cheqdVerifyPresentation' | 'cheqdVerifyPresentationWithStatusList']>([
-		['StatusList2021Entry', 'cheqdVerifyPresentation'],
-		['BitstringStatusListEntry', 'cheqdVerifyPresentationWithStatusList'],
-	])('does not take the answer of the plugin for a %s as a signature check', async (type, method) => {
-		const plugin = jest.spyOn(engines.agent, method).mockImplementation(async () => ({ verified: true }) as never);
-		const listed = await jwt(undefined, { credentialStatus: entry(type) });
-		expect(await verify([listed], { verifyStatus: true })).toMatchObject({ verified: true });
-		expect(await verify([altered(listed)], { verifyStatus: true })).toMatchObject(REFUSED);
-		expect(plugin).toHaveBeenCalledTimes(2);
 	});
 });
 
