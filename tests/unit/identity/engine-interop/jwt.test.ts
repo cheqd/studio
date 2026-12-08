@@ -324,8 +324,10 @@ describe('a JWT that names no key, from a DID with several', () => {
 			});
 
 		it('reads the issuer once, and tries the key that signed the last credential first', async () => {
-			// The first pass checks the presentation. Then 20 trials find the key, 9 confirm it, and Credo checks all 11
-			expect(await measure(await present(copies(10)))).toEqual({ verified: true, reads: 1, checks: 1 + 29 + 11 });
+			// The first pass checks the presentation. Then 20 trials find the key, 9 confirm it, Credo checks all 11, and
+			// one more names the holder's key as the `signer`
+			const checks = 1 + 29 + 11 + 1;
+			expect(await measure(await present(copies(10)))).toEqual({ verified: true, reads: 1, checks });
 		});
 
 		it('stops after a fixed number of trials', async () => {
