@@ -15,16 +15,22 @@ jobs:
         uses: ./.github/workflows/build.yml
         secrets: inherit
 
+    call-verify:
+        name: 'Verify'
+        uses: ./.github/workflows/verify.yml
+        permissions:
+            contents: read
+
     call-staging:
         name: 'Staging'
-        needs: [call-lint, call-build]
+        needs: [call-lint, call-build, call-verify]
         if: ${{ github.ref_name == 'develop' }}
         uses: ./.github/workflows/staging.yml
         secrets: inherit
 
     call-release:
         name: 'Release'
-        needs: [call-lint, call-build]
+        needs: [call-lint, call-build, call-verify]
         if: ${{ github.ref_protected == true }}
         uses: ./.github/workflows/release.yml
         secrets: inherit

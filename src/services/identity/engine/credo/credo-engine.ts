@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { LockHolder } from '../../lock-admission.js';
 import type { CustomerEntity } from '../../../../database/entities/customer.entity.js';
 import type { KeyEntity } from '../../../../database/entities/key.entity.js';
 import type { ExportDidResponse, ListDIDRequestOptions, ListDidsResponseBody } from '../../../../types/did.js';
@@ -57,6 +58,7 @@ import type { CredoEngineStore, CredoRuntime, DidKeyLink, StoredKey } from './po
 import { CredoSigner } from './signing.js';
 import { safeFetch as defaultSafeFetch, type SafeFetch } from '../../../../helpers/safe-fetch.js';
 import { CredoStatusLists, type StatusListOwnership, type StatusListVersions } from './status-lists.js';
+import { StatusListsNotSignedError } from '../errors.js';
 import { deactivationGasLimit } from '../deactivation-gas.js';
 import type { EngineAccreditationOutcome, EngineAccreditationVerifyRequest } from '../types.js';
 import type {
@@ -75,7 +77,7 @@ export interface CredoEngineDependencies {
 	store: CredoEngineStore;
 	runtime: CredoRuntime;
 	/** Runs `work` while holding the ledger lock for this payer address (see `ledger-lock.ts`). */
-	withPayerLock: <T>(payerAddress: string, work: () => Promise<T>) => Promise<T>;
+	withPayerLock: <T>(payerAddress: string, work: () => Promise<T>, holder: LockHolder) => Promise<T>;
 	resolverUrl?: string;
 	fetch?: typeof fetch;
 	/** The shared internal-destination block; for status lists hosted outside did:cheqd and Token Status Lists */
@@ -194,8 +196,6 @@ export class CredoEngine implements IdentityEngine {
 			withPayerLock: dependencies.withPayerLock,
 			ensureTenant: (customerId) => this.ensureTenant(customerId),
 			safeFetch: dependencies.safeFetch ?? defaultSafeFetch,
-			ed25519AssertionKey: (did, customer) => this.signer.ed25519AssertionKey(did, customer),
-			signWithDidKey: (request, customer) => this.signer.signWithDidKey(request, customer),
 			resolverUrl: this.resolverUrl,
 		});
 		this.accreditations = new CredoAccreditations({
@@ -393,10 +393,13 @@ export class CredoEngine implements IdentityEngine {
 			];
 		}
 
-		const result = await this.withPayerLock(payerAddress, () =>
-			this.runtime.withTenant(tenantId, (session) =>
-				session.createDid({ didDocument: document, network, keys: links })
-			)
+		const result = await this.withPayerLock(
+			payerAddress,
+			() =>
+				this.runtime.withTenant(tenantId, (session) =>
+					session.createDid({ didDocument: document, network, keys: links })
+				),
+			{ customerId, network }
 		);
 		if (result.state !== 'finished')
 			throw new Error(`Failed to create ${document.id}: ${result.reason ?? result.state}`);
@@ -419,7 +422,7 @@ export class CredoEngine implements IdentityEngine {
 		const customerId = requireCustomer(customer);
 		const did = didDocument.id;
 		const network = didNetwork(did);
-		if (!(await this.store.isDidOwned(customerId, did))) throw new Error(`${did} not found in wallet`);
+		if (!(await this.store.isDidOwned(customerId, did))) throw new CredoOwnershipError(did);
 		await this.assertPublicKeysOwned(customerId, publicKeyHexs);
 
 		const tenantId = await this.ensureTenant(customerId);
@@ -440,8 +443,10 @@ export class CredoEngine implements IdentityEngine {
 
 		this.assertNoExtraSigners(publicKeyHexs, didDocument, previous.didDocument);
 
-		const result = await this.withPayerLock(payerAddress, () =>
-			this.runtime.withTenant(tenantId, (session) => session.updateDid({ did, didDocument, keys: links }))
+		const result = await this.withPayerLock(
+			payerAddress,
+			() => this.runtime.withTenant(tenantId, (session) => session.updateDid({ did, didDocument, keys: links })),
+			{ customerId, network }
 		);
 		if (result.state !== 'finished') throw new Error(`Failed to update ${did}: ${result.reason ?? result.state}`);
 
@@ -453,6 +458,16 @@ export class CredoEngine implements IdentityEngine {
 			keyIds: Array.from(new Set([...(current?.keys ?? []).map((k) => k.kid), ...links.map((l) => l.kmsKeyId)])),
 			services: (didDocument.service as Record<string, unknown>[]) ?? [],
 		});
+		// Only now: the lists follow the document, and the document is saved whatever becomes of them
+		await this.statusLists.signLists(did, customer, true).catch((error: unknown) => {
+			const left = error instanceof StatusListsNotSignedError ? error : undefined;
+			if (!left) console.error(`Could not look up the status lists of ${did}:`, error);
+			throw new StatusListsNotSignedError(did, {
+				lists: left?.lists,
+				reason: left?.reason,
+				txHash: result.txHash,
+			});
+		});
 		// The ledger transaction of this update, for callers that report it (agent key rotation, U-86)
 		const identifier = withControllerKeys(saved, links);
 		return result.txHash ? { ...identifier, txHash: result.txHash } : identifier;
@@ -461,7 +476,7 @@ export class CredoEngine implements IdentityEngine {
 	async deactivateDid(did: string, customer: CustomerEntity, publicKeyHexs?: string[]): Promise<boolean> {
 		const customerId = requireCustomer(customer);
 		const network = didNetwork(did);
-		if (!(await this.store.isDidOwned(customerId, did))) throw new Error(`${did} not found in wallet`);
+		if (!(await this.store.isDidOwned(customerId, did))) throw new CredoOwnershipError(did);
 		await this.assertPublicKeysOwned(customerId, publicKeyHexs);
 
 		const tenantId = await this.ensureTenant(customerId);
@@ -479,8 +494,10 @@ export class CredoEngine implements IdentityEngine {
 		const gasLimit = deactivationGasLimit({ didDocument: resolved.didDocument, versionCount });
 
 		const payerAddress = await this.payerFor(customerId, network);
-		const result = await this.withPayerLock(payerAddress, () =>
-			this.runtime.withTenant(tenantId, (session) => session.deactivateDid(did, { gasLimit }))
+		const result = await this.withPayerLock(
+			payerAddress,
+			() => this.runtime.withTenant(tenantId, (session) => session.deactivateDid(did, { gasLimit })),
+			{ customerId, network }
 		);
 		if (result.state !== 'finished')
 			throw new Error(`Failed to deactivate ${did}: ${result.reason ?? result.state}`);
@@ -524,7 +541,7 @@ export class CredoEngine implements IdentityEngine {
 		if (!NETWORKS.includes(network)) throw new Error(`Unsupported network '${network}'`);
 		if (!payload.collectionId) throw new Error('collectionId is required to create a resource');
 		const did = `did:cheqd:${network}:${payload.collectionId}`;
-		if (!(await this.store.isDidOwned(customerId, did))) throw new Error(`${did} not found in wallet`);
+		if (!(await this.store.isDidOwned(customerId, did))) throw new CredoOwnershipError(did);
 		await this.statusLists.assertNotManaged(did, payload.name, payload.resourceType);
 		await this.assertPublicKeysOwned(customerId, publicKeyHexs);
 
@@ -535,17 +552,20 @@ export class CredoEngine implements IdentityEngine {
 		if (publicKeyHexs?.length)
 			this.assertNoExtraSigners(publicKeyHexs, (await this.runtime.resolveDid(did)).didDocument);
 
-		const result = await this.withPayerLock(payerAddress, () =>
-			this.runtime.withTenant(tenantId, (session) =>
-				session.createResource(did, {
-					id: payload.id ?? randomUUID(),
-					name: payload.name,
-					resourceType: payload.resourceType,
-					version: payload.version,
-					alsoKnownAs: payload.alsoKnownAs as { uri: string; description: string }[] | undefined,
-					data: payload.data as Uint8Array | string,
-				})
-			)
+		const result = await this.withPayerLock(
+			payerAddress,
+			() =>
+				this.runtime.withTenant(tenantId, (session) =>
+					session.createResource(did, {
+						id: payload.id ?? randomUUID(),
+						name: payload.name,
+						resourceType: payload.resourceType,
+						version: payload.version,
+						alsoKnownAs: payload.alsoKnownAs as { uri: string; description: string }[] | undefined,
+						data: payload.data as Uint8Array | string,
+					})
+				),
+			{ customerId, network }
 		);
 		if (result.state !== 'finished') {
 			throw new Error(`Failed to create the resource on ${did}: ${result.reason ?? result.state}`);
@@ -695,7 +715,7 @@ export class CredoEngine implements IdentityEngine {
 		const customerId = requireCustomer(customer);
 		const identifier = await this.store.getIdentifier(customerId, did);
 		// The Veramo path's answer, word for word, for a DID that does not exist and for one that is not this customer's
-		if (!identifier) throw new Error(`${did} not found in wallet`);
+		if (!identifier) throw new CredoOwnershipError(did);
 
 		const { didDocument, didDocumentMetadata, didResolutionMetadata } = await this.runtime.resolveDid(did);
 		if (!didDocument) throw new Error(`Error resolving ${did}`);
@@ -901,6 +921,9 @@ export class CredoEngine implements IdentityEngine {
 		customer: CustomerEntity
 	): Promise<void> {
 		return this.statusLists.setTokenStatus(did, listUri, updates, customer);
+	}
+	signStatusLists(did: string, customer: CustomerEntity): Promise<number> {
+		return this.statusLists.signLists(did, customer);
 	}
 	getTokenStatus(listUri: string, index: number): Promise<EngineTokenStatusReading> {
 		return this.statusLists.getTokenStatus(listUri, index);

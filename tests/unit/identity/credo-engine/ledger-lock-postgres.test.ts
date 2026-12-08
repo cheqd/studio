@@ -14,8 +14,8 @@ import { createPayerLockSource } from '../../../../src/services/identity/payer-l
 const url = process.env.LEDGER_LOCK_TEST_DATABASE_URL;
 const suite = url ? describe : describe.skip;
 
-const MAIN_POOL = 3;
-const LOCK_POOL = 2;
+const MAIN_POOL = 5;
+const LOCK_POOL = 4;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 suite('withPayerLock on a real Postgres with small pools', () => {
@@ -192,5 +192,38 @@ suite('withPayerLock on a real Postgres with small pools', () => {
 			})
 		).rejects.toMatchObject({ code: 'LedgerUnavailable' });
 		await Promise.all(hold);
+	});
+
+	it('leaves lock connections for mainnet writes and billing while testnet writes from many accounts run', async () => {
+		const shared = createPayerLockSource(
+			main,
+			{ max: 4, idleTimeoutMillis: 5000, connectionTimeoutMillis: 200 },
+			{ maxPerCustomer: 2, reserved: 1 }
+		);
+		try {
+			let running = 0;
+			let peak = 0;
+			const many = Array.from({ length: 8 }, (_, i) =>
+				withPayerLock(
+					shared,
+					`cheqd1many${i}`,
+					async () => {
+						peak = Math.max(peak, ++running);
+						await sleep(500);
+						running--;
+					},
+					{ holder: { customerId: `many${i}`, network: 'testnet' } }
+				)
+			);
+			await sleep(250);
+			const quick = { lockTimeoutMs: 150 };
+			const mainnet = { ...quick, holder: { customerId: 'paying', network: 'mainnet' } };
+			expect(await withPayerLock(shared, 'cheqd1paying', async () => 'written', mainnet)).toBe('written');
+			expect(await withPayerLock(shared, 'stripe-customer:cus_1', async () => 'synced', quick)).toBe('synced');
+			await Promise.all(many);
+			expect(peak).toBe(2);
+		} finally {
+			await shared.destroy();
+		}
 	});
 });

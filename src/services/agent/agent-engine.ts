@@ -41,10 +41,11 @@ export interface ResolvedDid {
 	keys: ResolvedAgentKey[];
 }
 
-export async function resolveDidKeys(engine: IdentityEngine, did: string): Promise<ResolvedDid> {
+/** `fresh` reads the ledger rather than a kept copy: needed before a key change, which is built on what is read. */
+export async function resolveDidKeys(engine: IdentityEngine, did: string, fresh = false): Promise<ResolvedDid> {
 	let resolution;
 	try {
-		resolution = await engine.resolveDid(did);
+		resolution = await (fresh ? engine.resolveDid(did, { fresh }) : engine.resolveDid(did));
 	} catch (error) {
 		throw upstreamFailure(`Could not resolve ${did}: ${error instanceof Error ? error.message : 'unknown error'}`);
 	}

@@ -1,5 +1,6 @@
 import { requestContext } from './middleware/request-context.js';
 import { hideInternalErrors, internalErrorHandler } from './middleware/internal-errors.js';
+import { refuseRepeatedQueryParameters } from './middleware/repeated-query.js';
 import { healthRouter } from './middleware/health.js';
 import express from 'express';
 import Helmet from 'helmet';
@@ -115,6 +116,7 @@ class App {
 		this.express.use(requestContext);
 		// 500 responses carry a generic message and an error id; the detail goes to the log (S16, #834)
 		this.express.use(hideInternalErrors);
+		this.express.use(refuseRepeatedQueryParameters);
 		const auth = new Authentication();
 		// EventTracking
 		this.express.use(new ResponseTracker().trackJson);

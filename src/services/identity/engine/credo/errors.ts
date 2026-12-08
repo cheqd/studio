@@ -14,13 +14,25 @@ export class NotImplementedByEngineError extends Error {
 	}
 }
 
-/** The name belongs to a status list Studio keeps for agent credentials: another write would clear its revocations. */
+/** The name belongs to a status list Studio keeps for delegations: another write would clear its revocations. */
 export class ManagedStatusListError extends Error {
 	readonly code = 'status_list_managed';
 
 	constructor(name: string) {
-		super(`'${name}' is a status list Studio keeps for agent credentials. Nothing was written; use another name.`);
+		super(`'${name}' is a status list Studio keeps for agent delegations. Nothing was written; use another name.`);
 		this.name = 'ManagedStatusList';
+	}
+}
+
+/** The list of a DID's delegations cannot be signed: KYA-OS accepts only an Ed25519 key listed for assertion. */
+export class DelegationKeyMissingError extends Error {
+	readonly code = 'issuer_key_unsupported';
+
+	constructor(did: string) {
+		super(
+			`The status list of agent delegations must be signed with an Ed25519 key that ${did} lists under assertionMethod and this account holds. There is none, so nothing was written. Add one to the DID document and try again.`
+		);
+		this.name = 'DelegationKeyMissing';
 	}
 }
 

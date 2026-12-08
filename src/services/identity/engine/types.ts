@@ -55,6 +55,8 @@ export interface EngineIdentifier {
 export interface EngineDidResolutionOptions {
 	resourceMetadata?: boolean;
 	accept?: string;
+	/** Credo engine: read the ledger, not the copy of the DID document this instance keeps for a few minutes. */
+	fresh?: boolean;
 	[option: string]: unknown;
 }
 

@@ -24,6 +24,7 @@ import type {
 } from '../../types/admin.js';
 import { EventTracker, eventTracker } from '../../services/track/tracker.js';
 import { API_KEY_MAX_ACTIVE_PER_CUSTOMER, OperationNameEnum } from '../../types/constants.js';
+import { isApiKeyCaller, isPresentedKey, refuseApiKeyCaller } from '../../middleware/auth/api-key-caller.js';
 import { recordActivation } from '../../services/analytics/activation.js';
 
 dotenv.config();
@@ -97,7 +98,7 @@ export class APIKeyController {
 	 * /admin/api-key/create:
 	 *   post:
 	 *     summary: Create a new API key
-	 *     description: Create a new API key
+	 *     description: Create a new API key. Needs a signed-in user; an API key cannot create API keys.
 	 *     tags: [API Key]
 	 *     requestBody:
 	 *       content:
@@ -115,6 +116,8 @@ export class APIKeyController {
 	 *         $ref: '#/components/schemas/APIKeyCreateUnsuccessfulResponseBody'
 	 *       401:
 	 *         $ref: '#/components/schemas/UnauthorizedError'
+	 *       403:
+	 *         $ref: '#/components/responses/APIKeyNotAllowed'
 	 *       409:
 	 *         description: The account already holds the maximum number of active API keys (API_KEY_MAX_ACTIVE_PER_CUSTOMER, default 10). Revoke one first.
 	 *       500:
@@ -122,6 +125,7 @@ export class APIKeyController {
 	 */
 	@validate
 	public async create(request: Request, response: Response) {
+		if (isApiKeyCaller(response)) return refuseApiKeyCaller(response);
 		const { name, expiresAt } = request.body satisfies APIKeyCreateRequestBody;
 		const options = { decryptionNeeded: true } satisfies APIServiceOptions;
 
@@ -178,7 +182,7 @@ export class APIKeyController {
 	 * /admin/api-key/update:
 	 *  post:
 	 *   summary: Update an existing API key
-	 *   description: Update an existing API key
+	 *   description: Update an existing API key. Needs a signed-in user; an API key cannot update API keys, itself included.
 	 *   tags: [API Key]
 	 *   requestBody:
 	 *    content:
@@ -196,12 +200,15 @@ export class APIKeyController {
 	 *     $ref: '#/components/schemas/APIKeyUpdateUnsuccessfulResponseBody'
 	 *    401:
 	 *     $ref: '#/components/schemas/UnauthorizedError'
+	 *    403:
+	 *     $ref: '#/components/responses/APIKeyNotAllowed'
 	 *    500:
 	 *     $ref: '#/components/schemas/InternalError'
 	 *
 	 */
 	@validate
 	public async update(request: Request, response: Response) {
+		if (isApiKeyCaller(response)) return refuseApiKeyCaller(response);
 		const { apiKey, name, expiresAt, revoked } = request.body satisfies APIKeyUpdateRequestBody;
 		const options = { decryptionNeeded: true } satisfies APIServiceOptions;
 		try {
@@ -253,7 +260,7 @@ export class APIKeyController {
 	 * /admin/api-key/revoke:
 	 *  delete:
 	 *   summary: Revoke an existing API key
-	 *   description: Revoke an existing API key
+	 *   description: Revoke an existing API key. A caller that authenticates with an API key can revoke only that key.
 	 *   tags: [API Key]
 	 *   requestBody:
 	 *    content:
@@ -271,6 +278,8 @@ export class APIKeyController {
 	 *     $ref: '#/components/schemas/APIKeyRevokeUnsuccessfulResponseBody'
 	 *    401:
 	 *     $ref: '#/components/schemas/UnauthorizedError'
+	 *    403:
+	 *     $ref: '#/components/responses/APIKeyNotAllowed'
 	 *    500:
 	 *     $ref: '#/components/schemas/InternalError'
 	 *
@@ -279,6 +288,7 @@ export class APIKeyController {
 	public async revoke(request: Request, response: Response) {
 		const options = { decryptionNeeded: true } satisfies APIServiceOptions;
 		const { apiKey } = request.body satisfies APIKeyRevokeRequestBody;
+		if (isApiKeyCaller(response) && !isPresentedKey(response, apiKey)) return refuseApiKeyCaller(response);
 		try {
 			if (!(await APIKeyService.instance.getOwned(apiKey, response.locals.customer))) {
 				return response.status(StatusCodes.NOT_FOUND).json({
@@ -315,7 +325,7 @@ export class APIKeyController {
 	 * /admin/api-key/list:
 	 *  get:
 	 *   summary: List all API keys
-	 *   description: List all API keys
+	 *   description: List all API keys. Needs a signed-in user; an API key cannot list API keys.
 	 *   tags: [API Key]
 	 *   responses:
 	 *    200:
@@ -328,6 +338,8 @@ export class APIKeyController {
 	 *      $ref: '#/components/schemas/InvalidRequest'
 	 *    401:
 	 *      $ref: '#/components/schemas/UnauthorizedError'
+	 *    403:
+	 *      $ref: '#/components/responses/APIKeyNotAllowed'
 	 *    500:
 	 *      $ref: '#/components/schemas/InternalError'
 	 *    404:
@@ -336,6 +348,7 @@ export class APIKeyController {
 	 */
 	@validate
 	public async list(request: Request, response: Response) {
+		if (isApiKeyCaller(response)) return refuseApiKeyCaller(response);
 		try {
 			const options = { decryptionNeeded: true } satisfies APIServiceOptions;
 			const apiKeyList = await APIKeyService.instance.find(
@@ -371,7 +384,7 @@ export class APIKeyController {
 	 * /admin/api-key/get:
 	 *  get:
 	 *   summary: Get an API key
-	 *   description: Get an API key. If the API key is not provided, the latest not revoked API key it returns.
+	 *   description: Get an API key. If the API key is not provided, the latest not revoked API key is returned. A caller that authenticates with an API key can get only that key.
 	 *   tags: [API Key]
 	 *   parameters:
 	 *    - name: apiKey
@@ -390,6 +403,8 @@ export class APIKeyController {
 	 *      $ref: '#/components/schemas/InvalidRequest'
 	 *    401:
 	 *      $ref: '#/components/schemas/UnauthorizedError'
+	 *    403:
+	 *      $ref: '#/components/responses/APIKeyNotAllowed'
 	 *    500:
 	 *      $ref: '#/components/schemas/InternalError'
 	 *    404:
@@ -399,6 +414,8 @@ export class APIKeyController {
 	@validate
 	public async get(request: Request, response: Response) {
 		const apiKey = request.query.apiKey as string;
+		if (apiKey && isApiKeyCaller(response) && !isPresentedKey(response, apiKey))
+			return refuseApiKeyCaller(response);
 		const options = { decryptionNeeded: true } satisfies APIServiceOptions;
 
 		try {
@@ -418,11 +435,12 @@ export class APIKeyController {
 					expired: isAPIKeyExpired(apiKeyEntity.expiresAt),
 				} satisfies APIKeyGetResponseBody);
 			}
-			// Otherwise try to get the latest not revoked API key
+			// Otherwise the latest not revoked API key, or for an API key caller the key it presented
 			const key = await APIKeyService.instance.findOne(
 				{
 					customer: response.locals.customer,
 					revoked: false,
+					...(isApiKeyCaller(response) ? { fingerprint: response.locals.apiKeyFingerprint as string } : {}),
 				},
 				undefined,
 				options,

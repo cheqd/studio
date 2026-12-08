@@ -1,5 +1,50 @@
 # Changelog
 
+## [3.21.0-develop.24](https://github.com/cheqd/studio/compare/3.21.0-develop.23...3.21.0-develop.24) (2026-12-08)
+
+### Bug Fixes
+
+* answer 400 for a status list position that is not next ([8d3ec99](https://github.com/cheqd/studio/commit/8d3ec99b7870219d2aa5ffa867990cb09ccf9508))
+* answer 400 for a status list position that is not next ([#962](https://github.com/cheqd/studio/issues/962)) ([9588cca](https://github.com/cheqd/studio/commit/9588cca319c4f0388c34becc8477369e9d29393c))
+
+## [3.21.0-develop.23](https://github.com/cheqd/studio/compare/3.21.0-develop.22...3.21.0-develop.23) (2026-12-08)
+
+### Bug Fixes
+
+* **account:** keep one sign-in per account ([59a6c47](https://github.com/cheqd/studio/commit/59a6c47562875beeac8c5a83d806161d480c9a5b))
+* **account:** keep one sign-in per account ([#960](https://github.com/cheqd/studio/issues/960)) ([baf4739](https://github.com/cheqd/studio/commit/baf47397407caac6a34033e4ac1fce49817c7d82))
+* **agents:** keep new payment addresses in step with a suspension ([9d4e7a5](https://github.com/cheqd/studio/commit/9d4e7a5b3cbbf3ff1f89f90e24cc6f8d6246408f))
+* **credo:** build every status list update on the last one written ([b87bd07](https://github.com/cheqd/studio/commit/b87bd07b0baad55d8aacf84a3bf8990c72f45427))
+* **credo:** keep status lists verifiable when a DID's keys change ([a80ce89](https://github.com/cheqd/studio/commit/a80ce896f34c1926f601feabd13adae1ad54b87f))
+* **credo:** keep status lists verifiable when a DID's keys change ([#961](https://github.com/cheqd/studio/issues/961)) ([bec3638](https://github.com/cheqd/studio/commit/bec36384510a3e986584e7e5a2548a718ef18d83))
+* **credo:** order status list versions by the ledger's time ([4f7242a](https://github.com/cheqd/studio/commit/4f7242acb51cc81f27df22dc6d686e775f2bc982))
+* **credo:** sign status lists only with keys Credo has a link for ([1991674](https://github.com/cheqd/studio/commit/199167433a94ebe65afef8ac61c788a309c48c45))
+* pass resolver content through unchanged and tolerate bad headers ([5b7ec95](https://github.com/cheqd/studio/commit/5b7ec9524530d0d2e75b99c05c3ce6d216026857))
+
+## [3.21.0-develop.22](https://github.com/cheqd/studio/compare/3.21.0-develop.21...3.21.0-develop.22) (2026-12-08)
+
+### Bug Fixes
+
+* **agents:** revoke every credential of a grant that is changing ([36a77e4](https://github.com/cheqd/studio/commit/36a77e484478f5eb62bde668bb5c65861e247631))
+* allow the resolver's larger metadata answers ([84e82e8](https://github.com/cheqd/studio/commit/84e82e82f817ff0f768879c661328fdfaffb14d7))
+* answer alike for a missing artefact and another account's ([6585558](https://github.com/cheqd/studio/commit/658555845347baf7fc6e00012fd04ea59fc67b7b))
+* **api-keys:** limit an API key to reading and revoking itself ([41e893a](https://github.com/cheqd/studio/commit/41e893a2272c30ceb12a95e7c536a72c93a60fe9))
+* **api:** keep accepting several purposes when creating a status list ([af01400](https://github.com/cheqd/studio/commit/af01400bdda65d5aaff0974c541397d56ef0d0a9))
+* **api:** refuse repeated query parameters and check staff first ([7b4cebc](https://github.com/cheqd/studio/commit/7b4cebc738f41ee76b171078ea3e45bc9ece9122))
+* **credentials:** keep earlier revocations on token status lists ([76919c4](https://github.com/cheqd/studio/commit/76919c49f5d79c9b0e356ede700a3fba9c08f899))
+* **credo:** keep a new customer's first calls off the main pool ([afec968](https://github.com/cheqd/studio/commit/afec968e380ff605dc98a32792ea49d3b034d4e7))
+* **credo:** sign status lists with a key Studio holds ([314efa0](https://github.com/cheqd/studio/commit/314efa05a4245f61082b5fe9252784d644e30b54))
+* **deps:** patch high and critical advisories in production packages ([0c042f0](https://github.com/cheqd/studio/commit/0c042f014109a45f751805ab380ebf34fa4dfac6))
+* keep plan roles in step with Stripe, and correct three error codes ([3702dae](https://github.com/cheqd/studio/commit/3702dae9bfba307fca3b17b0ea661ec0ecace9dd)), closes [#943](https://github.com/cheqd/studio/issues/943)
+* **ledger:** give billing and store creation a share of the lock pool ([f53805e](https://github.com/cheqd/studio/commit/f53805e31d13565c9805311d443215e3e7aec844))
+* **ledger:** keep the indexer running past values it cannot store ([e254c99](https://github.com/cheqd/studio/commit/e254c994996c5b9bc7b105c895602991983509a4))
+* **ledger:** share the payer-lock connections between customers ([363c5b1](https://github.com/cheqd/studio/commit/363c5b13983db44961c066faa991a4a144cfb9e7))
+* **limits:** make the per-IP limit hold for IPv6 and a full table ([aeed5ea](https://github.com/cheqd/studio/commit/aeed5eaebccb3b6c3fbce453dc502d5474e6c092))
+* post-release hardening for 3.21.1 ([#958](https://github.com/cheqd/studio/issues/958)) ([4604d5e](https://github.com/cheqd/studio/commit/4604d5e772251264c7a527e0104067d631a442d5)), closes [#950](https://github.com/cheqd/studio/issues/950) [#951](https://github.com/cheqd/studio/issues/951) [#952](https://github.com/cheqd/studio/issues/952) [#953](https://github.com/cheqd/studio/issues/953) [#955](https://github.com/cheqd/studio/issues/955) [#956](https://github.com/cheqd/studio/issues/956) [#957](https://github.com/cheqd/studio/issues/957) [#951](https://github.com/cheqd/studio/issues/951) [#957](https://github.com/cheqd/studio/issues/957) [#951](https://github.com/cheqd/studio/issues/951) [#955](https://github.com/cheqd/studio/issues/955)
+* **security:** guard outbound requests of the earlier engine ([e0d9e7d](https://github.com/cheqd/studio/commit/e0d9e7d7421df4b6c0d34e242ce0d6e09aa00983))
+* serve content from the resolver as data ([58ea644](https://github.com/cheqd/studio/commit/58ea6447121081d555ee22fc741839b674d03e4b))
+* **startup:** check the configuration before connecting to the database ([ea4d153](https://github.com/cheqd/studio/commit/ea4d1538574c64a58927562154c496347114078d))
+
 ## [3.21.0-develop.21](https://github.com/cheqd/studio/compare/3.21.0-develop.20...3.21.0-develop.21) (2026-12-07)
 
 ### Bug Fixes

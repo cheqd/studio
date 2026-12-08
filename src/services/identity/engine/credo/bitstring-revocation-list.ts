@@ -1,6 +1,6 @@
 import { createHash, verify as cryptoVerify } from 'node:crypto';
 import { canonicalize } from 'json-canonicalize';
-import { concat, fromString } from 'uint8arrays';
+import { concat } from 'uint8arrays';
 import { base58btc } from 'multiformats/bases/base58';
 import { ed25519AssertionKeyIds } from '../assertion-key.js';
 import type { EngineDidDocument } from '../types.js';
@@ -16,6 +16,11 @@ import { findSigningMethod, publicKeyOf } from './token-status-list.js';
  * read the list at its URL nor check who set a bit. KYA-OS needs both, and the `id` must be the list's URL.
  */
 export const BITSTRING_LIST_TYPE = 'BitstringStatusListCredential';
+/**
+ * How `statusRegistry` names these lists. Their ledger resource type is that of Studio's enveloped lists, so the name
+ * tells the two apart.
+ */
+export const SIGNED_BITSTRING_REGISTRY_TYPE = 'SignedBitstringStatusList';
 /** The specification's minimum, for herd privacy. */
 export const BITSTRING_LIST_MIN_ENTRIES = 131072;
 
@@ -105,5 +110,3 @@ export async function signRevocationList(
 	const signature = await sign(signedBytes(list, proof));
 	return { ...list, proof: { ...proof, proofValue: base58btc.encode(signature) } };
 }
-
-export const revocationListBytes = (list: SignedRevocationList) => fromString(JSON.stringify(list));

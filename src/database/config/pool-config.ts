@@ -66,6 +66,28 @@ export function loadLockPoolSettings(env: Environment = process.env): PoolSettin
 	};
 }
 
+/** How the lock pool is shared out: see `services/identity/lock-admission.ts`. */
+export interface LockShares {
+	/** Most lock connections one customer's ledger writes hold at once. */
+	maxPerCustomer: number;
+	/** Connections ledger writes leave free for other locks. Testnet writes leave twice as many. */
+	reserved: number;
+}
+
+/** Two per customer: one payer per network, so a slow testnet does not hold up the same customer's mainnet writes. */
+export const DEFAULT_LOCK_SHARES: LockShares = { maxPerCustomer: 2, reserved: 2 };
+
+export function loadLockShareSettings(env: Environment = process.env): LockShares {
+	return {
+		maxPerCustomer: positiveInteger(
+			env,
+			'EXTERNAL_DB_LOCK_POOL_MAX_PER_CUSTOMER',
+			DEFAULT_LOCK_SHARES.maxPerCustomer
+		),
+		reserved: positiveInteger(env, 'EXTERNAL_DB_LOCK_POOL_RESERVED', DEFAULT_LOCK_SHARES.reserved, 0),
+	};
+}
+
 /** The `extra` option TypeORM hands to the `pg` pool. */
 export function toPgPoolExtra(settings: PoolSettings): Record<string, number> {
 	return {

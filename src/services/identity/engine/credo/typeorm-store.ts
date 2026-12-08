@@ -8,10 +8,12 @@ import { PaymentAccountEntity } from '../../../../database/entities/payment.acco
 import { ResourceEntity } from '../../../../database/entities/resource.entity.js';
 import type { ListDIDRequestOptions, ListDidsResponseBody } from '../../../../types/did.js';
 import type { ListResourceOptions, ListResourceResponse } from '../../../../types/resource.js';
-import { withAdvisoryLock } from '../../ledger-lock.js';
+import { withPayerLock, type LockDataSource } from '../../ledger-lock.js';
+import { sharedPayerLockSource } from '../../payer-lock-pool.js';
 import type { EngineIdentifier, EngineKeyInfo } from '../types.js';
 import { CredoOwnershipError } from './errors.js';
 import type { CredentialResourcePage, CredentialResourceQuery, CredentialResourceRow } from './credential-ports.js';
+import { ED25519_META } from '../key-response.js';
 import type { CredoEngineStore, IdentifierRecord, PayerAccount, StoredKey } from './ports.js';
 
 const toStoredKey = (key: KeyEntity): StoredKey => ({
@@ -32,7 +34,8 @@ const toStoredKey = (key: KeyEntity): StoredKey => ({
 export class TypeOrmCredoEngineStore implements CredoEngineStore {
 	constructor(
 		private readonly dataSource: DataSource,
-		private readonly privateKeyStore: Pick<AbstractPrivateKeyStore, 'getKey'>
+		private readonly privateKeyStore: Pick<AbstractPrivateKeyStore, 'getKey'>,
+		private readonly lockSource: () => LockDataSource = sharedPayerLockSource
 	) {}
 
 	// --- Tenants
@@ -57,8 +60,13 @@ export class TypeOrmCredoEngineStore implements CredoEngineStore {
 		if (result.affected !== 1) throw new Error('The customer already has a Credo tenant, or does not exist');
 	}
 
+	/**
+	 * The lock ledger writes use: callers wait in memory, and the one that runs holds a connection of the lock pool. A
+	 * lock in a transaction kept a main-pool connection for every waiting call, so a new customer's first ten calls at
+	 * once took the whole pool, and the one creating the tenant could not finish.
+	 */
 	withTenantCreationLock<T>(customerId: string, work: () => Promise<T>): Promise<T> {
-		return withAdvisoryLock(this.dataSource, `credo-tenant:${customerId}`, work);
+		return withPayerLock(this.lockSource(), `credo-tenant:${customerId}`, work);
 	}
 
 	async findCustomerIdByTenantId(tenantId: string): Promise<string | null> {
@@ -88,7 +96,9 @@ export class TypeOrmCredoEngineStore implements CredoEngineStore {
 		}
 		const entity = new KeyEntity(key.kid, key.type as KeyEntity['type'], key.publicKeyHex);
 		entity.kms = key.kms ?? 'postgres';
-		entity.meta = (key.meta as KeyEntity['meta']) ?? null;
+		// The row Veramo would have written: the key and DID routes return it as it is, whichever engine made the key
+		entity.meta = (key.meta as KeyEntity['meta']) ?? (key.type === 'Ed25519' ? { ...ED25519_META } : null);
+		entity.publicKeyAlias = null as unknown as string;
 		entity.customer = { customerId } as CustomerEntity;
 		await repository.insert(entity);
 	}

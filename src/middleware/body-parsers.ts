@@ -53,3 +53,21 @@ export const requireJsonBody: RequestHandler = (request, response, next) => {
 		code: 'invalid_request',
 	});
 };
+
+/**
+ * The answer for an error a body parser raised: its own 4xx status (413 for a body over the limit, 400 for invalid
+ * JSON) and a message for the caller. Undefined for any other error.
+ */
+export function requestBodyRefusal(error: unknown): { status: number; error: string } | undefined {
+	const { status, expose, type, message } = (error ?? {}) as {
+		status?: unknown;
+		expose?: unknown;
+		type?: unknown;
+		message?: unknown;
+	};
+	// body-parser marks its errors with a `type` such as `entity.too.large`
+	if (typeof type !== 'string' || typeof status !== 'number' || status < 400 || status >= 500 || !expose) return;
+	if (type === 'entity.too.large') return { status, error: 'The request body is too large.' };
+	if (type === 'entity.parse.failed') return { status, error: `The request body is not valid JSON: ${message}` };
+	return { status, error: String(message) };
+}

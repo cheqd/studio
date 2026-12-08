@@ -136,6 +136,14 @@ beforeEach(() => {
 });
 
 describe.each(families)('%s: typed engine errors', (_family, call) => {
+	it('an artefact the caller does not own answers 404 with the one body for "not found" and "not yours"', async () => {
+		failure = new credoErrors.CredoOwnershipError('Key abc');
+		const response = respond();
+		await call(response);
+		expect(response.statusCode).toBe(404);
+		expect(response.body).toEqual({ error: 'Not found' });
+	});
+
 	it.each<[string, () => unknown, number, string]>([
 		['a lock timeout', typed, 503, 'LedgerUnavailable'],
 		['a routing failure', () => new EngineRoutingUnavailableError(), 503, 'EngineRoutingUnavailable'],
@@ -152,7 +160,6 @@ describe.each(families)('%s: typed engine errors', (_family, call) => {
 			'NotImplemented',
 		],
 		['an unsupported feature', () => new credoErrors.CredoNotSupportedError('this'), 501, 'NotSupported'],
-		['an artefact the caller does not own', () => new credoErrors.CredoOwnershipError('Key abc'), 404, 'not_found'],
 	])('%s answers %i with code %s', async (_name, make, status, code) => {
 		failure = make();
 		const response = respond();
@@ -248,6 +255,15 @@ describe('errors a caller can fix when issuing', () => {
 		const veramo = mapEngineError(new Error(`Error: jsonld.InvalidUrl: ${jsonld}`));
 		expect(veramo).toMatchObject({ status: 400, code: 'context_unavailable' });
 		expect(mapEngineError(new Error('some other failure'))).toBeUndefined();
+	});
+
+	it('answers 400 for a status list position other than the next one, and names the next one', async () => {
+		const { StatusListIndexError } = await import('../../../../src/helpers/issuance-status.js');
+		expect(mapEngineError(new StatusListIndexError(10, 1))).toMatchObject({
+			status: 400,
+			code: 'status_list_index_not_available',
+			error: expect.stringContaining('the next position in this list is 1'),
+		});
 	});
 
 	it('answers 400 for a status list that cannot be issued against (#945)', async () => {

@@ -475,9 +475,9 @@ describe('exportDid', () => {
 		const missing = 'did:cheqd:testnet:00000000-0000-4000-8000-000000000000';
 		const absent = (await h.engine.exportDid(missing, '', bob).catch((e: Error) => e)) as Error;
 
-		// Exactly the Veramo path's error: a plain Error, so both answer the same status and body
-		expect(notOwned.constructor).toBe(Error);
-		expect(absent.constructor).toBe(Error);
+		// The typed error, which answers 404 with the body the Veramo path gives
+		expect(notOwned).toBeInstanceOf(CredoOwnershipError);
+		expect(absent).toBeInstanceOf(CredoOwnershipError);
 		expect(notOwned.message).toBe(`${DID} not found in wallet`);
 		expect(absent.message).toBe(`${missing} not found in wallet`);
 		expect(read).not.toHaveBeenCalled();

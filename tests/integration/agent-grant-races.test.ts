@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { CustomerEntity } from '../../src/database/entities/customer.entity.js';
 import { FakeEngine, World, seedOrganisationDid } from '../unit/agent/fakes.js';
-import { inDays, overlap, statusOf } from '../unit/agent/grant-races.js';
+import { bindDuringSuspension, inDays, overlap, statusOf, suspendDuringBinding } from '../unit/agent/grant-races.js';
 import type { RaceSetup } from '../unit/agent/grant-races.js';
 import { createTestDatabase, type TestDatabase } from './helpers/credo-database.js';
 
@@ -164,27 +164,37 @@ describe('overlapping changes to one grant (Postgres)', { skip }, () => {
 		);
 	});
 
+	it('a payment address bound during a suspension', async () => {
+		const refused = await suspendDuringBinding(setup);
+		assert.equal(refused.bound.error?.status, 409);
+		assert.deepEqual(refused.addresses, []);
+		const { agent, statuses } = await bindDuringSuspension(setup);
+		assert.deepEqual([agent.status, statuses], ['suspended', [2, 2]]);
+	});
+
 	it('remembers the last version of a status list beside the other metadata of its row', async () => {
 		const { TypeOrmStatusListVersions } =
 			await import('../../src/services/identity/engine/credo/status-list-ownership.js');
 		const versions = new TypeOrmStatusListVersions(db.studio.Connection.instance.dbConnection);
 		const { agentId } = await setup.newAgent();
 		await setup.services[0].grantAuthority(customer, agentId, { grantType: 'acts-for' });
-		const [list] = await db.query<{ issuerId: string; registryName: string }>(
+		const [{ issuerId, registryName }] = await db.query<{ issuerId: string; registryName: string }>(
 			`SELECT "issuerId", "registryName" FROM "statusRegistry" ORDER BY "createdAt" DESC LIMIT 1`
 		);
-		assert.equal(await versions.last(list.issuerId, list.registryName, 'TokenStatusList'), undefined);
+		const list = [issuerId, registryName, 'TokenStatusList'] as const;
+		assert.equal(await versions.last(...list), undefined);
 		await db.query(`UPDATE "statusRegistry" SET "metadata" = '{"kept": true}' WHERE "registryName" = $1`, [
-			list.registryName,
+			registryName,
 		]);
 		for (const resourceId of ['a', 'b']) {
 			const written = { resourceId, version: new Date().toISOString() };
-			await versions.record(list.issuerId, list.registryName, 'TokenStatusList', written);
-			assert.deepEqual(await versions.last(list.issuerId, list.registryName, 'TokenStatusList'), written);
+			await versions.record(...list, written);
+			assert.deepEqual(await versions.last(...list), written);
 		}
+		assert.equal(await versions.last(issuerId, registryName, 'StatusList2021Revocation'), undefined);
 		const [row] = await db.query<{ metadata: { kept: boolean } }>(
 			`SELECT "metadata" FROM "statusRegistry" WHERE "registryName" = $1`,
-			[list.registryName]
+			[registryName]
 		);
 		assert.equal(row.metadata.kept, true);
 	});

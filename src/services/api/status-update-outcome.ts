@@ -22,7 +22,11 @@ const FIELD: Record<StatusUpdateAction, 'revoked' | 'suspended' | 'unsuspended'>
 	reinstate: 'unsuspended',
 };
 
-export type StatusUpdateFailure = { statusCode: number; error: string; code?: StatusUpdateConflictCode };
+/** The `code` (400) for a credential that was issued without a status list entry, so it has no status to change. */
+export const NO_STATUS_ENTRY = 'no_status_entry';
+
+export type StatusUpdateCode = StatusUpdateConflictCode | typeof NO_STATUS_ENTRY;
+export type StatusUpdateFailure = { statusCode: number; error: string; code?: StatusUpdateCode };
 
 const CONFLICT_MESSAGE: Record<StatusUpdateConflictCode, string> = {
 	already_revoked: 'Nothing was changed: the credential is already revoked',
@@ -126,8 +130,10 @@ async function decode(credential: unknown): Promise<{ issuer: string; entries: E
  * on a Bitstring list both engines would move a revoked credential back to valid or suspended. The read goes to the
  * same engine that would make the change.
  *
- * Returns null whenever the status cannot be read (an undecodable credential, no status entry, an encrypted list,
- * a read that fails): the update then runs and reports its own outcome.
+ * A credential with no status entry at all is refused with 400.
+ *
+ * Returns null whenever the status cannot be read (an undecodable credential, an encrypted list, a read that fails):
+ * the update then runs and reports its own outcome.
  */
 export async function statusUpdateConflict(
 	action: StatusUpdateAction,
@@ -143,6 +149,13 @@ export async function statusUpdateConflict(
 		const decoded = await decode(credential);
 		if (!decoded) return null;
 		const { issuer, entries } = decoded;
+		// Neither engine words this for the caller: the update would fail with a 500
+		if (!entries.length)
+			return {
+				statusCode: StatusCodes.BAD_REQUEST,
+				error: `The credential cannot be ${PAST_TENSE[action]}: it was issued without a credentialStatus, so it has no status list entry to change.`,
+				code: NO_STATUS_ENTRY,
+			};
 
 		if (listType === 'BitstringStatusList') {
 			const entry = entries.find((e) => e.type === 'BitstringStatusListEntry');
@@ -177,6 +190,6 @@ export async function statusUpdateConflict(
 }
 
 /** The response body for a refused status change: the message, plus the stable `code` when there is one. */
-export function statusFailureBody(failure: StatusUpdateFailure): { error: string; code?: StatusUpdateConflictCode } {
+export function statusFailureBody(failure: StatusUpdateFailure): { error: string; code?: StatusUpdateCode } {
 	return failure.code ? { error: failure.error, code: failure.code } : { error: failure.error };
 }

@@ -730,6 +730,7 @@ describe('methods another agent will build', () => {
 			'reinstateCredentials',
 			'createTokenStatusList',
 			'setTokenStatus',
+			'signStatusLists',
 			'getTokenStatus',
 			'createBitstringRevocationList',
 			'revokeOnBitstringList',

@@ -6,6 +6,7 @@ import type { AgentServices } from '../../services/agent/index.js';
 import { unfundedPayerFailure } from '../../helpers/ledger-errors.js';
 import { credoTenantMissingResponse } from '../../helpers/credo-tenant-errors.js';
 import { LedgerUnavailableError } from '../../services/identity/ledger-lock.js';
+import { StatusListsNotSignedError } from '../../services/identity/engine/errors.js';
 import {
 	IdempotencyError,
 	IdempotencyService,
@@ -1562,6 +1563,8 @@ export class AgentController {
 	 *         $ref: '#/components/schemas/NotFoundError'
 	 *       409:
 	 *         description: The agent already has an active Ed25519 key, its DID is deactivated, or a key change is already in progress.
+	 *       502:
+	 *         description: "`status_lists_not_signed`: the key was added, but the agent's status lists could not all be checked against its keys. Send the same request again to finish."
 	 *       503:
 	 *         description: The payer's write queue is busy. Retry after the time in Retry-After.
 	 */
@@ -1597,6 +1600,8 @@ export class AgentController {
 	 *     summary: Rotate a key of an agent.
 	 *     description: |
 	 *       Makes a new key of the same type, updates the DID document on the ledger with the old key signing the update, and marks the old key `rotated`. The old key stays in the document so earlier credentials still verify. Uses your payer account and the per-payer ledger write queue and lock. Honours `Idempotency-Key`. Recorded in the audit log and the agent's activity.
+	 *
+	 *       The agent's status lists are then signed with its current keys, one more ledger write (and fee) for each list the old key had signed. If that cannot be finished the answer is 502 `status_lists_not_signed`: the key is rotated, and the same request again signs the lists that are left.
 	 *
 	 *       Rotation does not reissue authority: a mandate stays bound to the key it was issued for, so grant it again to bind the new key.
 	 *     parameters:
@@ -1638,7 +1643,7 @@ export class AgentController {
 	 *                     txHash:
 	 *                       type: string
 	 *                       nullable: true
-	 *                       description: The transaction hash of the ledger update that rotated the key. Null only if the ledger did not report one.
+	 *                       description: The transaction hash of the ledger update that rotated the key. Null if the ledger did not report one, or if this request only finished the status lists of an earlier rotation.
 	 *       400:
 	 *         $ref: '#/components/schemas/AgentInvalidRequest'
 	 *       401:
@@ -1649,6 +1654,8 @@ export class AgentController {
 	 *         description: No such agent in your account, or the agent has no such key.
 	 *       409:
 	 *         description: The key is not active, the DID is deactivated, or a rotation is already in progress.
+	 *       502:
+	 *         description: "`status_lists_not_signed`: the key was rotated, but some of the agent's status lists are not yet signed with its current keys. Send the same request again to finish."
 	 *       503:
 	 *         description: The payer's write queue is busy. Retry after the time in Retry-After.
 	 */
@@ -2159,7 +2166,7 @@ export class AgentController {
 				...(error.idempotencyKey ? { idempotencyKey: error.idempotencyKey } : {}),
 			});
 		}
-		if (error instanceof AgentServiceError) {
+		if (error instanceof AgentServiceError || error instanceof StatusListsNotSignedError) {
 			return response.status(error.status).json({ error: error.message, code: error.code });
 		}
 		const tenantMissing = credoTenantMissingResponse(response, error);

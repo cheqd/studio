@@ -339,9 +339,8 @@ test('[Negative] It fails to issue credential when statusListIndex does not matc
 		},
 	});
 	expect(issueResponse).not.toBeOK();
-	expect(issueResponse.status()).toBe(StatusCodes.INTERNAL_SERVER_ERROR);
-	// A 500 carries only a generic message and an error id; the cause stays in the server log.
+	expect(issueResponse.status()).toBe(StatusCodes.BAD_REQUEST);
 	const errorBody = await issueResponse.json();
-	expect(errorBody.error).toBe('Internal error. Quote the errorId when contacting support.');
-	expect(errorBody.errorId).toEqual(expect.any(String));
+	expect(errorBody.code).toBe('status_list_index_not_available');
+	expect(errorBody.error).toContain('Leave statusListIndex out');
 });

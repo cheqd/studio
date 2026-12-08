@@ -37,9 +37,9 @@ test('[Positive] It can search resource with an existent DID and resourceId.Reso
 	);
 	expect(response.status()).toBe(StatusCodes.OK);
 
-	const headers = response.headers();
-
-	expect(headers['content-type']).toBe('image/png; charset=utf-8');
+	// An image is sent byte for byte, so it has no charset and starts with the PNG signature
+	expect(response.headers()['content-type']).toBe('image/png');
+	expect((await response.body()).subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
 });
 
 test('[Positive] It can search resource with an existent DID and resourceMetadata=true query parameter', async ({

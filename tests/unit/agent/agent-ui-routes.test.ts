@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import { AgentController } from '../../../src/controllers/api/agent.js';
 import { AgentService } from '../../../src/services/agent/agent-service.js';
 import { LedgerUnavailableError } from '../../../src/services/identity/ledger-lock.js';
+import { StatusListsNotSignedError } from '../../../src/services/identity/engine/errors.js';
 import { AGENT_EVENT_TYPES } from '../../../src/types/agent.js';
 import { CredoTenantMissingError } from '../../../src/services/identity/engine/credo/errors.js';
 import { IdempotencyService } from '../../../src/services/idempotency/idempotency.js';
@@ -546,6 +547,23 @@ describe('POST /agents/{id}/keys/rotate', () => {
 		const busy = await rotate(params, { keyId: `${agent.did}#key-1`, confirm: true });
 		expect(busy.status).toBe(503);
 		expect(busy.headers['Retry-After']).toBe('7');
+	});
+
+	it('answers 502 when the key is rotated but the status lists are not finished, and keeps the new key', async () => {
+		const { agent, params } = await newAgent();
+		const left = new StatusListsNotSignedError(agent.did, { lists: ['list-a'] });
+		const engine = Object.getPrototypeOf(await (agents as any).engineFor(customerA));
+		const update = engine.updateDid;
+		const spy = jest.spyOn(engine, 'updateDid').mockImplementation(async function (this: unknown, ...args) {
+			await update.apply(this, args);
+			throw left;
+		});
+		const result = await rotate(params, { keyId: `${agent.did}#key-1`, confirm: true });
+		spy.mockRestore();
+		expect(result.status).toBe(502);
+		expect(result.body).toEqual({ error: left.message, code: 'status_lists_not_signed' });
+		expect(world.deletedKeys).toEqual([]);
+		expect(store.audit[0]).toMatchObject({ action: 'agent.key.rotated' });
 	});
 
 	it('passes a ledger transaction hash through when the engine reports one', async () => {

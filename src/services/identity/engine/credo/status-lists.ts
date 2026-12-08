@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { LockHolder } from '../../lock-admission.js';
 import {
 	createBitstring,
 	decodeBitstring,
@@ -12,15 +13,16 @@ import {
 	tokenStatusListResourceType,
 } from '@credo-ts/cheqd';
 import type { CustomerEntity } from '../../../../database/entities/customer.entity.js';
+import { unfundedPayerFailure } from '../../../../helpers/ledger-errors.js';
 import type { SafeFetch } from '../../../../helpers/safe-fetch.js';
 import { STATUS_LIST_MAX_LENGTH } from '../../../../types/constants.js';
 import { LedgerUnavailableError } from '../../ledger-lock.js';
-import { EngineGoneError } from '../errors.js';
+import { EngineGoneError, StatusListsNotSignedError } from '../errors.js';
 import type {
 	EngineBitstringRevocationList,
+	EngineDidDocument,
 	EngineResourcePayload,
 	EngineSignedInput,
-	EngineSignRequest,
 	EngineStatusListOptions,
 	EngineStatusResult,
 	EngineTokenStatusList,
@@ -29,18 +31,24 @@ import type {
 	EngineTokenStatusUpdate,
 	JsonObject,
 } from '../types.js';
-import type { SignedRevocationList } from './bitstring-revocation-list.js';
+import { ed25519AssertionKeyIds } from '../assertion-key.js';
 import {
 	BITSTRING_LIST_MIN_ENTRIES,
 	buildRevocationList,
 	isSignedByCurrentKey,
 	isSignedRevocationList,
-	revocationListBytes,
 	revocationListUri,
+	SIGNED_BITSTRING_REGISTRY_TYPE,
 	signRevocationList,
 } from './bitstring-revocation-list.js';
+import { publicKeyHexFromVerificationMethod } from './key-material.js';
 import { encodeLegacyBitstring as encodeBitstring } from './status-list-codec.js';
-import { CredoOwnershipError, ManagedStatusListError, NotImplementedByEngineError } from './errors.js';
+import {
+	CredoOwnershipError,
+	DelegationKeyMissingError,
+	ManagedStatusListError,
+	NotImplementedByEngineError,
+} from './errors.js';
 import type { CredoEngineStore, CredoRuntime } from './ports.js';
 import type { LegacyStatusOutcome } from './credential-ports.js';
 import type { LedgerResourceMetadata, TokenStatusListAlg } from './status-list-types.js';
@@ -73,6 +81,19 @@ const BITSTRING_TYPE = 'BitstringStatusListCredential';
 const BITSTRING_PURPOSES = ['revocation', 'suspension', 'message', 'refresh'];
 const DEFAULT_TSL_SIZE = 131072;
 const DEFAULT_TSL_BITS = 2;
+interface SigningMethod {
+	id: string;
+	type?: string;
+	publicKeyJwk?: { crv?: string };
+}
+/** The keys a DID signs its lists with now, and the copies of its document (ledger, Studio's record) they are in. */
+interface SigningState {
+	documents: EngineDidDocument[];
+	methods: SigningMethod[];
+}
+const curveOf = (method: SigningMethod): string | undefined =>
+	method.type?.startsWith('Ed25519') ? 'Ed25519' : method.publicKeyJwk?.crv;
+
 const TOKEN_STATUS_REVOKED = 1;
 /** About three blocks, which is far more than a healthy node lags. */
 const STALE_READ_ATTEMPTS = 10;
@@ -96,40 +117,47 @@ export class EncryptedStatusListNotSupportedError extends NotImplementedByEngine
 	}
 }
 
-/** A published version of a status list kept for agent credentials. `version` is the time Studio wrote it. */
+/** A published version of a status list. `version` is the time Studio wrote it, by the clock of that instance. */
 export interface StatusListVersion {
 	resourceId: string;
 	version: string;
+	/** When the ledger recorded the version this one was built on, in milliseconds. Absent on rows from before it was kept. */
+	builtOn?: number;
 }
 
-/** The last version of each of those lists that Studio wrote, kept in the database. */
+/** A version as read from the ledger. */
+interface ReadVersion {
+	resourceId: string;
+	version: string;
+	created?: LedgerResourceMetadata['created'];
+}
+
+/** The last version of each status list that Studio wrote, kept in the database. `type` is the list's `registryType`. */
 export interface StatusListVersions {
-	last(did: string, name: string, resourceType: string): Promise<StatusListVersion | undefined>;
-	record(did: string, name: string, resourceType: string, written: StatusListVersion): Promise<void>;
+	last(did: string, name: string, type: string): Promise<StatusListVersion | undefined>;
+	record(did: string, name: string, type: string, written: StatusListVersion): Promise<void>;
 }
 
 /** Owner of status lists by registry row: counts, never the shape of a result. */
 export interface StatusListOwnership {
 	/** Number of `statusRegistry` rows for this issuer and list name that belong to a customer other than this one. */
 	countClaimedByOthers(customerId: string, did: string, name: string): Promise<number>;
-	/** True when Studio keeps this list for agent credentials, so nothing else may write a version of it. */
-	isManaged(did: string, name: string, resourceType: string): Promise<boolean>;
+	/** True when Studio keeps this Bitstring list for delegations, so nothing else may write a version of it. */
+	isDelegationList(did: string, name: string): Promise<boolean>;
+	/** This customer's lists under the DID that carry a signature, by name and `registryType`. */
+	signedLists(customerId: string, did: string): Promise<{ name: string; type: string }[]>;
 }
 
 export interface StatusListDependencies {
-	store: Pick<CredoEngineStore, 'isDidOwned' | 'findPayerAccount'>;
+	store: Pick<CredoEngineStore, 'isDidOwned' | 'findPayerAccount' | 'findOwnedKey'>;
 	runtime: CredoRuntime;
 	ownership?: StatusListOwnership;
 	versions?: StatusListVersions;
 	/** Pause between reads of a list while the node is behind. Injected by tests. */
 	sleep?: (ms: number) => Promise<void>;
-	withPayerLock: <T>(payerAddress: string, work: () => Promise<T>) => Promise<T>;
+	withPayerLock: <T>(payerAddress: string, work: () => Promise<T>, holder: LockHolder) => Promise<T>;
 	ensureTenant: (customerId: string) => Promise<string>;
 	safeFetch: SafeFetch;
-	/** The Ed25519 assertion key of the DID that this customer holds, or undefined. */
-	ed25519AssertionKey: (did: string, customer: CustomerEntity) => Promise<string | undefined>;
-	/** Raw signatures with a customer's DID key; checks the customer owns the DID and the key. */
-	signWithDidKey: (request: EngineSignRequest, customer: CustomerEntity) => Promise<Uint8Array>;
 	/** Base of the public resolver, ending in `/identifiers/`; builds the `uri` of a Token Status List. */
 	resolverUrl: string;
 	now?: () => Date;
@@ -146,14 +174,25 @@ interface ParsedList {
 }
 
 const utf8 = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
-const resolverTimestamp = (created: LedgerResourceMetadata['created']): string => {
-	let date: Date;
-	if (created instanceof Date) date = created;
-	else if (typeof created === 'string') date = new Date(created);
-	else if (created && created.seconds !== undefined) date = new Date(Number(created.seconds) * 1000);
-	else date = new Date(0);
-	return `${date.toISOString().slice(0, 19)}Z`;
+const ledgerDate = (created: LedgerResourceMetadata['created']): Date => {
+	if (created instanceof Date) return created;
+	if (typeof created === 'string') return new Date(created);
+	if (created?.seconds === undefined) return new Date(0);
+	return new Date(Number(created.seconds) * 1000 + Math.floor((created.nanos ?? 0) / 1e6));
 };
+const resolverTimestamp = (created: LedgerResourceMetadata['created']): string =>
+	`${ledgerDate(created).toISOString().slice(0, 19)}Z`;
+
+/**
+ * Whether a copy read from the ledger has everything Studio last wrote: it is that version, or a later one. A later one
+ * was recorded after the version Studio's was built on, and a stale copy is that version or an older one. Both times are
+ * the ledger's, so the clocks of Studio's instances play no part.
+ */
+function includesLastWrite(current: ReadVersion, last: StatusListVersion): boolean {
+	if (current.resourceId === last.resourceId) return true;
+	if (last.builtOn === undefined) return current.version > last.version;
+	return ledgerDate(current.created).getTime() > last.builtOn;
+}
 
 /** The resolver's `linkedResourceMetadata` shape, which is what `resourceMetadata` has always been on these routes. */
 export function toResolverMetadata(did: string, meta: LedgerResourceMetadata): JsonObject {
@@ -180,6 +219,35 @@ export function toResolverMetadata(did: string, meta: LedgerResourceMetadata): J
 function toBase64Url(hexOrB64u: string, from: string): string {
 	if (from === 'hex') return Buffer.from(hexOrB64u, 'hex').toString('base64url');
 	return hexOrB64u;
+}
+
+/** The methods a DID document lists for assertion, then those for authentication, in document order. */
+function listedMethods(document: EngineDidDocument): SigningMethod[] {
+	const doc = document as unknown as Record<string, any>;
+	const absolute = (id: string) => (id.startsWith('#') ? `${doc.id}${id}` : id);
+	const methods: SigningMethod[] = doc.verificationMethod ?? [];
+	return [...(doc.assertionMethod ?? []), ...(doc.authentication ?? [])].flatMap((entry: string | SigningMethod) => {
+		const id = absolute(typeof entry === 'string' ? entry : entry.id);
+		const method = typeof entry === 'string' ? methods.find((m) => absolute(m.id) === id) : entry;
+		return method ? [{ ...method, id }] : [];
+	});
+}
+
+const publicKeyHexOf = (method: SigningMethod) =>
+	publicKeyHexFromVerificationMethod(method as unknown as Record<string, unknown>);
+
+const sameKeys = (a: EngineDidDocument, b: EngineDidDocument): boolean => {
+	const keys = (document: EngineDidDocument) =>
+		[...new Set(listedMethods(document).map((method) => `${method.id} ${publicKeyHexOf(method)}`))].sort().join();
+	return keys(a) === keys(b);
+};
+
+/** Whether the key a JWT names is one the DID document lists for signing, and did sign it. */
+function signedByKeyOf(jwt: string, document: EngineDidDocument): boolean {
+	const token = decodeStatusListToken(jwt);
+	const method = findSigningMethod(document as never, document.id, token.header.kid);
+	const key = method ? publicKeyOf(method) : null;
+	return !!key && verifySignature(token, key);
 }
 
 /** Refuses an oversize list before anything is allocated. */
@@ -224,9 +292,9 @@ export class CredoStatusLists {
 		}
 	}
 
-	/** Refuses a write that would become the next version of a list Studio keeps for agent credentials. */
+	/** Refuses a write that would become the next version of a list Studio keeps for delegations. */
 	async assertNotManaged(did: string, name: string | undefined, resourceType: string | undefined): Promise<void> {
-		if (name && resourceType && (await this.deps.ownership?.isManaged(did, name, resourceType)))
+		if (name && resourceType === BITSTRING_TYPE && (await this.deps.ownership?.isDelegationList(did, name)))
 			throw new ManagedStatusListError(name);
 	}
 
@@ -240,6 +308,17 @@ export class CredoStatusLists {
 
 	private async readLatest(did: string, name: string, resourceType: string) {
 		return this.readByUrl(did, `${did}?resourceName=${encodeURIComponent(name)}&resourceType=${resourceType}`);
+	}
+
+	/** `readLatest` for building the next version on (see `readUpToDate`). */
+	private async readLatestWritten(did: string, name: string, resourceType: string, registryType = resourceType) {
+		return this.readUpToDate(
+			did,
+			name,
+			registryType,
+			() => this.readLatest(did, name, resourceType),
+			(read) => (read.found ? { ...read.meta, resourceId: read.meta.id } : null)
+		);
 	}
 
 	private async readByUrl(did: string, didUrl: string) {
@@ -348,7 +427,7 @@ export class CredoStatusLists {
 		await this.assertOwnsList(customerId, did, resource.name);
 		await this.assertNotManaged(did, resource.name, BITSTRING_TYPE);
 
-		const signerDidUrl = await this.signerFor(did);
+		const signerDidUrl = this.bitstringSigner(did, await this.signingState(customerId, did));
 		const tenantId = await this.deps.ensureTenant(customerId);
 		// Whole seconds: the JWT carries the date as `nbf`, and a verifier rebuilds the credential from the JWT and
 		// requires it to equal the published one, so a fractional second here fails that check (U-53).
@@ -394,23 +473,99 @@ export class CredoStatusLists {
 	}
 
 	/** Veramo-compatible and Ed25519 first (the plugin's own validator reads those), else the first usable key. */
-	private async signerFor(did: string): Promise<string> {
-		const { didDocument } = await this.deps.runtime.resolveDid(did);
-		if (!didDocument) throw new Error(`${did} could not be resolved`);
-		const doc = didDocument as unknown as Record<string, any>;
-		const listed: (string | { id: string })[] = [...(doc.assertionMethod ?? []), ...(doc.authentication ?? [])];
-		const ids = listed.map((entry) => (typeof entry === 'string' ? entry : entry.id));
-		const methods: { id: string; type?: string; publicKeyJwk?: { crv?: string } }[] = doc.verificationMethod ?? [];
-		const usable = ids
-			.map((id) => methods.find((m) => m.id === (id.startsWith('#') ? `${did}${id}` : id)))
-			.filter((m): m is NonNullable<typeof m> => !!m);
-		const isEd = (m: (typeof usable)[number]) => m.type?.startsWith('Ed25519') || m.publicKeyJwk?.crv === 'Ed25519';
-		const choice = usable.find(isEd) ?? usable[0];
+	private bitstringSigner(did: string, { methods: usable }: SigningState): string {
+		const choice = usable.find((m) => curveOf(m) === 'Ed25519') ?? usable[0];
 		if (!choice) throw new Error(`${did} has no authentication or assertion key to sign the status list with`);
 		return choice.id;
 	}
 
-	/** Publishes one version under the payer lock and returns the resolver-shaped metadata of what was written. */
+	/**
+	 * The keys that can sign for the DID now: listed for assertion or authentication, and held by the customer in Studio.
+	 * A DID can list a key of the customer's own ahead of Studio's, and Studio cannot sign with that one. Nor can Credo sign
+	 * with a held key that the record does not link to its method, such as one added for assertion only.
+	 *
+	 * A key must be listed both on the ledger and in Studio's own record of the DID. Just after a key change the node that
+	 * answers can still serve the old document, and the record alone does not show a change made outside Studio. The
+	 * ledger is read again while the two have no key in common or, with `settled`, while they differ at all.
+	 */
+	private async signingState(customerId: string, did: string, settled = false): Promise<SigningState> {
+		const tenantId = await this.deps.ensureTenant(customerId);
+		const recorded = await this.deps.runtime.withTenant(tenantId, (session) => {
+			if (!session.statusLists) throw new NotImplementedByEngineError(ENGINE, 'recordedDid');
+			return session.statusLists.recordedDid(did);
+		});
+		if (!recorded) throw new CredoOwnershipError(did);
+		const inRecord = new Map(listedMethods(recorded.didDocument).map((m) => [m.id, publicKeyHexOf(m)]));
+		const linked = new Map(
+			recorded.keys.map(({ didDocumentRelativeKeyId: id, kmsKeyId }) => [
+				id.startsWith('#') ? `${did}${id}` : id,
+				kmsKeyId,
+			])
+		);
+
+		for (let attempt = 1; ; attempt++) {
+			const { didDocument } = await this.deps.runtime.resolveDid(did, { fresh: true });
+			if (!didDocument) throw new Error(`${did} could not be resolved`);
+			const methods: SigningMethod[] = [];
+			for (const method of listedMethods(didDocument)) {
+				const publicKeyHex = publicKeyHexOf(method);
+				if (!publicKeyHex || inRecord.get(method.id) !== publicKeyHex) continue;
+				const held = await this.deps.store.findOwnedKey(customerId, { publicKeyHex });
+				if (held && linked.get(method.id) === held.kid) methods.push(method);
+			}
+			const same = sameKeys(didDocument, recorded.didDocument);
+			if (same || (methods.length > 0 && !settled)) {
+				return { documents: [didDocument, recorded.didDocument], methods };
+			}
+			if (attempt === STALE_READ_ATTEMPTS) {
+				throw new LedgerUnavailableError(
+					`The DID document of ${did} on the ledger does not have the keys Studio last wrote. Nothing was changed`
+				);
+			}
+			await this.pause();
+		}
+	}
+
+	private pause(): Promise<void> {
+		if (this.deps.sleep) return this.deps.sleep(STALE_READ_PAUSE_MS);
+		return new Promise((resolve) => setTimeout(resolve, STALE_READ_PAUSE_MS));
+	}
+
+	/**
+	 * Signs again each of the customer's lists under the DID that no longer verifies with its keys, and returns how many.
+	 * `settled` is for just after Studio changed the document: it waits for the ledger to show that change. Lists are done
+	 * one at a time, each under the payer lock; those already signed are left alone, so this can be repeated after a failure.
+	 */
+	async signLists(did: string, customer: CustomerEntity, settled = false): Promise<number> {
+		const customerId = this.customerId(customer);
+		this.network(did);
+		if (!(await this.deps.store.isDidOwned(customerId, did))) throw new CredoOwnershipError(did);
+		const left: string[] = [];
+		let signed = 0;
+		let reason: string | undefined;
+		for (const { name, type } of (await this.deps.ownership?.signedLists(customerId, did)) ?? []) {
+			try {
+				if (type === BITSTRING_TYPE) {
+					const result = await this.updateBitstring(did, name, [], true, customer, settled);
+					if (result.error) throw result.error;
+					if (result.published) signed++;
+				} else if (type === SIGNED_BITSTRING_REGISTRY_TYPE) {
+					if (await this.updateRevocationList(did, name, [], customer, settled)) signed++;
+				} else if (await this.updateTokenList(did, name, [], customer, settled)) signed++;
+			} catch (error) {
+				console.error(`Could not sign status list '${name}' of ${did} again:`, error);
+				left.push(name);
+				reason ??= unfundedPayerFailure(error)?.error;
+			}
+		}
+		if (left.length > 0) throw new StatusListsNotSignedError(did, { lists: left, reason });
+		return signed;
+	}
+
+	/**
+	 * Publishes one version under the payer lock and returns the resolver-shaped metadata of what was written. `under` is
+	 * for a caller that already holds the lock: an update gives the version it was built on.
+	 */
 	private async write(
 		customerId: string,
 		did: string,
@@ -418,9 +573,12 @@ export class CredoStatusLists {
 		resource: Pick<EngineResourcePayload, 'name' | 'version' | 'alsoKnownAs'>,
 		resourceType: string,
 		content: unknown,
-		alreadyLocked = false
+		under?: 'locked' | LedgerResourceMetadata,
+		registryType = resourceType
 	): Promise<JsonObject> {
+		const builtOn = under === 'locked' ? undefined : under;
 		const id = randomUUID();
+		const version = (resource.version as string | undefined) ?? this.now().toISOString();
 		const tenantId = await this.deps.ensureTenant(customerId);
 		const publish = () =>
 			this.deps.runtime.withTenant(tenantId, (session) =>
@@ -428,16 +586,23 @@ export class CredoStatusLists {
 					id,
 					name: resource.name as string,
 					resourceType,
-					version: (resource.version as string | undefined) ?? this.now().toISOString(),
+					version,
 					alsoKnownAs: resource.alsoKnownAs as { uri: string; description: string }[] | undefined,
 					data: utf8(content),
 				})
 			);
-		const result = alreadyLocked
+		const result = under
 			? await publish()
-			: await this.deps.withPayerLock(await this.payerFor(customerId, network), publish);
+			: await this.deps.withPayerLock(await this.payerFor(customerId, network), publish, { customerId, network });
 		if (result.state !== 'finished') {
 			throw new Error(`Failed to publish the status list on ${did}: ${result.reason ?? result.state}`);
+		}
+		if (builtOn) {
+			// The status change is on the ledger, so a failure to note its version does not fail it
+			const written = { resourceId: id, version, builtOn: ledgerDate(builtOn.created).getTime() };
+			await this.deps.versions
+				?.record(did, resource.name as string, registryType, written)
+				.catch((error) => console.error(`Could not note the last version of '${resource.name}':`, error));
 		}
 		const back = await this.readByUrl(did, `${did}/resources/${id}`).catch(() => undefined);
 		if (back?.found) return back.metadata;
@@ -445,7 +610,7 @@ export class CredoStatusLists {
 			id,
 			collectionId: did.split(':')[3],
 			name: resource.name as string,
-			version: (resource.version as string | undefined) ?? this.now().toISOString(),
+			version,
 			resourceType,
 			mediaType: 'application/json',
 			created: this.now(),
@@ -536,7 +701,7 @@ export class CredoStatusLists {
 		const key = { revoke: 'revoked', suspend: 'suspended', reinstate: 'unsuspended' }[action];
 
 		const run = async (): Promise<Loose> => {
-			const found = await this.readLatest(did, name, resourceType);
+			const found = await this.readLatestWritten(did, name, resourceType);
 			if (!found.found) return { [key]: [], error: new Error(`status list '${name}' not found`) };
 			const list = this.parse(found.resource, 'updateUnencryptedStatusList');
 			if (list.format !== 'StatusList2021') {
@@ -567,14 +732,16 @@ export class CredoStatusLists {
 					{ name },
 					resourceType,
 					content,
-					true
+					found.meta
 				);
 				result.published = true;
 			}
 			result.statusList = JSON.parse(JSON.stringify(content));
 			return result;
 		};
-		return publish ? this.deps.withPayerLock(await this.payerFor(customerId, network), run) : run();
+		return publish
+			? this.deps.withPayerLock(await this.payerFor(customerId, network), run, { customerId, network })
+			: run();
 	}
 
 	private async updateBitstring(
@@ -582,11 +749,13 @@ export class CredoStatusLists {
 		name: string,
 		updates: { index: number; value: number }[],
 		publish: boolean,
-		customer: CustomerEntity
+		customer: CustomerEntity,
+		settled = false
 	): Promise<Loose> {
 		const customerId = this.customerId(customer);
 		const network = this.network(did);
 		await this.assertOwnsList(customerId, did, name);
+		await this.assertNotManaged(did, name, BITSTRING_TYPE);
 
 		const run = async (): Promise<Loose> => {
 			const failed = (message: string, error?: Error) => ({
@@ -595,7 +764,7 @@ export class CredoStatusLists {
 				statusMessages: updates.map(() => message),
 				error: error ?? new Error(message),
 			});
-			const found = await this.readLatest(did, name, BITSTRING_TYPE);
+			const found = await this.readLatestWritten(did, name, BITSTRING_TYPE);
 			if (!found.found) return failed('update failed', new Error(`status list '${name}' not found`));
 			const list = this.parse(found.resource, 'updateUnencryptedStatusList');
 			if (list.format !== 'BitstringStatusList') return failed('update failed');
@@ -642,13 +811,20 @@ export class CredoStatusLists {
 				statusMessages: results.map((r) => r.statusMessage),
 			};
 			// Nothing changed: nothing is written, as the plugin does
-			if (!results.some((r) => r.updated)) return summary;
+			if (updates.length > 0 && !results.some((r) => r.updated)) return summary;
 
 			const subject = list.data.bitstringStatusListCredential;
+			const proof = await this.currentProof(customerId, did, subject, settled).catch((error) => {
+				// A status change matters more than the proof, which does not cover the statuses: it keeps the old one
+				if (updates.length === 0) throw error;
+				return subject.proof;
+			});
+			if (updates.length === 0 && proof === subject.proof) return summary;
 			const content = {
 				bitstringStatusListCredential: {
 					...subject,
 					credentialSubject: { ...subject.credentialSubject, encodedList: encodeBitstring(list.bits) },
+					...(proof ? { proof } : {}),
 				},
 				metadata: list.data.metadata,
 			};
@@ -660,14 +836,37 @@ export class CredoStatusLists {
 					{ name },
 					BITSTRING_TYPE,
 					content,
-					true
+					found.meta
 				);
 				summary.published = true;
 			}
 			summary.statusList = JSON.parse(JSON.stringify(content));
 			return summary;
 		};
-		return publish ? this.deps.withPayerLock(await this.payerFor(customerId, network), run) : run();
+		return publish
+			? this.deps.withPayerLock(await this.payerFor(customerId, network), run, { customerId, network })
+			: run();
+	}
+
+	/** The list's own proof while its key is one the DID still signs with, otherwise the same proof by a current key. */
+	private async currentProof(customerId: string, did: string, list: Loose, settled: boolean): Promise<Loose> {
+		const jwt = list.proof?.jwt;
+		if (typeof jwt !== 'string') return list.proof;
+		const state = await this.signingState(customerId, did, settled);
+		if (state.documents.every((document) => signedByKeyOf(jwt, document))) return list.proof;
+		const tenantId = await this.deps.ensureTenant(customerId);
+		const signed = await this.deps.runtime.withTenant(tenantId, (session) => {
+			if (!session.statusLists) throw new NotImplementedByEngineError(ENGINE, 'signBitstringProof');
+			return session.statusLists.signBitstringProof({
+				did,
+				signerDidUrl: this.bitstringSigner(did, state),
+				statusPurpose: list.credentialSubject.statusPurpose,
+				ttl: list.credentialSubject.ttl,
+				issuanceDate: list.issuanceDate,
+				expirationDate: list.expirationDate,
+			});
+		});
+		return { ...list.proof, jwt: signed };
 	}
 
 	// -------------------------------------------------------------------------------------- check
@@ -967,8 +1166,15 @@ export class CredoStatusLists {
 			throw new Error(`A Bitstring list named '${options.name}' already exists under ${did}`);
 
 		const uri = revocationListUri(this.deps.resolverUrl, did, options.name);
-		await this.deps.withPayerLock(await this.payerFor(customerId, network), () =>
-			this.publishRevocationList(did, options.name, uri, createBitstring(size, 1), customer)
+		await this.deps.withPayerLock(
+			await this.payerFor(customerId, network),
+			async () => {
+				// The key is chosen under the lock a key change also takes, so it cannot be replaced before the list is written
+				const state = await this.signingState(customerId, did);
+				const list = await this.signRevocations(customerId, did, uri, createBitstring(size, 1), state);
+				await this.write(customerId, did, network, { name: options.name }, BITSTRING_TYPE, list, 'locked');
+			},
+			{ customerId, network }
 		);
 		return { uri, name: options.name, size };
 	}
@@ -979,51 +1185,81 @@ export class CredoStatusLists {
 		indexes: number[],
 		customer: CustomerEntity
 	): Promise<void> {
-		await this.republishRevocationList(did, listUri, customer, (_list, bits) => {
-			for (const index of indexes) setBitstringStatus(bits, index, 1, 1);
-			return true;
-		});
+		await this.updateRevocationList(did, this.revocationListName(did, listUri), indexes, customer);
 	}
 
 	/**
-	 * Signs the list again if its proof is not by a key the DID lists today. Verifiers refuse a list signed by a removed
-	 * key, and with it every credential on the list, so this comes before a new credential is put on it.
+	 * Signs the list again if its proof is not by a key the DID lists today. `signLists` does that after a key change made
+	 * in Studio. This catches a change made elsewhere, or a list that could not be signed then, before a new credential
+	 * goes on it: verifiers refuse such a list, and with it every credential on it.
 	 */
 	async refreshBitstringList(did: string, listUri: string, customer: CustomerEntity): Promise<void> {
-		const { didDocument } = await this.deps.runtime.resolveDid(did);
-		if (!didDocument) throw new Error(`${did} could not be resolved`);
-		await this.republishRevocationList(did, listUri, customer, (list) => !isSignedByCurrentKey(list, didDocument));
+		await this.updateRevocationList(did, this.revocationListName(did, listUri), [], customer);
 	}
 
-	/** Reads the list, lets `change` alter its bits, and publishes it signed again when `change` says so. */
-	private async republishRevocationList(
-		did: string,
-		listUri: string,
-		customer: CustomerEntity,
-		change: (list: SignedRevocationList, bits: Uint8Array) => boolean
-	): Promise<void> {
-		const customerId = this.customerId(customer);
-		const network = this.network(did);
+	private revocationListName(did: string, listUri: string): string {
 		const parsed = parseLegacyStatusListUri(listUri);
 		if (!parsed || !('name' in parsed) || parsed.did !== did || parsed.resourceType !== BITSTRING_TYPE)
 			throw new CredoOwnershipError(`Status list ${listUri}`);
-		const { name } = parsed;
+		return parsed.name;
+	}
+
+	/**
+	 * Revokes entries on the latest version of a list and publishes it, signed by a current key of the DID. Returns false,
+	 * and writes nothing, when they are all revoked and the list already verifies with the DID's keys.
+	 */
+	private async updateRevocationList(
+		did: string,
+		name: string,
+		indexes: number[],
+		customer: CustomerEntity,
+		settled = false
+	): Promise<boolean> {
+		const customerId = this.customerId(customer);
+		const network = this.network(did);
 		await this.assertOwnsList(customerId, did, name);
 
-		// Read, change and write inside the payer lock, so two updates to one list cannot overwrite each other
-		await this.deps.withPayerLock(await this.payerFor(customerId, network), async () => {
-			const found = await this.readUpToDate(did, name, BITSTRING_TYPE, async () => {
-				const read = await this.readLatest(did, name, BITSTRING_TYPE);
-				return read.found
-					? { list: read.resource, resourceId: read.meta.id, version: read.meta.version }
-					: null;
-			});
-			if (!found || !isSignedRevocationList(found.list))
-				throw new Error(`Bitstring revocation list ${listUri} not found`);
-			const bits = decodeBitstring(found.list.credentialSubject.encodedList);
-			// The `id` the list was published with, which is what the credentials on it name
-			if (change(found.list, bits)) await this.publishRevocationList(did, name, found.list.id, bits, customer);
-		});
+		// Read, change and write inside the payer lock, as for a Token Status List
+		return this.deps.withPayerLock(
+			await this.payerFor(customerId, network),
+			async () => {
+				const registryType = SIGNED_BITSTRING_REGISTRY_TYPE;
+				const found = await this.readLatestWritten(did, name, BITSTRING_TYPE, registryType);
+				if (!found.found || !isSignedRevocationList(found.resource))
+					throw new Error(`Bitstring revocation list '${name}' of ${did} not found`);
+				const current = found.resource;
+				const bits = decodeBitstring(current.credentialSubject.encodedList);
+				const added = indexes.filter((index) => getBitstringStatus(bits, index, 1) === 0);
+				for (const index of added) setBitstringStatus(bits, index, 1, 1);
+				const state = await this.signingState(customerId, did, settled);
+				if (added.length === 0 && state.documents.every((document) => isSignedByCurrentKey(current, document)))
+					return false;
+				// The `id` the list was published with, which is what the credentials on it name
+				const list = await this.signRevocations(customerId, did, current.id, bits, state);
+				await this.write(customerId, did, network, { name }, BITSTRING_TYPE, list, found.meta, registryType);
+				return true;
+			},
+			{ customerId, network }
+		);
+	}
+
+	/** The list signed whole by an Ed25519 key that the DID lists for assertion, the only kind KYA-OS accepts. */
+	private async signRevocations(
+		customerId: string,
+		did: string,
+		uri: string,
+		bits: Uint8Array,
+		{ documents, methods }: SigningState
+	) {
+		const method = methods.find(({ id }) => documents.every((doc) => ed25519AssertionKeyIds(doc).includes(id)));
+		const publicKeyHex = method && publicKeyHexOf(method);
+		const held = publicKeyHex ? await this.deps.store.findOwnedKey(customerId, { publicKeyHex }) : null;
+		if (!method || !held) throw new DelegationKeyMissingError(did);
+		const tenantId = await this.deps.ensureTenant(customerId);
+		const now = this.now();
+		return signRevocationList(buildRevocationList(uri, did, bits, now), method.id, now, (data) =>
+			this.deps.runtime.withTenant(tenantId, (session) => session.sign({ keyId: held.kid, alg: 'EdDSA', data }))
+		);
 	}
 
 	/**
@@ -1038,13 +1274,12 @@ export class CredoStatusLists {
 		const found = await this.readLatest(parsed.did, parsed.name, BITSTRING_TYPE);
 		if (!found.found || !isSignedRevocationList(found.resource)) return null;
 		const list = found.resource;
-		const { didDocument, didDocumentMetadata } = await this.deps.runtime.resolveDid(issuer);
-		if (
-			list.id !== url ||
-			!didDocument ||
-			didDocumentMetadata?.deactivated ||
-			!isSignedByCurrentKey(list, didDocument)
-		)
+		// As for Token Status Lists, the kept copy of the DID document can be from before a key change
+		const signed = async (fresh: boolean) => {
+			const { didDocument, didDocumentMetadata } = await this.deps.runtime.resolveDid(issuer, { fresh });
+			return !!didDocument && !didDocumentMetadata?.deactivated && isSignedByCurrentKey(list, didDocument);
+		};
+		if (list.id !== url || (!(await signed(false)) && !(await signed(true))))
 			throw new Error('the status list could not be verified');
 		if (entry.statusPurpose !== 'revocation' || !/^\d+$/.test(String(entry.statusListIndex)))
 			throw new Error('the status entry does not match the list');
@@ -1060,37 +1295,6 @@ export class CredoStatusLists {
 			suspended: false,
 			statusListCredential: url,
 		};
-	}
-
-	/** Signs and writes one version. The caller holds the payer lock. */
-	private async publishRevocationList(
-		did: string,
-		name: string,
-		uri: string,
-		bits: Uint8Array,
-		customer: CustomerEntity
-	): Promise<void> {
-		const customerId = this.customerId(customer);
-		const kid = await this.deps.ed25519AssertionKey(did, customer);
-		if (!kid) throw new Error(`${did} has no Ed25519 key under assertionMethod that this account holds`);
-		const now = this.now();
-		const written = { resourceId: randomUUID(), version: now.toISOString() };
-		const list = await signRevocationList(buildRevocationList(uri, did, bits, now), kid, now, (data) =>
-			this.deps.signWithDidKey({ did, kid, alg: 'EdDSA', data }, customer)
-		);
-		const tenantId = await this.deps.ensureTenant(customerId);
-		const result = await this.deps.runtime.withTenant(tenantId, (session) =>
-			session.createResource(did, {
-				id: written.resourceId,
-				name,
-				resourceType: BITSTRING_TYPE,
-				version: written.version,
-				data: revocationListBytes(list),
-			})
-		);
-		if (result.state !== 'finished')
-			throw new Error(`Failed to publish the Bitstring revocation list: ${result.reason ?? result.state}`);
-		await this.deps.versions?.record(did, name, BITSTRING_TYPE, written);
 	}
 
 	// ----------------------------------------------------------------------------- token status list
@@ -1116,33 +1320,38 @@ export class CredoStatusLists {
 			throw new Error(`A Token Status List named '${options.name}' already exists under ${did}`);
 		}
 
-		const { didUrl, alg } = await this.tokenSigner(did);
 		const uri = getTokenStatusListUri({ did, name: options.name, resolverUrl: this.deps.resolverUrl });
 		const tenantId = await this.deps.ensureTenant(customerId);
 		const payer = await this.payerFor(customerId, network);
 		const resourceId = randomUUID();
-		await this.deps.withPayerLock(payer, () =>
-			this.deps.runtime.withTenant(tenantId, async (session) => {
-				if (!session.statusLists) throw new NotImplementedByEngineError(ENGINE, 'createTokenStatusList');
-				const jwt = await session.statusLists.createTokenStatusList({
-					didUrl,
-					alg,
-					uri,
-					bits,
-					size,
-					ttlSeconds: options.ttlSeconds,
+		await this.deps.withPayerLock(
+			payer,
+			async () => {
+				// The key is chosen under the lock a key change also takes, so it cannot be replaced before the list is written
+				const { didUrl, alg } = this.tokenSigner(did, await this.signingState(customerId, did));
+				await this.deps.runtime.withTenant(tenantId, async (session) => {
+					if (!session.statusLists) throw new NotImplementedByEngineError(ENGINE, 'createTokenStatusList');
+					const jwt = await session.statusLists.createTokenStatusList({
+						didUrl,
+						alg,
+						uri,
+						bits,
+						size,
+						ttlSeconds: options.ttlSeconds,
+					});
+					// Bytes, not a string: a string is read as base64 by the resource registrar (spike finding 1)
+					const result = await session.createResource(did, {
+						id: resourceId,
+						name: options.name,
+						resourceType: tokenStatusListResourceType,
+						version: this.now().toISOString(),
+						data: new TextEncoder().encode(jwt),
+					});
+					if (result.state !== 'finished')
+						throw new Error(`Failed to publish the Token Status List: ${result.reason ?? result.state}`);
 				});
-				// Bytes, not a string: a string is read as base64 by the resource registrar (spike finding 1)
-				const result = await session.createResource(did, {
-					id: resourceId,
-					name: options.name,
-					resourceType: tokenStatusListResourceType,
-					version: this.now().toISOString(),
-					data: new TextEncoder().encode(jwt),
-				});
-				if (result.state !== 'finished')
-					throw new Error(`Failed to publish the Token Status List: ${result.reason ?? result.state}`);
-			})
+			},
+			{ customerId, network }
 		);
 		return { uri, name: options.name, bits, size, resourceId };
 	}
@@ -1153,55 +1362,91 @@ export class CredoStatusLists {
 		updates: EngineTokenStatusUpdate[],
 		customer: CustomerEntity
 	): Promise<void> {
-		const customerId = this.customerId(customer);
-		const network = this.network(did);
 		const parsed = parseTokenStatusListUri(listUri);
 		if (!parsed || parsed.did !== did) throw new CredoOwnershipError(`Status list ${listUri}`);
-		await this.assertOwnsList(customerId, did, parsed.name);
+		await this.updateTokenList(did, parsed.name, updates, customer);
+	}
+
+	/**
+	 * Applies `updates` to the latest version of a list and publishes it, signed by a current key of the DID. Returns false,
+	 * and writes nothing, when there is nothing to apply and the list already verifies with the DID's keys.
+	 */
+	private async updateTokenList(
+		did: string,
+		name: string,
+		updates: EngineTokenStatusUpdate[],
+		customer: CustomerEntity,
+		settled = false
+	): Promise<boolean> {
+		const customerId = this.customerId(customer);
+		const network = this.network(did);
+		await this.assertOwnsList(customerId, did, name);
 		if (!this.deps.runtime.readTokenStatusList)
 			throw new NotImplementedByEngineError(ENGINE, 'readTokenStatusList');
-		const { didUrl, alg } = await this.tokenSigner(did);
 		const tenantId = await this.deps.ensureTenant(customerId);
 		const payer = await this.payerFor(customerId, network);
 		const read = this.deps.runtime.readTokenStatusList.bind(this.deps.runtime);
 
-		// Read, change and write inside the payer lock, so two updates to one list cannot overwrite each other
-		await this.deps.withPayerLock(payer, async () => {
-			const current = await this.readUpToDate(did, parsed.name, tokenStatusListResourceType, () =>
-				read(did, parsed.name)
-			);
-			if (!current || current.format !== 'jwt') throw new Error(`Token Status List ${listUri} not found`);
-			const token = current.statusList as string;
-			const entries = readStatusList(decodeStatusListToken(token).payload);
-			const { bits } = entries;
-			for (const { index, status } of updates) {
-				if (!Number.isInteger(status) || status < 0 || status >= 2 ** bits)
-					throw new Error(`Status ${status} does not fit in ${bits} bit(s)`);
-				if (!Number.isInteger(index) || index < 0) throw new Error(`Invalid index ${index}`);
-			}
-			// Revocation is final: a suspension or reactivation decided before it must not undo it
-			const applied = updates.filter(
-				({ index, status }) =>
-					status === TOKEN_STATUS_REVOKED || statusAt(entries, index) !== TOKEN_STATUS_REVOKED
-			);
-			if (applied.length === 0) return;
-			const written = { resourceId: randomUUID(), version: this.now().toISOString() };
-			await this.deps.runtime.withTenant(tenantId, async (session) => {
-				if (!session.statusLists) throw new NotImplementedByEngineError(ENGINE, 'updateTokenStatusList');
-				const jwt = await session.statusLists.updateTokenStatusList({ didUrl, alg, token, updates: applied });
-				const result = await session.createResource(did, {
-					id: written.resourceId,
-					name: parsed.name,
-					resourceType: tokenStatusListResourceType,
-					version: written.version,
-					data: new TextEncoder().encode(jwt),
+		// Read, change and write inside the payer lock, so two updates to one list cannot overwrite each other, and the
+		// DID's keys (changed under the same lock) stay as they are until the list is written
+		return this.deps.withPayerLock(
+			payer,
+			async () => {
+				const state = await this.signingState(customerId, did, settled);
+				const current = await this.readUpToDate(
+					did,
+					name,
+					tokenStatusListResourceType,
+					() => read(did, name),
+					(list) => list
+				);
+				if (!current || current.format !== 'jwt')
+					throw new Error(`Token Status List '${name}' of ${did} not found`);
+				const token = current.statusList as string;
+				const entries = readStatusList(decodeStatusListToken(token).payload);
+				const { bits } = entries;
+				for (const { index, status } of updates) {
+					if (!Number.isInteger(status) || status < 0 || status >= 2 ** bits)
+						throw new Error(`Status ${status} does not fit in ${bits} bit(s)`);
+					if (!Number.isInteger(index) || index < 0) throw new Error(`Invalid index ${index}`);
+				}
+				// Revocation is final: a suspension or reactivation decided before it must not undo it
+				const applied = updates.filter(
+					({ index, status }) =>
+						status === TOKEN_STATUS_REVOKED || statusAt(entries, index) !== TOKEN_STATUS_REVOKED
+				);
+				if (applied.length === 0 && state.documents.every((document) => signedByKeyOf(token, document)))
+					return false;
+				const { didUrl, alg } = this.tokenSigner(did, state);
+				const written = {
+					resourceId: randomUUID(),
+					version: this.now().toISOString(),
+					builtOn: ledgerDate(current.created).getTime(),
+				};
+				await this.deps.runtime.withTenant(tenantId, async (session) => {
+					if (!session.statusLists) throw new NotImplementedByEngineError(ENGINE, 'updateTokenStatusList');
+					const jwt = await session.statusLists.updateTokenStatusList({
+						didUrl,
+						alg,
+						token,
+						updates: applied,
+					});
+					const result = await session.createResource(did, {
+						id: written.resourceId,
+						name,
+						resourceType: tokenStatusListResourceType,
+						version: written.version,
+						data: new TextEncoder().encode(jwt),
+					});
+					if (result.state !== 'finished')
+						throw new Error(`Failed to publish the Token Status List: ${result.reason ?? result.state}`);
 				});
-				if (result.state !== 'finished')
-					throw new Error(`Failed to publish the Token Status List: ${result.reason ?? result.state}`);
-			});
-			// Before the lock is released, so the next writer knows which version it must build on
-			await this.deps.versions?.record(did, parsed.name, tokenStatusListResourceType, written);
-		});
+				// Before the lock is released, so the next writer knows which version it must build on
+				await this.deps.versions?.record(did, name, tokenStatusListResourceType, written);
+				return true;
+			},
+			{ customerId, network }
+		);
 	}
 
 	/**
@@ -1209,24 +1454,24 @@ export class CredoStatusLists {
 	 * the last write went to, and a version built on an old copy would drop the statuses set since. So a copy older than
 	 * the last version Studio wrote is read again, and the write is refused if the node does not catch up.
 	 */
-	private async readUpToDate<T extends StatusListVersion>(
+	private async readUpToDate<T>(
 		did: string,
 		name: string,
-		resourceType: string,
-		read: () => Promise<T | null>
-	): Promise<T | null> {
-		const last = await this.deps.versions?.last(did, name, resourceType);
-		const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+		type: string,
+		read: () => Promise<T>,
+		versionOf: (read: T) => ReadVersion | null
+	): Promise<T> {
+		const last = await this.deps.versions?.last(did, name, type);
 		for (let attempt = 1; ; attempt++) {
 			const current = await read();
-			if (!last || (current && (current.resourceId === last.resourceId || current.version > last.version)))
-				return current;
+			const version = versionOf(current);
+			if (!last || (version && includesLastWrite(version, last))) return current;
 			if (attempt === STALE_READ_ATTEMPTS) {
 				throw new LedgerUnavailableError(
 					`The ledger node has not yet caught up with the last update of status list '${name}'. Nothing was changed`
 				);
 			}
-			await sleep(STALE_READ_PAUSE_MS);
+			await this.pause();
 		}
 	}
 
@@ -1265,11 +1510,14 @@ export class CredoStatusLists {
 			if (typeof token.payload.exp === 'number' && token.payload.exp * 1000 < this.now().getTime())
 				return unverified;
 
-			const { didDocument, didDocumentMetadata } = await this.deps.runtime.resolveDid(issuer);
-			if (!didDocument || didDocumentMetadata?.deactivated) return unverified;
-			const method = findSigningMethod(didDocument as never, issuer, token.header.kid);
-			const key = method ? publicKeyOf(method) : null;
-			if (!key || !verifySignature(token, key)) return unverified;
+			// The kept copy of the DID document can be from before a key change that the list already follows
+			const signed = async (fresh: boolean) => {
+				const { didDocument, didDocumentMetadata } = await this.deps.runtime.resolveDid(issuer, { fresh });
+				return (
+					didDocument?.id === issuer && !didDocumentMetadata?.deactivated && signedByKeyOf(jwt, didDocument)
+				);
+			};
+			if (!(await signed(false)) && !(await signed(true))) return unverified;
 
 			return { status: statusAt(readStatusList(token.payload), index), verified: true };
 		} catch {
@@ -1278,18 +1526,11 @@ export class CredoStatusLists {
 	}
 
 	/** The signing key of a DID for Token Status Lists: its first assertion or authentication key. */
-	private async tokenSigner(did: string): Promise<{ didUrl: string; alg: TokenStatusListAlg }> {
-		const { didDocument } = await this.deps.runtime.resolveDid(did);
-		if (!didDocument) throw new Error(`${did} could not be resolved`);
-		const doc = didDocument as unknown as Record<string, any>;
-		const listed: (string | { id: string })[] = [...(doc.assertionMethod ?? []), ...(doc.authentication ?? [])];
-		for (const entry of listed) {
-			const id = typeof entry === 'string' ? entry : entry.id;
-			const absoluteId = id.startsWith('#') ? `${did}${id}` : id;
-			const method = (doc.verificationMethod ?? []).find((m: { id: string }) => m.id === absoluteId);
-			const crv = method?.publicKeyJwk?.crv;
-			if (crv === 'P-256') return { didUrl: absoluteId, alg: 'ES256' };
-			if (crv === 'Ed25519' || method?.type?.startsWith('Ed25519')) return { didUrl: absoluteId, alg: 'EdDSA' };
+	private tokenSigner(did: string, { methods }: SigningState): { didUrl: string; alg: TokenStatusListAlg } {
+		for (const method of methods) {
+			const curve = curveOf(method);
+			if (curve === 'P-256') return { didUrl: method.id, alg: 'ES256' };
+			if (curve === 'Ed25519') return { didUrl: method.id, alg: 'EdDSA' };
 		}
 		throw new Error(`${did} has no P-256 or Ed25519 key to sign a Token Status List with`);
 	}

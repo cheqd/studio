@@ -1,0 +1,61 @@
+{
+	"sources": [
+		{
+			"repository": "https://github.com/cheqd/credo-ts",
+			"commit": "09ad0fbf34f2126f94e477b33f59627adda0909e",
+			"tarballs": [
+				{
+					"file": "credo/credo-ts-anoncreds-0.7.1-cheqd.09ad0fb.tgz",
+					"package": "@credo-ts/anoncreds",
+					"sha256": "aa312a2a50c3df9a810d688115b806b93e8a3846734d1dacf4de965268a36757"
+				},
+				{
+					"file": "credo/credo-ts-askar-0.7.1-cheqd.09ad0fb.tgz",
+					"package": "@credo-ts/askar",
+					"sha256": "0f2ce3d59abece73a0abc9766b4e9777d3c1ef5bc7e1f25253b0b5feb61f7aa7"
+				},
+				{
+					"file": "credo/credo-ts-cheqd-0.7.1-cheqd.09ad0fb.tgz",
+					"package": "@credo-ts/cheqd",
+					"sha256": "212523be181ca0459331644ddac7064cb06b53b8a1c44700e79daf8ff293cbc0"
+				},
+				{
+					"file": "credo/credo-ts-core-0.7.1-cheqd.09ad0fb.tgz",
+					"package": "@credo-ts/core",
+					"sha256": "9fcda6c3b1b079eb6f3e9fc29bcfcf27acd32d20a80e441cdbca093756ab1027"
+				},
+				{
+					"file": "credo/credo-ts-didcomm-0.7.1-cheqd.09ad0fb.tgz",
+					"package": "@credo-ts/didcomm",
+					"sha256": "75e0b24fae24eea1534fc9da7414939d8005f8bb0fc01992fba5d00b194c8dc5"
+				},
+				{
+					"file": "credo/credo-ts-node-0.7.1-cheqd.09ad0fb.tgz",
+					"package": "@credo-ts/node",
+					"sha256": "b480859f92e12f4171c0a8074d4c6f655dbfbf040b80c99780e0039d4876a66e"
+				},
+				{
+					"file": "credo/credo-ts-tenants-0.7.1-cheqd.09ad0fb.tgz",
+					"package": "@credo-ts/tenants",
+					"sha256": "58a4db6f71f9b1d27f13865f1e54fb3f6cc4969add5823259dc51d7ac56a471f"
+				}
+			]
+		},
+		{
+			"repository": "https://github.com/cheqd/agent-toolkit",
+			"commit": "1f595498283acde37a137a486cb0b762f387f2fe",
+			"tarballs": [
+				{
+					"file": "agent-toolkit/cheqd-agent-identity-0.0.0-1f59549.tgz",
+					"package": "@cheqd/agent-identity",
+					"sha256": "1a9526113eaf56845e7c710e40baf1b0e1d096204e49729f5d815f903debbacd"
+				},
+				{
+					"file": "agent-toolkit/cheqd-agent-identity-ap2-0.0.0-1f59549.tgz",
+					"package": "@cheqd/agent-identity-ap2",
+					"sha256": "37ed51fc2b42f7161e7512813b02b4824ae7bf3a5a52afb4bc27d499b86eb089"
+				}
+			]
+		}
+	]
+}

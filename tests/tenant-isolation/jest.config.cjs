@@ -11,6 +11,8 @@ module.exports = {
 	testRegex: '/tests/tenant-isolation/.*\\.test\\.ts$',
 	setupFiles: ['<rootDir>/tests/tenant-isolation/harness/setup-env.ts'],
 	testTimeout: 60 * 1000,
-	// One shared database and one in-process app: run files serially.
-	maxWorkers: 1,
+	// Each worker has databases of its own (harness/setup-env.ts)
+	maxWorkers: 2,
+	// A new process for every file: Askar's native bindings can be registered only once per process. Do not use -i.
+	workerIdleMemoryLimit: '1MB',
 };

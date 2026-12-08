@@ -108,6 +108,17 @@ export class UnusableStatusListError extends Error {
 	}
 }
 
+/** Studio gives out status list positions in order, so a caller can name only the next one. The caller's to fix: 400. */
+export class StatusListIndexError extends Error {
+	readonly code = 'status_list_index_not_available';
+	constructor(requested: unknown, next: number) {
+		super(
+			`credentialStatus.statusListIndex ${requested} cannot be used: the next position in this list is ${next}. Nothing was issued. Leave statusListIndex out and Studio chooses it`
+		);
+		this.name = 'StatusListIndexError';
+	}
+}
+
 /** Throws when a stored Bitstring list does not have the purpose being issued with. Unknown purposes are let through. */
 export function assertIssuableList(
 	listName: string,
