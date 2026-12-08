@@ -415,6 +415,11 @@ export class FakeStore implements AgentStore {
 		Object.assign(agent, patch, { updatedAt: new Date() });
 		return agent;
 	}
+	async updateAgentStatus(customerId: string, agentId: string, patch: AgentPatch, followed: ReadonlySet<string>) {
+		const live = [...this.bindings.values()].filter((x) => x.agentId === agentId && !x.revokedAt);
+		if (live.some(({ id }) => !followed.has(id))) return 'binding-added' as const;
+		return this.updateAgent(customerId, agentId, patch);
+	}
 	async softDeleteAgent(customerId: string, agentId: string) {
 		this.note('softDeleteAgent', customerId);
 		const agent = this.ownAgent(customerId, agentId);
@@ -628,7 +633,9 @@ export class FakeStore implements AgentStore {
 	}
 	async createBinding(input: NewPaymentAddressBinding): Promise<PaymentAddressBindingRecord> {
 		this.note('createBinding', input.customerId);
-		if (!this.ownAgent(input.customerId, input.agentId)) throw notFound();
+		const agent = this.ownAgent(input.customerId, input.agentId);
+		if (!agent) throw notFound();
+		if (agent.status !== 'active') throw conflict(`The agent is ${agent.status}`);
 		for (const existing of this.bindings.values()) {
 			if (existing.agentId === input.agentId && existing.account === input.account && !existing.revokedAt) {
 				throw conflict('This payment address is already bound to the agent');

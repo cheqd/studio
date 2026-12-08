@@ -3,7 +3,11 @@ import { StatusCodes } from 'http-status-codes';
 import { UnusableStatusListError } from './issuance-status.js';
 import { LedgerUnavailableError } from '../services/identity/ledger-lock.js';
 import { EngineNotImplementedError } from '../services/identity/engine/credo-engine.js';
-import { EngineGoneError, EngineRoutingUnavailableError } from '../services/identity/engine/errors.js';
+import {
+	EngineGoneError,
+	EngineRoutingUnavailableError,
+	StatusListsNotSignedError,
+} from '../services/identity/engine/errors.js';
 import { NOT_FOUND_MESSAGE } from '../services/identity/ownership-error.js';
 import {
 	CredoConfigurationError,
@@ -43,6 +47,7 @@ export interface MappedEngineError {
  * `{ error }` envelope the legacy routes use and adds `code`.
  *
  *   LedgerUnavailable / EngineRoutingUnavailable -> 503 + Retry-After (nothing was written)
+ *   StatusListsNotSigned                          -> 502 (the DID was updated, its status lists are not finished)
  *   Gone                                          -> 410
  *   NotSupported                                  -> 501
  *   NotImplementedByEngine                        -> 501, without naming the method
@@ -74,6 +79,9 @@ export function mapEngineError(error: unknown, options: { log?: boolean } = {}):
 			error: error.message,
 			retryAfterSeconds: error.retryAfterSeconds,
 		};
+	}
+	if (error instanceof StatusListsNotSignedError) {
+		return { status: error.status, code: error.code, error: error.message };
 	}
 	if (error instanceof EngineGoneError) return { status: StatusCodes.GONE, code: error.code, error: error.message };
 	if (error instanceof CredoNotSupportedError) {

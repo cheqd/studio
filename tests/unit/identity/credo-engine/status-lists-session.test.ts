@@ -28,14 +28,20 @@ describe('createStatusListSession', () => {
 	});
 
 	it('updates a Token Status List through agent.tokenStatusList', async () => {
-		const updateTokenStatusList = jest.fn(async () => ({ statusList: 'jwt-2' }));
+		const b64u = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+		const updateTokenStatusList = jest.fn(async (_options: unknown) => ({ statusList: 'jwt-2' }));
 		const session = createStatusListSession(agentWith({ updateTokenStatusList }));
 		const out = await session.updateTokenStatusList({
 			didUrl: 'did:cheqd:testnet:x#key-1',
 			alg: 'ES256',
-			token: 'jwt-1',
+			token: `${b64u({ alg: 'EdDSA', typ: 'statuslist+jwt', kid: '#key-9' })}.payload.signature`,
 			updates: [{ index: 0, status: 1 }],
 		} as never);
 		expect(out).toBe('jwt-2');
+		// Credo copies the header of the token it is given, so the key that signs must already be named there
+		const header = b64u({ alg: 'EdDSA', typ: 'statuslist+jwt', kid: '#key-1' });
+		expect(updateTokenStatusList).toHaveBeenCalledWith(
+			expect.objectContaining({ token: `${header}.payload.signature` })
+		);
 	});
 });
