@@ -170,21 +170,23 @@ describe('overlapping changes to one grant (Postgres)', { skip }, () => {
 		const versions = new TypeOrmStatusListVersions(db.studio.Connection.instance.dbConnection);
 		const { agentId } = await setup.newAgent();
 		await setup.services[0].grantAuthority(customer, agentId, { grantType: 'acts-for' });
-		const [list] = await db.query<{ issuerId: string; registryName: string }>(
+		const [{ issuerId, registryName }] = await db.query<{ issuerId: string; registryName: string }>(
 			`SELECT "issuerId", "registryName" FROM "statusRegistry" ORDER BY "createdAt" DESC LIMIT 1`
 		);
-		assert.equal(await versions.last(list.issuerId, list.registryName), undefined);
+		const list = [issuerId, registryName, 'TokenStatusList'] as const;
+		assert.equal(await versions.last(...list), undefined);
 		await db.query(`UPDATE "statusRegistry" SET "metadata" = '{"kept": true}' WHERE "registryName" = $1`, [
-			list.registryName,
+			registryName,
 		]);
 		for (const resourceId of ['a', 'b']) {
 			const written = { resourceId, version: new Date().toISOString() };
-			await versions.record(list.issuerId, list.registryName, written);
-			assert.deepEqual(await versions.last(list.issuerId, list.registryName), written);
+			await versions.record(...list, written);
+			assert.deepEqual(await versions.last(...list), written);
 		}
+		assert.equal(await versions.last(issuerId, registryName, 'StatusList2021Revocation'), undefined);
 		const [row] = await db.query<{ metadata: { kept: boolean } }>(
 			`SELECT "metadata" FROM "statusRegistry" WHERE "registryName" = $1`,
-			[list.registryName]
+			[registryName]
 		);
 		assert.equal(row.metadata.kept, true);
 	});

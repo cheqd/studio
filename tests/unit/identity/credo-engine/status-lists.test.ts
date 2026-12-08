@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from '@jest/globals';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, type JsonWebKey } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import {
@@ -9,7 +9,10 @@ import {
 	decodeBitstring,
 } from '@credo-ts/cheqd';
 import { CredoEngine } from '../../../../src/services/identity/engine/credo/credo-engine.js';
-import { EncryptedStatusListNotSupportedError } from '../../../../src/services/identity/engine/credo/status-lists.js';
+import {
+	EncryptedStatusListNotSupportedError,
+	type StatusListVersion,
+} from '../../../../src/services/identity/engine/credo/status-lists.js';
 import type { CredoTenantSession, DidKeyLink } from '../../../../src/services/identity/engine/credo/ports.js';
 import { publicKeyHexFromJwk } from '../../../../src/services/identity/engine/credo/key-material.js';
 import type { LedgerResourceRead } from '../../../../src/services/identity/engine/credo/status-list-types.js';
@@ -536,6 +539,103 @@ describe('status list updates', () => {
 	});
 });
 
+describe.each([
+	['StatusList2021', 'StatusList2021Revocation', (set: number[]) => sl2021Content(set)],
+	[
+		'BitstringStatusList',
+		'BitstringStatusListCredential',
+		(set: number[]) => bitstringContent(set.map((index): [number, number] => [index, 1])),
+	],
+])('%s updates when the node that answers is behind the last write', (listType, resourceType, content) => {
+	const block = (n: number) => new Date(Date.UTC(2026, 11, 1) + n * 6000);
+	const size = listType === 'StatusList2021' ? 1 : 2;
+	let h: Harness;
+	let engine: CredoEngine;
+	let versions: Map<string, StatusListVersion>;
+	let ledger: LedgerResourceRead[];
+	/** How many versions the node that answers is behind, for each read in turn; then it is up to date. */
+	let lag: number[];
+	let recordFails: boolean;
+
+	beforeEach(() => {
+		h = harness();
+		versions = new Map();
+		const first = { ...metaOf(DID, 'first', 'list', resourceType), created: block(0) };
+		ledger = [{ resource: content([]), resourceMetadata: first }];
+		lag = [];
+		recordFails = false;
+		h.runtime.readResource = async (url) => {
+			const byId = ledger.find((read) => url.endsWith(`/resources/${read.resourceMetadata?.id}`));
+			if (url.includes('/resources/')) return byId ?? { error: 'notFound' };
+			return ledger.at(-1 - (lag.shift() ?? 0)) as LedgerResourceRead;
+		};
+		h.runtime.put = (did, name, type, resource, id = 'x') => {
+			// A version the customer wrote could be called anything; Studio's are times by its own clock
+			const meta = { ...metaOf(did, id, name, type, 'v'), created: block(ledger.length) };
+			ledger.push({ resource, resourceMetadata: meta });
+			return id;
+		};
+		engine = new CredoEngine({
+			store: h.store,
+			runtime: h.runtime,
+			withPayerLock: async (_address, work) => work(),
+			resolverUrl: URL_BASE,
+			statusListVersions: {
+				last: async (_did, name, type) => versions.get(`${name}|${type}`),
+				record: async (_did, name, type, written) => {
+					if (recordFails) throw new Error('database gone');
+					versions.set(`${name}|${type}`, written);
+				},
+			},
+			statusListSleep: async () => undefined,
+		});
+	});
+	const revoke = (index: number) =>
+		engine.updateUnencryptedStatusList(
+			DID,
+			listType,
+			{ statusListName: 'list', statusAction: 1, indices: [index] },
+			alice
+		);
+	const revoked = () => {
+		const stored = ledger.at(-1)!.resource as any;
+		const list = stored.StatusList2021 ?? stored.bitstringStatusListCredential.credentialSubject;
+		const bits = decodeBitstring(list.encodedList);
+		return [5, 6, 7].filter((index) => getBitstringStatus(bits, index, size) === 1);
+	};
+
+	it('keeps the earlier revocation', async () => {
+		await revoke(5);
+		lag = [1, 1];
+		await revoke(6);
+		lag = [2, 1];
+		await revoke(7);
+		expect(revoked()).toEqual([5, 6, 7]);
+	});
+
+	it('writes nothing and answers unavailable if the node does not catch up', async () => {
+		await revoke(5);
+		lag = Array(50).fill(1);
+		await expect(revoke(6)).rejects.toMatchObject({ code: 'LedgerUnavailable' });
+		expect(ledger).toHaveLength(2);
+	});
+
+	it('builds on a version written elsewhere since', async () => {
+		await revoke(5);
+		h.runtime.put(DID, 'list', resourceType, content([5, 7]));
+		await revoke(6);
+		expect(revoked()).toEqual([5, 6, 7]);
+	});
+
+	it('reports a revocation that is on the ledger even if its version could not be noted', async () => {
+		const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+		recordFails = true;
+		expect(await revoke(5)).toMatchObject({ published: true });
+		expect(error).toHaveBeenCalled();
+		error.mockRestore();
+	});
+});
+
 describe('status checks and search', () => {
 	let h: Harness;
 	beforeEach(() => {
@@ -976,7 +1076,7 @@ describe('Token Status List', () => {
 				resolverUrl: URL_BASE,
 				statusListVersions: {
 					last: async () => recorded,
-					record: async (_did, _name, written) => void recordedVersions.push(written),
+					record: async (_did, _name, _type, written) => void recordedVersions.push(written),
 				},
 				statusListSleep: async () => void pauses++,
 			});

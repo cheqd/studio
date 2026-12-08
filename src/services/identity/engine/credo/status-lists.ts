@@ -100,7 +100,7 @@ export class EncryptedStatusListNotSupportedError extends NotImplementedByEngine
 	}
 }
 
-/** A published version of a Token Status List. `version` is the time Studio wrote it, by the clock of that instance. */
+/** A published version of a status list. `version` is the time Studio wrote it, by the clock of that instance. */
 export interface StatusListVersion {
 	resourceId: string;
 	version: string;
@@ -115,10 +115,10 @@ interface ReadVersion {
 	created?: LedgerResourceMetadata['created'];
 }
 
-/** The last version of each Token Status List that Studio wrote, kept in the database. */
+/** The last version of each status list that Studio wrote, kept in the database. `type` is the list's resource type. */
 export interface StatusListVersions {
-	last(did: string, name: string): Promise<StatusListVersion | undefined>;
-	record(did: string, name: string, written: StatusListVersion): Promise<void>;
+	last(did: string, name: string, type: string): Promise<StatusListVersion | undefined>;
+	record(did: string, name: string, type: string, written: StatusListVersion): Promise<void>;
 }
 
 /** Owner of status lists by registry row: counts, never the shape of a result. */
@@ -283,6 +283,17 @@ export class CredoStatusLists {
 
 	private async readLatest(did: string, name: string, resourceType: string) {
 		return this.readByUrl(did, `${did}?resourceName=${encodeURIComponent(name)}&resourceType=${resourceType}`);
+	}
+
+	/** `readLatest` for building the next version on (see `readUpToDate`). */
+	private async readLatestWritten(did: string, name: string, resourceType: string) {
+		return this.readUpToDate(
+			did,
+			name,
+			resourceType,
+			() => this.readLatest(did, name, resourceType),
+			(read) => (read.found ? { ...read.meta, resourceId: read.meta.id } : null)
+		);
 	}
 
 	private async readByUrl(did: string, didUrl: string) {
@@ -523,7 +534,10 @@ export class CredoStatusLists {
 		return signed;
 	}
 
-	/** Publishes one version under the payer lock and returns the resolver-shaped metadata of what was written. */
+	/**
+	 * Publishes one version under the payer lock and returns the resolver-shaped metadata of what was written. An update
+	 * gives the version it was built on, and already holds the lock.
+	 */
 	private async write(
 		customerId: string,
 		did: string,
@@ -531,9 +545,10 @@ export class CredoStatusLists {
 		resource: Pick<EngineResourcePayload, 'name' | 'version' | 'alsoKnownAs'>,
 		resourceType: string,
 		content: unknown,
-		alreadyLocked = false
+		builtOn?: LedgerResourceMetadata
 	): Promise<JsonObject> {
 		const id = randomUUID();
+		const version = (resource.version as string | undefined) ?? this.now().toISOString();
 		const tenantId = await this.deps.ensureTenant(customerId);
 		const publish = () =>
 			this.deps.runtime.withTenant(tenantId, (session) =>
@@ -541,16 +556,23 @@ export class CredoStatusLists {
 					id,
 					name: resource.name as string,
 					resourceType,
-					version: (resource.version as string | undefined) ?? this.now().toISOString(),
+					version,
 					alsoKnownAs: resource.alsoKnownAs as { uri: string; description: string }[] | undefined,
 					data: utf8(content),
 				})
 			);
-		const result = alreadyLocked
+		const result = builtOn
 			? await publish()
 			: await this.deps.withPayerLock(await this.payerFor(customerId, network), publish, { customerId, network });
 		if (result.state !== 'finished') {
 			throw new Error(`Failed to publish the status list on ${did}: ${result.reason ?? result.state}`);
+		}
+		if (builtOn) {
+			// The status change is on the ledger, so a failure to note its version does not fail it
+			const written = { resourceId: id, version, builtOn: ledgerDate(builtOn.created).getTime() };
+			await this.deps.versions
+				?.record(did, resource.name as string, resourceType, written)
+				.catch((error) => console.error(`Could not note the last version of '${resource.name}':`, error));
 		}
 		const back = await this.readByUrl(did, `${did}/resources/${id}`).catch(() => undefined);
 		if (back?.found) return back.metadata;
@@ -558,7 +580,7 @@ export class CredoStatusLists {
 			id,
 			collectionId: did.split(':')[3],
 			name: resource.name as string,
-			version: (resource.version as string | undefined) ?? this.now().toISOString(),
+			version,
 			resourceType,
 			mediaType: 'application/json',
 			created: this.now(),
@@ -649,7 +671,7 @@ export class CredoStatusLists {
 		const key = { revoke: 'revoked', suspend: 'suspended', reinstate: 'unsuspended' }[action];
 
 		const run = async (): Promise<Loose> => {
-			const found = await this.readLatest(did, name, resourceType);
+			const found = await this.readLatestWritten(did, name, resourceType);
 			if (!found.found) return { [key]: [], error: new Error(`status list '${name}' not found`) };
 			const list = this.parse(found.resource, 'updateUnencryptedStatusList');
 			if (list.format !== 'StatusList2021') {
@@ -680,7 +702,7 @@ export class CredoStatusLists {
 					{ name },
 					resourceType,
 					content,
-					true
+					found.meta
 				);
 				result.published = true;
 			}
@@ -711,7 +733,7 @@ export class CredoStatusLists {
 				statusMessages: updates.map(() => message),
 				error: error ?? new Error(message),
 			});
-			const found = await this.readLatest(did, name, BITSTRING_TYPE);
+			const found = await this.readLatestWritten(did, name, BITSTRING_TYPE);
 			if (!found.found) return failed('update failed', new Error(`status list '${name}' not found`));
 			const list = this.parse(found.resource, 'updateUnencryptedStatusList');
 			if (list.format !== 'BitstringStatusList') return failed('update failed');
@@ -783,7 +805,7 @@ export class CredoStatusLists {
 					{ name },
 					BITSTRING_TYPE,
 					content,
-					true
+					found.meta
 				);
 				summary.published = true;
 			}
@@ -1178,7 +1200,13 @@ export class CredoStatusLists {
 			payer,
 			async () => {
 				const state = await this.signingState(customerId, did, settled);
-				const current = await this.readUpToDate(did, name, read);
+				const current = await this.readUpToDate(
+					did,
+					name,
+					tokenStatusListResourceType,
+					() => read(did, name),
+					(list) => list
+				);
 				if (!current || current.format !== 'jwt')
 					throw new Error(`Token Status List '${name}' of ${did} not found`);
 				const token = current.statusList as string;
@@ -1221,7 +1249,7 @@ export class CredoStatusLists {
 						throw new Error(`Failed to publish the Token Status List: ${result.reason ?? result.state}`);
 				});
 				// Before the lock is released, so the next writer knows which version it must build on
-				await this.deps.versions?.record(did, name, written);
+				await this.deps.versions?.record(did, name, tokenStatusListResourceType, written);
 				return true;
 			},
 			{ customerId, network }
@@ -1233,11 +1261,18 @@ export class CredoStatusLists {
 	 * the last write went to, and a version built on an old copy would drop the statuses set since. So a copy older than
 	 * the last version Studio wrote is read again, and the write is refused if the node does not catch up.
 	 */
-	private async readUpToDate(did: string, name: string, read: NonNullable<CredoRuntime['readTokenStatusList']>) {
-		const last = await this.deps.versions?.last(did, name);
+	private async readUpToDate<T>(
+		did: string,
+		name: string,
+		type: string,
+		read: () => Promise<T>,
+		versionOf: (read: T) => ReadVersion | null
+	): Promise<T> {
+		const last = await this.deps.versions?.last(did, name, type);
 		for (let attempt = 1; ; attempt++) {
-			const current = await read(did, name);
-			if (!last || (current && includesLastWrite(current, last))) return current;
+			const current = await read();
+			const version = versionOf(current);
+			if (!last || (version && includesLastWrite(version, last))) return current;
 			if (attempt === STALE_READ_ATTEMPTS) {
 				throw new LedgerUnavailableError(
 					`The ledger node has not yet caught up with the last update of status list '${name}'. Nothing was changed`

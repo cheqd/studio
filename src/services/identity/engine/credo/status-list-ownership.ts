@@ -29,20 +29,20 @@ export class TypeOrmStatusListOwnership implements StatusListOwnership {
 export class TypeOrmStatusListVersions implements StatusListVersions {
 	constructor(private readonly dataSource: DataSource) {}
 
-	async last(did: string, name: string): Promise<StatusListVersion | undefined> {
+	async last(did: string, name: string, type: string): Promise<StatusListVersion | undefined> {
 		const rows: { lastWritten: StatusListVersion | null }[] = await this.dataSource.query(
 			`SELECT "metadata"->'lastWritten' AS "lastWritten" FROM "statusRegistry"
-			 WHERE "issuerId" = $1 AND "registryName" = $2 AND "registryType" = 'TokenStatusList'`,
-			[did, name]
+			 WHERE "issuerId" = $1 AND "registryName" = $2 AND "registryType" = $3`,
+			[did, name, type]
 		);
 		return rows[0]?.lastWritten ?? undefined;
 	}
 
-	async record(did: string, name: string, written: StatusListVersion): Promise<void> {
+	async record(did: string, name: string, type: string, written: StatusListVersion): Promise<void> {
 		await this.dataSource.query(
-			`UPDATE "statusRegistry" SET "metadata" = (COALESCE("metadata"::jsonb, '{}') || $3::jsonb)::json
-			 WHERE "issuerId" = $1 AND "registryName" = $2 AND "registryType" = 'TokenStatusList'`,
-			[did, name, JSON.stringify({ lastWritten: written })]
+			`UPDATE "statusRegistry" SET "metadata" = (COALESCE("metadata"::jsonb, '{}') || $4::jsonb)::json
+			 WHERE "issuerId" = $1 AND "registryName" = $2 AND "registryType" = $3`,
+			[did, name, type, JSON.stringify({ lastWritten: written })]
 		);
 	}
 }

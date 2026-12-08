@@ -162,5 +162,9 @@ describe('agent key rotation through the Credo engine (ledger in memory)', { ski
 		assert.deepEqual([kid(), await engine.getTokenStatus(uri, 0)], ['#key-3', { status: 0, verified: true }]);
 		await agents.revokePaymentAddress(alice, agentId, binding.id);
 		assert.deepEqual([kid(), await engine.getTokenStatus(uri, 0)], ['#key-3', { status: 1, verified: true }]);
+		const [{ last }] = await db.query<{ last: { resourceId: string; builtOn: number } }>(
+			`SELECT "metadata"->'lastWritten' AS "last" FROM "statusRegistry"`
+		);
+		assert.deepEqual([last.resourceId, last.builtOn], [resources.at(-1)?.id, resources.at(-2)?.created.getTime()]);
 	});
 });
