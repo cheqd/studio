@@ -16,6 +16,7 @@ import { IdentityServiceStrategySetup } from '../../services/identity/index.js';
 import { statusListArtifactFromCredential } from '../../services/identity/engine/artifact-refs.js';
 import { CheqdW3CVerifiableCredential } from '../../services/w3c-credential.js';
 import { isCredentialIssuerDidDeactivated } from '../../services/helpers.js';
+import { credentialContentError } from '../../helpers/signed-content.js';
 import type {
 	IssueCredentialRequestBody,
 	IssueCredentialResponseBody,
@@ -353,6 +354,14 @@ export class CredentialController {
 		const { verifyStatus, allowDeactivatedDid, fetchRemoteContexts } =
 			request.query as VerifyCredentialRequestQuery;
 
+		const mismatch = credentialContentError(credential);
+		if (mismatch) {
+			return response.status(StatusCodes.BAD_REQUEST).json({
+				verified: false,
+				error: `verify: ${JSON.stringify(mismatch)}`,
+			} satisfies UnsuccesfulVerifyCredentialResponseBody);
+		}
+
 		// Create credential object
 		const cheqdCredential = new CheqdW3CVerifiableCredential(credential);
 
@@ -506,6 +515,9 @@ export class CredentialController {
 		const { publish, listType } = request.query as UpdateCredentialRequestQuery;
 		// Get symmetric key
 		const { credential, symmetricKey } = request.body as UpdateCredentialRequestBody;
+		// The issuer and the status entry are read from the credential below
+		const mismatch = credentialContentError(credential);
+		if (mismatch) return response.status(StatusCodes.BAD_REQUEST).json({ error: mismatch.message });
 		// Get strategy e.g. postgres or local
 		const identityServiceStrategySetup = new IdentityServiceStrategySetup(response.locals.customer.customerId);
 
@@ -668,6 +680,9 @@ export class CredentialController {
 		const { publish, listType } = request.query as UpdateCredentialRequestQuery;
 		// Get symmetric key
 		const { credential, symmetricKey } = request.body as UpdateCredentialRequestBody;
+		// The issuer and the status entry are read from the credential below
+		const mismatch = credentialContentError(credential);
+		if (mismatch) return response.status(StatusCodes.BAD_REQUEST).json({ error: mismatch.message });
 
 		// Get strategy e.g. postgres or local
 		const identityServiceStrategySetup = new IdentityServiceStrategySetup(response.locals.customer.customerId);
@@ -831,6 +846,9 @@ export class CredentialController {
 		const { publish, listType } = request.query as UpdateCredentialRequestQuery;
 		// Get symmetric key
 		const { credential, symmetricKey } = request.body as UpdateCredentialRequestBody;
+		// The issuer and the status entry are read from the credential below
+		const mismatch = credentialContentError(credential);
+		if (mismatch) return response.status(StatusCodes.BAD_REQUEST).json({ error: mismatch.message });
 		// Get strategy e.g. postgres or local
 		const identityServiceStrategySetup = new IdentityServiceStrategySetup(response.locals.customer.customerId);
 

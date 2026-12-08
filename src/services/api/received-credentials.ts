@@ -263,7 +263,7 @@ export class ReceivedCredentials {
 			).verifyCredential(credential, verificationOptions, customer);
 
 			if (!verification.verified) {
-				throw new Error(`Invalid credential: ${verification.error}`);
+				throw new Error(`Invalid credential: ${verification.error?.message ?? verification.error}`);
 			}
 
 			// Parse credential to get subject
@@ -484,7 +484,7 @@ export class ReceivedCredentials {
 			).verifyCredential(credential, verificationOptions, customer);
 
 			if (!verification.verified) {
-				throw new Error(`Invalid credential: ${verification.error}`);
+				throw new Error(`Invalid credential: ${verification.error?.message ?? verification.error}`);
 			}
 
 			// Parse the credential to get details

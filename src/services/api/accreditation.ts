@@ -16,6 +16,7 @@ import { engineRouter } from '../identity/engine/db-lookups.js';
 import type { EngineAccreditationVerifyRequest } from '../identity/engine/types.js';
 import type { IVerifyResult, VerificationPolicies, VerifiableCredential } from '@veramo/core';
 import { CheqdW3CVerifiableCredential } from '../w3c-credential.js';
+import { credentialContentError } from '../../helpers/signed-content.js';
 import { StatusCodes } from 'http-status-codes';
 import { v4 } from 'uuid';
 import { CredentialCategory, CredentialConnectors } from '../../types/credential.js';
@@ -244,6 +245,8 @@ export class AccreditationService {
 			}
 
 			const accreditation: CheqdW3CVerifiableCredential = resource;
+			const mismatch = credentialContentError(accreditation);
+			if (mismatch) return { success: false, status: StatusCodes.BAD_REQUEST, error: mismatch.message };
 
 			const engine = await identityServiceStrategySetup.routed(
 				'status-list',
@@ -312,6 +315,8 @@ export class AccreditationService {
 			}
 
 			const accreditation: CheqdW3CVerifiableCredential = resource;
+			const mismatch = credentialContentError(accreditation);
+			if (mismatch) return { success: false, status: StatusCodes.BAD_REQUEST, error: mismatch.message };
 
 			const engine = await identityServiceStrategySetup.routed(
 				'status-list',
@@ -380,6 +385,8 @@ export class AccreditationService {
 			}
 
 			const accreditation: CheqdW3CVerifiableCredential = resource;
+			const mismatch = credentialContentError(accreditation);
+			if (mismatch) return { success: false, status: StatusCodes.BAD_REQUEST, error: mismatch.message };
 
 			const engine = await identityServiceStrategySetup.routed(
 				'status-list',

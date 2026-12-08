@@ -111,6 +111,13 @@ import type {
 import type { TPublicKeyEd25519 } from '@cheqd/did-provider-cheqd';
 import { SupportedKeyTypes } from '@veramo/utils';
 import { CheqdW3CVerifiableCredential } from '../../../w3c-credential.js';
+import {
+	credentialContentError,
+	presentationContentError,
+	presentedCredentials,
+	type SignedContentError,
+} from '../../../../helpers/signed-content.js';
+import { oncePerRequest, resolveOnce } from './resolve-once.js';
 import { CheqdNetwork, type DidFeeOptions } from '@cheqd/sdk';
 import { countDidVersions, deactivationGasLimit } from '../../engine/deactivation-gas.js';
 
@@ -189,7 +196,7 @@ export class Veramo {
 
 			plugins.push(
 				new DIDResolverPlugin({
-					resolver: new Resolver(resolvers),
+					resolver: new Resolver(resolvers, { cache: resolveOnce }),
 				})
 			);
 		}
@@ -450,6 +457,8 @@ export class Veramo {
 		credential: string | VerifiableCredential,
 		verificationOptions: VerificationOptions = {}
 	): Promise<IVerifyResult> {
+		const mismatch = credentialContentError(credential);
+		if (mismatch) return { verified: false, error: mismatch };
 		let result: IVerifyResult = null as unknown as IVerifyResult;
 		if (verificationOptions.verifyStatus) {
 			const cred =
@@ -527,10 +536,68 @@ export class Veramo {
 		return result;
 	}
 
+	/**
+	 * Verifies a presentation and each credential in it: the holder's signature first (with the status of the
+	 * credentials, on request), then the signature, issuer key and dates of every credential.
+	 */
 	async verifyPresentation(
 		agent: VeramoAgent,
 		presentation: VerifiablePresentation | string,
 		verificationOptions: VerificationOptions = {}
+	): Promise<IVerifyResult> {
+		const mismatch = presentationContentError(presentation);
+		if (mismatch) return { verified: false, error: mismatch };
+		return oncePerRequest(async () => {
+			const credentials = presentedCredentials(presentation);
+			const result = await this.verifyHolder(agent, presentation, verificationOptions);
+			if (!result.verified) return result;
+			const error = await this.presentedCredentialError(agent, credentials, verificationOptions.policies);
+			return error ? { verified: false, error } : result;
+		});
+	}
+
+	/** Why one of the credentials of a presentation does not verify, or null. Stops at the first that does not. */
+	private async presentedCredentialError(
+		agent: VeramoAgent,
+		credentials: (string | object)[],
+		policies: VerificationOptions['policies']
+	): Promise<SignedContentError | null> {
+		for (const credential of credentials) {
+			let reason: string | undefined;
+			try {
+				const { verified, error } = await agent.verifyCredential({
+					credential: credential as W3CVerifiableCredential,
+					// Without them a JSON-LD credential verifies only if all its contexts are bundled
+					fetchRemoteContexts: true,
+					policies: {
+						...policies,
+						...(typeof credential === 'string'
+							? {}
+							: { now: jsonLdVerificationTime(credential, policies) }),
+						// The audience is the presentation's, and the status is checked with the presentation
+						aud: false,
+						audience: false,
+						credentialStatus: false,
+					},
+				});
+				if (verified === true) continue;
+				reason = error?.message;
+			} catch (error) {
+				reason = (error as Error)?.message;
+			}
+			return {
+				message: `A credential in the presentation does not verify: ${reason || 'invalid credential'}`,
+				errorCode: 'invalid_credential',
+			};
+		}
+		return null;
+	}
+
+	/** The presentation's own signature, challenge, domain and dates, and the status of its credentials on request. */
+	private async verifyHolder(
+		agent: VeramoAgent,
+		presentation: VerifiablePresentation | string,
+		verificationOptions: VerificationOptions
 	): Promise<IVerifyResult> {
 		let result: IVerifyResult;
 		// Decode presentation if it is a string
@@ -1321,6 +1388,20 @@ export class Veramo {
 			throw new Error(`Failed to retrieve credential from dataStore: ${error}`);
 		}
 	}
+}
+
+/**
+ * The time, in seconds, at which to check the dates of a JSON-LD credential. Its library always checks both dates, so
+ * a date that the caller's policies leave out is met by moving the time to it.
+ */
+export function jsonLdVerificationTime(credential: object, policies: VerificationOptions['policies']): number {
+	const { issuanceDate, expirationDate } = credential as { issuanceDate?: string; expirationDate?: string };
+	const issued = Math.ceil(Date.parse(issuanceDate ?? '') / 1000);
+	const expires = Math.floor(Date.parse(expirationDate ?? '') / 1000);
+	let now = typeof policies?.now === 'number' ? policies.now : Date.now() / 1000;
+	if (policies?.expirationDate === false && expires < now) now = expires;
+	if (policies?.issuanceDate === false && issued > now) now = issued;
+	return now;
 }
 
 /** A credential as the W3C object Studio works with: a compact JWT is read into one. */

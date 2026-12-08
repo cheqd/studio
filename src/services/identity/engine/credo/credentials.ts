@@ -17,6 +17,7 @@ import type {
 	JsonObject,
 	JsonValue,
 } from '../types.js';
+import { credentialContentError, presentationContentError } from '../../../../helpers/signed-content.js';
 import type { CredoVerification, LegacyStatusOutcome } from './credential-ports.js';
 import { CredoNotSupportedError, CredoOwnershipError, NotImplementedByEngineError } from './errors.js';
 import {
@@ -257,6 +258,8 @@ export class CredoCredentials {
 		customer: CustomerEntity
 	): Promise<EngineVerificationResult> {
 		const customerId = requireCustomerId(customer);
+		const mismatch = credentialContentError(credential);
+		if (mismatch) return this.finish({ verified: false, error: mismatch }, [], false);
 		const jwt = compactJwtOf(credential);
 		if (!jwt && !isObject(credential)) throw new Error('The credential is neither a JWT nor a JSON-LD document');
 		const input = jwt ?? (credential as JsonObject);
@@ -290,6 +293,8 @@ export class CredoCredentials {
 		customer: CustomerEntity
 	): Promise<EngineVerificationResult> {
 		const customerId = requireCustomerId(customer);
+		const mismatch = presentationContentError(presentation);
+		if (mismatch) return this.finish({ verified: false, error: mismatch }, [], false);
 		const jwt = compactJwtOf(presentation);
 		if (!jwt && !isObject(presentation)) {
 			throw new Error('The presentation is neither a JWT nor a JSON-LD document');
