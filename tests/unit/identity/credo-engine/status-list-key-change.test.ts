@@ -1,155 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { createPrivateKey, randomUUID, sign } from 'node:crypto';
-import {
-	DidDocument,
-	DidRepository,
-	DidsApi,
-	JsonTransformer,
-	JwsService,
-	Kms,
-	TokenStatusListService,
-} from '@credo-ts/core';
+import { randomUUID } from 'node:crypto';
 import { CredentialPlugin } from '@veramo/credential-w3c';
 import { Cheqd } from '@cheqd/did-provider-cheqd';
 import { AgentService } from '../../../../src/services/agent/agent-service.js';
 import { documentWithNewKey } from '../../../../src/services/agent/agent-keys.js';
 import { CredoEngine } from '../../../../src/services/identity/engine/credo/credo-engine.js';
-import { createStatusListSession } from '../../../../src/services/identity/engine/credo/status-lists-session.js';
-import type { CredoTenantSession, DidKeyLink } from '../../../../src/services/identity/engine/credo/ports.js';
-import type { EngineDidDocument } from '../../../../src/services/identity/engine/types.js';
 import { FakeStore as FakeAgentStore, World } from '../../agent/fakes.js';
-import { customer, FakeRuntime, FakeStore } from './fakes.js';
+import { customer, FakeStore } from './fakes.js';
+import { LedgerRuntime } from './ledger-runtime.js';
 
 /**
  * Status lists of a DID whose keys change. The lists are made by Credo's own Token Status List, JWS and DID record code
  * behind Studio's session, published to a ledger in memory, and read back by a verifier that resolves the DID document.
  */
 const alice = customer('alice');
-const clone = <T>(value: T): T => structuredClone(value);
-
-class LedgerRuntime extends FakeRuntime {
-	documents = new Map<string, EngineDidDocument>();
-	records = new Map<string, { didDocument: EngineDidDocument; keys: DidKeyLink[] }>();
-	/** Every version of every resource, oldest first. */
-	published: { did: string; id: string; name: string; type: string; text: string }[] = [];
-	/** Documents that the next reads of the ledger answer with, as a node that is behind would. */
-	behind: EngineDidDocument[] = [];
-	/** Set to make publishing fail. */
-	failPublish: string | undefined;
-
-	private kms = {
-		getPublicKey: async ({ keyId }: { keyId: string }) => {
-			const { d: _private, ...jwk } = this.privateJwk(keyId);
-			return { ...jwk, kid: keyId };
-		},
-		sign: async ({ keyId, data }: { keyId: string; data: Uint8Array }) => {
-			const jwk = this.privateJwk(keyId);
-			const key = createPrivateKey({ key: jwk as never, format: 'jwk' });
-			const signature =
-				jwk.crv === 'P-256' ? sign('sha256', data, { key, dsaEncoding: 'ieee-p1363' }) : sign(null, data, key);
-			return { signature: new Uint8Array(signature) };
-		},
-	};
-
-	private privateJwk(keyId: string) {
-		const found = this.imported.find((key) => key.keyId === keyId);
-		if (!found) throw new Error(`key ${keyId} is not in the key store`);
-		return found.privateJwk;
-	}
-
-	private tenantAgent() {
-		const record = async (did: string) => {
-			const found = this.records.get(did);
-			return found && { ...found, did, didDocument: JsonTransformer.fromJSON(found.didDocument, DidDocument) };
-		};
-		const repository = {
-			findCreatedDid: (_context: unknown, did: string) => record(did),
-			getCreatedDids: async (_context: unknown, { did }: { did: string }) => [await record(did)].filter(Boolean),
-		};
-		const context = {} as { dependencyManager: unknown };
-		const services = new Map<unknown, unknown>([
-			[DidRepository, repository],
-			[
-				DidsApi,
-				new DidsApi({} as never, {} as never, repository as never, context as never, {} as never, {} as never),
-			],
-			[Kms.KeyManagementApi, this.kms],
-			[JwsService, new JwsService()],
-		]);
-		context.dependencyManager = { resolve: (token: unknown) => services.get(token) };
-		const lists = new TokenStatusListService();
-		return {
-			context,
-			dependencyManager: context.dependencyManager,
-			modules: {},
-			tokenStatusList: {
-				createTokenStatusList: (options: never) => lists.createTokenStatusList(context as never, options),
-				updateTokenStatusList: (options: never) => lists.updateTokenStatusList(context as never, options),
-			},
-		};
-	}
-
-	async withTenant<T>(tenantId: string, work: (session: CredoTenantSession) => Promise<T>) {
-		const write = (input: { didDocument: EngineDidDocument; keys: DidKeyLink[] }) => {
-			const did = input.didDocument.id;
-			const keys = new Map(
-				[...(this.records.get(did)?.keys ?? []), ...input.keys].map((k) => [k.didDocumentRelativeKeyId, k])
-			);
-			this.documents.set(did, clone(input.didDocument));
-			this.records.set(did, { didDocument: clone(input.didDocument), keys: [...keys.values()] });
-		};
-		return super.withTenant(tenantId, (session) =>
-			work({
-				...session,
-				createDid: async (input) => {
-					write(input);
-					return session.createDid(input);
-				},
-				updateDid: async (input) => {
-					write(input);
-					return session.updateDid(input);
-				},
-				createResource: async (did, resource) => {
-					if (this.failPublish) return { state: 'failed', reason: this.failPublish };
-					const text = new TextDecoder().decode(resource.data as Uint8Array);
-					this.published.push({
-						did,
-						id: resource.id,
-						name: resource.name,
-						type: resource.resourceType,
-						text,
-					});
-					return { state: 'finished' };
-				},
-				statusLists: createStatusListSession(this.tenantAgent() as never),
-			})
-		);
-	}
-
-	async resolveDid(did: string) {
-		const didDocument = clone(this.behind.shift() ?? this.documents.get(did) ?? null);
-		return { didDocument, didDocumentMetadata: {}, didResolutionMetadata: {} };
-	}
-	async readTokenStatusList(did: string, name: string) {
-		const found = this.published.filter((r) => r.did === did && r.name === name).at(-1);
-		return found
-			? {
-					format: 'jwt' as const,
-					statusList: found.text,
-					resourceId: found.id,
-					version: 'v',
-					created: new Date(0),
-				}
-			: null;
-	}
-	async readResource(url: string) {
-		const name = /resourceName=([^&]+)/.exec(url)?.[1];
-		const found = this.published.filter((r) => (name ? r.name === name : url.endsWith(r.id))).at(-1);
-		if (!found) return { error: 'notFound' };
-		const meta = { id: found.id, collectionId: 'c', name: found.name, version: 'v', mediaType: 'application/json' };
-		return { resource: JSON.parse(found.text), resourceMetadata: { ...meta, resourceType: found.type } };
-	}
-}
 
 let store: FakeStore;
 let runtime: LedgerRuntime;
@@ -184,7 +48,7 @@ beforeEach(() => {
 				];
 			},
 		},
-		statusListSleep: async () => void pauses++,
+		ledgerSleep: async () => void pauses++,
 	});
 	agents = new AgentService({ store: agentStore, engineFor: async () => engine, statusListSize: 64 });
 	jest.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -255,7 +119,7 @@ describe('Token Status Lists of a DID whose key changes', () => {
 
 	it.each(['a new key under the same id', 'the key removed'])('verify after a DID update: %s', async (change) => {
 		const { did, uri } = await agentWithList();
-		const document = clone(runtime.documents.get(did)!);
+		const document = runtime.document(did);
 		const [first, second] = document.verificationMethod as Record<string, unknown>[];
 		if (change === 'the key removed') {
 			Object.assign(document, {
@@ -279,7 +143,7 @@ describe('Token Status Lists of a DID whose key changes', () => {
 	it('are signed by a linked key when the DID lists another held key for assertion only', async () => {
 		const { did, uri } = await agentWithList();
 		const key = await engine.createKey('Secp256r1', alice);
-		const document = documentWithNewKey(clone(runtime.documents.get(did)!), {
+		const document = documentWithNewKey(runtime.document(did), {
 			fragment: 'extra',
 			type: 'P-256',
 			publicKeyHex: key.publicKeyHex,
@@ -298,7 +162,7 @@ describe('Token Status Lists of a DID whose key changes', () => {
 
 	it('are not signed with the old key when the node that answers still has the old document', async () => {
 		const { agent, did, uri } = await agentWithList();
-		const old = clone(runtime.documents.get(did)!);
+		const [old] = runtime.versions.get(did)!;
 		await rotate(agent.agentId, '#key-1');
 		runtime.behind = [old];
 		await engine.setTokenStatus(did, uri, [{ index: 4, status: 1 }], alice);
@@ -313,14 +177,14 @@ describe('Token Status Lists of a DID whose key changes', () => {
 
 	it('wait for the ledger to show the update before they are signed', async () => {
 		const { did, uri } = await agentWithList();
-		const old = clone(runtime.documents.get(did)!);
+		const [old] = runtime.versions.get(did)!;
 		const key = await engine.createKey('Secp256r1', alice);
 		const next = documentWithNewKey(
-			old,
+			runtime.document(did),
 			{ fragment: 'key-3', type: 'P-256', publicKeyHex: key.publicKeyHex },
 			`${did}#key-1`
 		);
-		runtime.behind = [old, old, old]; // the first is read by the update itself
+		runtime.behind = [old, old, old, old]; // the first two are read by the update itself
 		await engine.updateDid(next, alice);
 		expect(pauses).toBe(2);
 		expect(await engine.getTokenStatus(uri, 0)).toEqual({ status: 0, verified: true });
@@ -375,7 +239,7 @@ describe('a rotation whose lists cannot be signed', () => {
 
 	it('is finished for a DID update by the same update', async () => {
 		const { did, uri } = await agentWithList();
-		const document = clone(runtime.documents.get(did)!);
+		const document = runtime.document(did);
 		document.assertionMethod = document.authentication = [`${did}#key-2`];
 		runtime.failPublish = 'node unreachable';
 		await expect(engine.updateDid(document, alice)).rejects.toMatchObject({ code: 'status_lists_not_signed' });
@@ -404,7 +268,7 @@ describe('the proof of a Bitstring list whose key changes', () => {
 			{ statusPurpose: 'revocation' },
 			alice
 		);
-		const document = clone(runtime.documents.get(did)!);
+		const document = runtime.document(did);
 		document.verificationMethod = (document.verificationMethod as { id: string }[]).slice(0, 1); // key-2 signed it
 		document.authentication = document.assertionMethod = [`${did}#key-1`];
 		return { did, document };

@@ -60,8 +60,22 @@ export interface IdentityEngine {
 
 	// DIDs
 	createDid(network: string, didDocument: EngineDidDocument, customer: CustomerEntity): Promise<EngineIdentifier>;
+	/**
+	 * Replaces the whole document. The caller does not say which version it started from, so the Credo engine takes the one
+	 * that was current when the call came in, and throws `DidChangedError` if another has been written since.
+	 */
 	updateDid(
 		didDocument: EngineDidDocument,
+		customer: CustomerEntity,
+		publicKeyHexs?: string[]
+	): Promise<EngineIdentifier>;
+	/**
+	 * Updates part of a DID document. `change` gets a copy of the current document while no other write by Studio can
+	 * change it, and returns the new one, so nothing written before it is undone. If it throws, nothing is written.
+	 */
+	changeDid(
+		did: string,
+		change: (current: EngineDidDocument) => EngineDidDocument,
 		customer: CustomerEntity,
 		publicKeyHexs?: string[]
 	): Promise<EngineIdentifier>;

@@ -25,7 +25,13 @@ import type {
 import { AGENT_SETTABLE_STATUSES, CAPABILITY_NAMES, VCT, defaultCapabilities } from '../../types/agent.js';
 import type { IdentityEngine } from '../identity/engine/identity-engine.js';
 import type { EngineDidDocument } from '../identity/engine/types.js';
-import { buildAgentDidDocument, documentWithNewKey, nextKeyFragment } from './agent-keys.js';
+import {
+	buildAgentDidDocument,
+	documentWithNewKey,
+	keysFromDidDocument,
+	nextKeyFragment,
+	relationshipIds,
+} from './agent-keys.js';
 import { viewKeys } from './agent-key-view.js';
 import type { AgentKeyView, KeyHistory } from './agent-key-view.js';
 import { summariseGrant } from './grant-summary.js';
@@ -212,6 +218,16 @@ const statusEntryOf = (item: {
 	item.statusListUri && item.issuerDid && item.statusIndex !== null && item.statusIndex !== undefined
 		? { onLedger: { issuerDid: item.issuerDid, uri: item.statusListUri, index: item.statusIndex } }
 		: {};
+
+/** The keys a DID document lists for authentication or assertion. */
+const inForce = (document: EngineDidDocument) => {
+	const listed = [...relationshipIds(document, 'authentication'), ...relationshipIds(document, 'assertionMethod')];
+	return keysFromDidDocument(document).filter((key) => listed.includes(key.kid));
+};
+const keysChanged = () =>
+	conflict(
+		"The agent's keys were changed by another request, so nothing was changed by this one. Check them and try again"
+	);
 
 const requireCustomer = (customer: CustomerEntity | undefined): CustomerEntity => {
 	if (!customer?.customerId) throw unauthorised();
@@ -1027,13 +1043,19 @@ export class AgentService {
 				customer,
 				`agent-${agent.name}-${key.type === 'P-256' ? 'p256' : 'ed25519'}-rotated`
 			);
-			const fragment = nextKeyFragment(resolved.document);
-			const document = documentWithNewKey(
-				resolved.document,
-				{ fragment, type: key.type, publicKeyHex: created.publicKeyHex },
-				keyId
+			const { fragment, txHash, unfinished } = await this.writeNewKey(
+				engine,
+				customer,
+				agent.did,
+				created.kid,
+				(current) => {
+					// Checked again in the document that is replaced: the key may have been rotated since the check above
+					if (!inForce(current).some((candidate) => candidate.kid === keyId)) throw keysChanged();
+					const fragment = nextKeyFragment(current);
+					const added = { fragment, type: key.type, publicKeyHex: created.publicKeyHex };
+					return { fragment, document: documentWithNewKey(current, added, keyId) };
+				}
 			);
-			const { txHash, unfinished } = await this.writeNewKey(engine, customer, document, fragment, created.kid);
 			const newKeyId = `${agent.did}#${fragment}`;
 			await this.record(customer, agentId, 'key-rotated', ctx, { oldKeyId: keyId, newKeyId, keyType: key.type });
 			await this.audit(customer, ctx, 'agent.key.rotated', { agentId, oldKeyId: keyId, newKeyId });
@@ -1068,13 +1090,18 @@ export class AgentService {
 				throw conflict('The agent already has an Ed25519 key');
 			}
 			const created = await engine.createKey('Ed25519', customer, `agent-${agent.name}-ed25519-added`);
-			const fragment = nextKeyFragment(resolved.document);
-			const document = documentWithNewKey(resolved.document, {
-				fragment,
-				type: 'Ed25519',
-				publicKeyHex: created.publicKeyHex,
-			});
-			const { unfinished } = await this.writeNewKey(engine, customer, document, fragment, created.kid);
+			const { fragment, document, unfinished } = await this.writeNewKey(
+				engine,
+				customer,
+				agent.did,
+				created.kid,
+				(current) => {
+					if (inForce(current).some((candidate) => candidate.alg === 'EdDSA')) throw keysChanged();
+					const fragment = nextKeyFragment(current);
+					const added = { fragment, type: 'Ed25519' as const, publicKeyHex: created.publicKeyHex };
+					return { fragment, document: documentWithNewKey(current, added) };
+				}
+			);
 			const keyId = `${agent.did}#${fragment}`;
 			const addedAt = this.now();
 			await this.record(customer, agentId, 'key-added', ctx, { keyId, keyType: 'Ed25519' });
@@ -1313,22 +1340,36 @@ export class AgentService {
 	}
 
 	/**
-	 * Writes a DID document with a new key to the ledger. A write that fails throws, after the key is removed if it is
-	 * certainly unused. `unfinished` is set when the write landed but the DID's status lists do not all follow it yet.
+	 * Puts a new key in a DID document on the ledger. `change` adds it to the document as it is when it is written. A write
+	 * that fails throws, after the key is removed if it is certainly unused. `unfinished` is set when the write landed but the DID's status lists do not all follow it yet.
 	 */
 	private async writeNewKey(
 		engine: IdentityEngine,
 		customer: CustomerEntity,
-		document: EngineDidDocument,
-		fragment: string,
-		kid: string
-	): Promise<{ txHash: string | null; unfinished?: StatusListsNotSignedError }> {
+		did: string,
+		kid: string,
+		change: (current: EngineDidDocument) => { fragment: string; document: EngineDidDocument }
+	): Promise<{
+		fragment: string;
+		document: EngineDidDocument;
+		txHash: string | null;
+		unfinished?: StatusListsNotSignedError;
+	}> {
+		let changed: ReturnType<typeof change> | undefined;
+		const written = () => {
+			if (!changed) throw upstreamFailure(`The DID document of ${did} was not changed`);
+			return changed;
+		};
 		try {
-			const identifier = await engine.updateDid(document, customer);
-			return { txHash: typeof identifier?.txHash === 'string' ? identifier.txHash : null };
+			const identifier = await engine.changeDid(did, (current) => (changed = change(current)).document, customer);
+			return { ...written(), txHash: typeof identifier?.txHash === 'string' ? identifier.txHash : null };
 		} catch (error) {
-			if (error instanceof StatusListsNotSignedError) return { txHash: error.txHash ?? null, unfinished: error };
-			await this.discardNewKeyAfterFailedUpdate(engine, customer, document.id, fragment, kid, error);
+			if (error instanceof StatusListsNotSignedError) {
+				return { ...written(), txHash: error.txHash ?? null, unfinished: error };
+			}
+			if (changed) await this.discardNewKeyAfterFailedUpdate(engine, customer, did, changed.fragment, kid, error);
+			// Never got as far as a document with the key in it
+			else await this.discardKeys(engine, customer, [kid]);
 			throw error;
 		}
 	}

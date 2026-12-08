@@ -6,7 +6,11 @@ import {
 	getPublicJwkFromVerificationMethod,
 } from '@credo-ts/core';
 import type { EngineDidDocument } from '../types.js';
+import type { WrittenDidVersion } from './did-record.js';
 import type { StatusListSession } from './status-list-types.js';
+
+/** Where the tenant's record of a DID keeps its `WrittenDidVersion`. */
+export const WRITTEN_DID_VERSION = 'studio/writtenVersion';
 
 /** The pieces of a Credo tenant agent the status-list session uses. */
 interface TenantAgentLike {
@@ -71,7 +75,12 @@ export function createStatusListSession(tenantAgent: TenantAgentLike): StatusLis
 		async recordedDid(did) {
 			const record = await findRecord(did);
 			if (!record?.didDocument) return null;
-			return { didDocument: record.didDocument.toJSON() as EngineDidDocument, keys: record.keys ?? [] };
+			const written = record.metadata?.get(WRITTEN_DID_VERSION) as WrittenDidVersion | null | undefined;
+			return {
+				didDocument: record.didDocument.toJSON() as EngineDidDocument,
+				keys: record.keys ?? [],
+				...(written ? { written } : {}),
+			};
 		},
 
 		async signBitstringProof({ did, signerDidUrl, statusPurpose, ttl, issuanceDate, expirationDate }) {

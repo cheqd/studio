@@ -4,6 +4,7 @@
  */
 
 import type { EngineDidDocument } from '../types.js';
+import type { WrittenDidVersion } from './did-record.js';
 import type { DidKeyLink } from './ports.js';
 
 /** Resource metadata as the ledger reports it (the cheqd SDK's `Metadata`), before it is shaped like the resolver's. */
@@ -41,6 +42,8 @@ export type TokenStatusListAlg = 'ES256' | 'EdDSA';
 export interface RecordedDid {
 	didDocument: EngineDidDocument;
 	keys: DidKeyLink[];
+	/** Absent until Studio updates the DID. */
+	written?: WrittenDidVersion;
 }
 
 /** What the engine needs from a customer's Credo tenant beyond creating resources. Signing only; no ledger writes. */

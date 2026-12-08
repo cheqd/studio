@@ -445,6 +445,8 @@ export class DIDController {
 	 *           application/json:
 	 *             schema:
 	 *               $ref: '#/components/schemas/NotFoundError'
+	 *       409:
+	 *         description: "`did_changed`: the DID Document was changed by another request while this one was waiting, and nothing was written. Read the current DID Document and apply the change to it."
 	 *       413:
 	 *         description: The JSON body is over the size limit.
 	 *         content:
@@ -479,8 +481,6 @@ export class DIDController {
 		// handle request params
 		const { did, service, verificationMethod, authentication, publicKeyHexs } =
 			request.body as UpdateDidRequestBody;
-		// Get the didDocument from the request if it's placed there
-		let updatedDocument: DIDDocument;
 		const trackUpdate = (updated: string) =>
 			eventTracker.emit('track', {
 				category: OperationCategoryNameEnum.DID,
@@ -505,9 +505,13 @@ export class DIDController {
 		}
 
 		try {
+			let result: IIdentifier;
 			if (request.body.didDocument) {
 				// Just pass the didDocument from the user as is
-				updatedDocument = request.body.didDocument;
+				const updatedDocument: DIDDocument = request.body.didDocument;
+				result = (await (
+					await identityServiceStrategySetup.engine('did', { kind: 'did', id: updatedDocument.id })
+				).updateDid(updatedDocument, response.locals.customer, publicKeyHexs)) as unknown as IIdentifier;
 			} else if (did && (service || verificationMethod || authentication)) {
 				// Resolve DID, with its metadata, so a deactivated DID is seen
 				const resolvedResult = await identityServiceStrategySetup.agent.resolveDid(
@@ -520,30 +524,27 @@ export class DIDController {
 						error: `${did} is either Deactivated or Not found`,
 					} satisfies UnsuccessfulUpdateDidResponseBody);
 				}
-				// Fill up the DID Document with updated sections
-				const resolvedDocument = resolvedResult.didDocument;
-				if (service) {
-					resolvedDocument.service = Array.isArray(service) ? service : [service];
-				}
-				if (verificationMethod) {
-					resolvedDocument.verificationMethod = Array.isArray(verificationMethod)
-						? verificationMethod
-						: [verificationMethod];
-				}
-				if (authentication) {
-					resolvedDocument.authentication = Array.isArray(authentication) ? authentication : [authentication];
-				}
-
-				updatedDocument = resolvedDocument;
+				// The engine puts the updated sections in the document as it is when they are written, which can be later
+				// than the copy read here
+				const list = <T>(value: T | T[]) => (Array.isArray(value) ? value : [value]);
+				const sections = {
+					...(service ? { service: list(service) } : {}),
+					...(verificationMethod ? { verificationMethod: list(verificationMethod) } : {}),
+					...(authentication ? { authentication: list(authentication) } : {}),
+				};
+				result = (await (
+					await identityServiceStrategySetup.engine('did', { kind: 'did', id: did })
+				).changeDid(
+					did,
+					(current) => ({ ...current, ...sections }) as typeof current,
+					response.locals.customer,
+					publicKeyHexs
+				)) as unknown as IIdentifier;
 			} else {
 				return response.status(StatusCodes.BAD_REQUEST).json({
 					error: 'Provide a DID Document or atleast one field to update',
 				} satisfies UnsuccessfulUpdateDidResponseBody);
 			}
-
-			const result = (await (
-				await identityServiceStrategySetup.engine('did', { kind: 'did', id: updatedDocument.id })
-			).updateDid(updatedDocument, response.locals.customer, publicKeyHexs)) as unknown as IIdentifier;
 
 			// Track the operation
 			trackUpdate(result.did);

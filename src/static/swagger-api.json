@@ -9631,6 +9631,9 @@
               }
             }
           },
+          "409": {
+            "description": "`did_changed`: the DID Document was changed by another request while this one was waiting, and nothing was written. Read the current DID Document and apply the change to it."
+          },
           "413": {
             "description": "The JSON body is over the size limit.",
             "content": {

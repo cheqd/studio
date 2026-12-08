@@ -70,6 +70,24 @@ export class StatusListsNotSignedError extends Error {
 	}
 }
 
+/**
+ * The DID document changed on the ledger between the request and its turn to write, so writing it would undo that change.
+ * Raised before anything is written (`nothingWritten`).
+ */
+export class DidChangedError extends Error {
+	readonly code = 'did_changed';
+	readonly status = 409;
+	readonly nothingWritten = true;
+
+	constructor(did: string) {
+		super(
+			`The DID document of ${did} was changed while this request was waiting. Nothing was written. ` +
+				'Read the current document and apply your change to it.'
+		);
+		this.name = 'DidChanged';
+	}
+}
+
 /** True for a Postgres "undefined table" or "undefined column": the engine bookkeeping has not been migrated yet. */
 export function isMissingSchemaError(error: unknown): boolean {
 	const code = (error as { code?: unknown; driverError?: { code?: unknown } } | null)?.code;

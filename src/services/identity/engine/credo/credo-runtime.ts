@@ -24,7 +24,8 @@ import type { EngineDidDocument, EngineDidResolution } from '../types.js';
 import { credentialSession } from './credential-session.js';
 import { createSafeDocumentLoader } from './safe-document-loader.js';
 import { publicKeyHexFromJwk, veramoTypeFromJwk } from './key-material.js';
-import { createStatusListSession } from './status-lists-session.js';
+import type { WrittenDidVersion } from './did-record.js';
+import { createStatusListSession, WRITTEN_DID_VERSION } from './status-lists-session.js';
 import { type AskarBindings, loadAskar } from './askar-native.js';
 import type { CredoRuntime, CredoTenantSession, DidOperationResult } from './ports.js';
 import type { CredoStorageConfig } from './config.js';
@@ -187,6 +188,12 @@ function session(tenantAgent: TenantAgentLike): CredoTenantSession {
 	const toCredoDocument = (doc: EngineDidDocument) => JsonTransformer.fromJSON(doc, DidDocument);
 	const record = async (did: string) =>
 		tenantAgent.dependencyManager.resolve<DidRepository>(DidRepository).findCreatedDid(tenantAgent.context, did);
+	const noteVersion = async (did: string, version: WrittenDidVersion) => {
+		const found = await record(did);
+		if (!found) return;
+		found.metadata.set(WRITTEN_DID_VERSION, version);
+		await tenantAgent.dependencyManager.resolve<DidRepository>(DidRepository).update(tenantAgent.context, found);
+	};
 
 	return {
 		...credentialSession(tenantAgent),
@@ -198,12 +205,18 @@ function session(tenantAgent: TenantAgentLike): CredoTenantSession {
 			});
 			return toResult(result.didState);
 		},
-		async updateDid({ did, didDocument, keys }) {
+		async updateDid({ did, didDocument, keys, version }) {
 			const result = await tenantAgent.dids.update({
 				did,
 				didDocument: toCredoDocument(didDocument),
-				options: { keys },
+				options: { keys, versionId: version.versionId },
 			});
+			if (result.didState.state === 'finished') {
+				// The update is on the ledger, so a failure to note its version does not fail it
+				await noteVersion(did, version).catch((error) =>
+					console.error(`Could not note the last version of ${did}:`, error)
+				);
+			}
 			const txHash = (result.didRegistrationMetadata as { txHash?: unknown } | undefined)?.txHash;
 			return { ...toResult(result.didState), ...(typeof txHash === 'string' ? { txHash } : {}) };
 		},

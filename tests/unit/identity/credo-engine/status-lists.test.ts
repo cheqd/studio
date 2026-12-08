@@ -587,7 +587,7 @@ describe.each([
 					versions.set(`${name}|${type}`, written);
 				},
 			},
-			statusListSleep: async () => undefined,
+			ledgerSleep: async () => undefined,
 		});
 	});
 	const revoke = (index: number) =>
@@ -1078,7 +1078,7 @@ describe('Token Status List', () => {
 					last: async () => recorded,
 					record: async (_did, _name, _type, written) => void recordedVersions.push(written),
 				},
-				statusListSleep: async () => void pauses++,
+				ledgerSleep: async () => void pauses++,
 			});
 		});
 

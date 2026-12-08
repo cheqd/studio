@@ -58,7 +58,10 @@ import type { CredoEngineStore, CredoRuntime, DidKeyLink, StoredKey } from './po
 import { CredoSigner } from './signing.js';
 import { safeFetch as defaultSafeFetch, type SafeFetch } from '../../../../helpers/safe-fetch.js';
 import { CredoStatusLists, type StatusListOwnership, type StatusListVersions } from './status-lists.js';
-import { StatusListsNotSignedError } from '../errors.js';
+import { LedgerUnavailableError } from '../../ledger-lock.js';
+import { DidChangedError, StatusListsNotSignedError } from '../errors.js';
+import { CredoDidRecords, sameContent, type LedgerDid } from './did-record.js';
+import { LedgerWait } from './ledger-wait.js';
 import { deactivationGasLimit } from '../deactivation-gas.js';
 import type { EngineAccreditationOutcome, EngineAccreditationVerifyRequest } from '../types.js';
 import type {
@@ -83,8 +86,8 @@ export interface CredoEngineDependencies {
 	safeFetch?: SafeFetch;
 	statusListOwnership?: StatusListOwnership;
 	statusListVersions?: StatusListVersions;
-	/** Injected by tests. */
-	statusListSleep?: (ms: number) => Promise<void>;
+	/** Pause between reads while a ledger node is behind. Injected by tests. */
+	ledgerSleep?: (ms: number) => Promise<void>;
 }
 
 function didNetwork(did: string): string {
@@ -162,6 +165,8 @@ export class CredoEngine implements IdentityEngine {
 	private readonly resolverUrl: string;
 	private readonly fetchImpl: typeof fetch;
 	private readonly signer: CredoSigner;
+	private readonly didRecords: CredoDidRecords;
+	private readonly sleep?: (ms: number) => Promise<void>;
 	private readonly credentials: CredoCredentials;
 	private readonly statusLists: CredoStatusLists;
 	private readonly accreditations: CredoAccreditations;
@@ -172,6 +177,8 @@ export class CredoEngine implements IdentityEngine {
 		this.withPayerLock = dependencies.withPayerLock;
 		this.resolverUrl = (dependencies.resolverUrl || DEFAULT_RESOLVER_URL).replace(/\/?$/, '/');
 		this.fetchImpl = dependencies.fetch ?? fetch;
+		this.didRecords = new CredoDidRecords(this.runtime);
+		this.sleep = dependencies.ledgerSleep;
 		this.signer = new CredoSigner(this.store, this.runtime, (customerId) => this.ensureTenant(customerId));
 		this.credentials = new CredoCredentials({
 			store: this.store,
@@ -190,7 +197,7 @@ export class CredoEngine implements IdentityEngine {
 			runtime: this.runtime,
 			ownership: dependencies.statusListOwnership,
 			versions: dependencies.statusListVersions,
-			sleep: dependencies.statusListSleep,
+			sleep: dependencies.ledgerSleep,
 			withPayerLock: dependencies.withPayerLock,
 			ensureTenant: (customerId) => this.ensureTenant(customerId),
 			safeFetch: dependencies.safeFetch ?? defaultSafeFetch,
@@ -417,8 +424,55 @@ export class CredoEngine implements IdentityEngine {
 		customer: CustomerEntity,
 		publicKeyHexs?: string[]
 	): Promise<EngineIdentifier> {
-		const customerId = requireCustomer(customer);
 		const did = didDocument.id;
+		const prepared = await this.prepareUpdate(did, customer, publicKeyHexs);
+		await this.linkSigningKeys(prepared.customerId, didDocument);
+		// A caller that sends a whole document has always been free to replace what is there, and does not say which version
+		// it started from. What it cannot have meant to replace is a version written after it called. The version Studio
+		// last wrote counts as there already, because the node that answers can be behind it.
+		const [arrived, recorded] = await Promise.all([
+			this.didRecords.ledger(did),
+			this.didRecords.recorded(prepared.tenantId, did),
+		]);
+		const known = [arrived.versionId, recorded?.written?.versionId].filter((id) => id !== undefined);
+		return this.writeDid(
+			did,
+			({ document, versionId }) => {
+				const unseen = known.length > 0 && versionId !== undefined && !known.includes(versionId);
+				// The same request sent twice undoes nothing
+				if (unseen && document && !sameContent(document, didDocument)) throw new DidChangedError(did);
+				return didDocument;
+			},
+			customer,
+			prepared,
+			publicKeyHexs
+		);
+	}
+
+	async changeDid(
+		did: string,
+		change: (current: EngineDidDocument) => EngineDidDocument,
+		customer: CustomerEntity,
+		publicKeyHexs?: string[]
+	): Promise<EngineIdentifier> {
+		const prepared = await this.prepareUpdate(did, customer, publicKeyHexs);
+		return this.writeDid(
+			did,
+			({ document, deactivated }) => {
+				if (deactivated) throw new DidChangedError(did);
+				if (!document)
+					throw new LedgerUnavailableError(`${did} could not be read from the ledger. Nothing was changed`);
+				return change(structuredClone(document));
+			},
+			customer,
+			prepared,
+			publicKeyHexs
+		);
+	}
+
+	/** The checks every DID update starts with, and what it is written with. */
+	private async prepareUpdate(did: string, customer: CustomerEntity, publicKeyHexs?: string[]) {
+		const customerId = requireCustomer(customer);
 		const network = didNetwork(did);
 		if (!(await this.store.isDidOwned(customerId, did))) throw new CredoOwnershipError(did);
 		await this.assertPublicKeysOwned(customerId, publicKeyHexs);
@@ -427,23 +481,42 @@ export class CredoEngine implements IdentityEngine {
 		await this.assertRecordedKeysOwned(customerId, tenantId, did);
 		const payerAddress = await this.payerFor(customerId, network);
 
-		const links = await this.linkSigningKeys(customerId, didDocument);
-		// Keys that sign for authentication entries the update removes: linked when this customer holds them
-		const previous = await this.runtime.resolveDid(did);
-		if (previous.didDocument && !previous.didDocumentMetadata?.deactivated) {
-			for (const method of authenticationMethods(previous.didDocument)) {
-				if (!method.publicKeyHex || links.some((l) => l.didDocumentRelativeKeyId === method.relativeId))
-					continue;
-				const key = await this.store.findOwnedKey(customerId, { publicKeyHex: method.publicKeyHex });
-				if (key) links.push({ didDocumentRelativeKeyId: method.relativeId, kmsKeyId: key.kid });
-			}
-		}
+		return { customerId, network, tenantId, payerAddress };
+	}
 
-		this.assertNoExtraSigners(publicKeyHexs, didDocument, previous.didDocument);
-
-		const result = await this.withPayerLock(
+	/**
+	 * Writes the document that `next` makes of the current one. Reading, deciding and writing are one step under the payer
+	 * lock, which every DID update by any instance takes, so an update never replaces a document it has not seen.
+	 */
+	private async writeDid(
+		did: string,
+		next: (current: LedgerDid) => EngineDidDocument,
+		customer: CustomerEntity,
+		{ customerId, network, tenantId, payerAddress }: Awaited<ReturnType<CredoEngine['prepareUpdate']>>,
+		publicKeyHexs?: string[]
+	): Promise<EngineIdentifier> {
+		const { result, links, didDocument } = await this.withPayerLock(
 			payerAddress,
-			() => this.runtime.withTenant(tenantId, (session) => session.updateDid({ did, didDocument, keys: links })),
+			async () => {
+				const current = await this.didRecords.current(tenantId, did, new LedgerWait(this.sleep));
+				const didDocument = next(current);
+				const links = await this.linkSigningKeys(customerId, didDocument);
+				// Keys that sign for authentication entries the update removes: linked when this customer holds them
+				for (const method of current.document && !current.deactivated
+					? authenticationMethods(current.document)
+					: []) {
+					if (!method.publicKeyHex || links.some((l) => l.didDocumentRelativeKeyId === method.relativeId))
+						continue;
+					const key = await this.store.findOwnedKey(customerId, { publicKeyHex: method.publicKeyHex });
+					if (key) links.push({ didDocumentRelativeKeyId: method.relativeId, kmsKeyId: key.kid });
+				}
+				this.assertNoExtraSigners(publicKeyHexs, didDocument, current.document);
+				const version = { versionId: randomUUID(), builtOn: current.recordedAt };
+				const result = await this.runtime.withTenant(tenantId, (session) =>
+					session.updateDid({ did, didDocument, keys: links, version })
+				);
+				return { result, links, didDocument };
+			},
 			{ customerId, network }
 		);
 		if (result.state !== 'finished') throw new Error(`Failed to update ${did}: ${result.reason ?? result.state}`);

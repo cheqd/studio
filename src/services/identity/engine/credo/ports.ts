@@ -2,6 +2,7 @@ import type { ListDIDRequestOptions, ListDidsResponseBody } from '../../../../ty
 import type { ListResourceOptions, ListResourceResponse } from '../../../../types/resource.js';
 import type { EngineDidDocument, EngineDidResolution, EngineIdentifier, EngineKeyInfo } from '../types.js';
 import type { CredentialSession, CredentialStore } from './credential-ports.js';
+import type { WrittenDidVersion } from './did-record.js';
 import type { PrivateJwk } from './key-material.js';
 import type { LedgerResourceRead, RawTokenStatusList, StatusListSession } from './status-list-types.js';
 
@@ -116,7 +117,13 @@ export interface CredoTenantSession extends CredentialSession {
 		network: string;
 		keys: DidKeyLink[];
 	}): Promise<DidOperationResult>;
-	updateDid(input: { did: string; didDocument: EngineDidDocument; keys: DidKeyLink[] }): Promise<DidOperationResult>;
+	/** `version` is the version id to write, and is noted with the tenant's record of the DID once it is written. */
+	updateDid(input: {
+		did: string;
+		didDocument: EngineDidDocument;
+		keys: DidKeyLink[];
+		version: WrittenDidVersion;
+	}): Promise<DidOperationResult>;
 	/** `gasLimit` overrides the SDK's fixed deactivation gas limit; the fee amount stays the SDK's (U-62). */
 	deactivateDid(did: string, options?: { gasLimit?: string }): Promise<DidOperationResult>;
 	createResource(did: string, resource: ResourceInput): Promise<{ state: string; reason?: string }>;
