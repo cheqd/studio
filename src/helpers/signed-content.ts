@@ -216,6 +216,23 @@ function presentationMismatch(presentation: unknown): string | null {
 	return fields.find((field) => !fieldMatches(field, presentation[field], signed)) ?? null;
 }
 
+/**
+ * The credentials of a presentation as its holder signed them, each once: the compact JWT of a JWT credential, the
+ * whole object of any other. Studio's own copy of a presentation leaves out fields that a JSON-LD signature covers.
+ */
+export function presentedCredentials(presentation: unknown): (string | object)[] {
+	const jwt = typeof presentation === 'string' ? presentation : jwtOf(presentation);
+	const signed = jwt === undefined ? null : signedBy(jwt, 'vp');
+	const holders = signed ? [signed.payload, signed.body] : [presentation];
+	const credentials = holders
+		.flatMap((holder) => asArray(own(holder, 'verifiableCredential')))
+		.map((credential) => jwtOf(credential) ?? credential);
+	return [...new Map(credentials.map((credential) => [canonical(credential), credential])).values()] as (
+		| string
+		| object
+	)[];
+}
+
 function check(kind: 'credential' | 'presentation', input: unknown, mismatch: (input: unknown) => string | null) {
 	let field: string | null;
 	try {

@@ -147,6 +147,18 @@ describe('POST /presentation/verify', () => {
 	});
 });
 
+it('POST /presentation/verify resolves each issuer once to see whether it is deactivated', async () => {
+	const verifiableCredential = [credential, credential, credential];
+	const claims = { ...vp, verifiableCredential: verifiableCredential.map(({ proof }) => proof.jwt) };
+	const copies = {
+		...presentation,
+		verifiableCredential,
+		proof: { type: 'JwtProof2020', jwt: sign({ iss: HOLDER, nbf: 1767323045, vp: claims }) },
+	};
+	expect((await send(presentations.verifyPresentation, { presentation: copies })).statusCode).toBe(200);
+	expect(calls).toEqual(['resolveDid', 'verifyPresentation']);
+});
+
 describe('POST /presentation/create', () => {
 	it.each(ALTERED)('refuses a credential with other JSON (%#)', async (altered) => {
 		const request = { credentials: [credential, altered], holderDid: HOLDER };
