@@ -127,6 +127,31 @@ describe('an account with no stored Stripe customer (#943)', () => {
 	});
 });
 
+describe('an account linked to another Stripe customer', () => {
+	const other = { customerId: 'c-3', paymentProviderId: 'cus_other' };
+
+	it('is not given a new subscription because its email matches', async () => {
+		const created = jest.spyOn(SubscriptionService.instance, 'create').mockResolvedValue({} as never);
+		CustomerService.instance.customerRepository = { find: async () => [], findOne: async () => other } as never;
+		const withCustomer = { ...stripe, customers: { retrieve: async () => ({ email: 'a@example.com' }) } };
+		await expect(
+			WebhookController.instance.handleSubscriptionCreate(withCustomer as never, subscription('build'))
+		).rejects.toThrow(/was not applied/);
+		expect(created).not.toHaveBeenCalled();
+		expect(saveCustomer).not.toHaveBeenCalled();
+		expect(roles).toBe('basic');
+	});
+
+	it('gets no roles from an update, and loses them to a cancellation', async () => {
+		linked = null;
+		owner = other;
+		await expect(update(subscription('build'))).rejects.toThrow(/linked to another Stripe customer/);
+		expect(roles).toBe('basic');
+		await cancel(subscription('build', 'canceled'));
+		expect(roles).toBeNull();
+	});
+});
+
 describe('cancelling one of two subscriptions', () => {
 	it('keeps the roles while the other is running', async () => {
 		running = { subscriptionId: 'sub_2' };

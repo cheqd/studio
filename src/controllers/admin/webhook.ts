@@ -169,13 +169,14 @@ export class WebhookController {
 							(update) => CustomerService.instance.update(update)
 						);
 						if (link.outcome === 'conflict') {
-							await eventTracker.notify({
-								message: EventTracker.compileBasicNotification(
-									`Customer ${customerWithoutPaymentProviderId.customerId} matched by email is already linked to another Stripe customer; not changed. Stripe customer: ${data.paymentProviderId}`,
-									operation
-								),
-								severity: 'error',
-							});
+							// Another Stripe customer pays for this account. Stripe sends the event again, so it is applied
+							// if someone puts the link right meanwhile.
+							const message = EventTracker.compileBasicNotification(
+								`Customer ${customerWithoutPaymentProviderId.customerId} matched by email is already linked to another Stripe customer; the subscription was not applied. Stripe customer: ${data.paymentProviderId}`,
+								operation
+							);
+							await eventTracker.notify({ message, severity: 'error' });
+							throw new Error(message);
 						}
 						customers.push(customerWithoutPaymentProviderId);
 					}
@@ -364,13 +365,13 @@ export class WebhookController {
 			CustomerService.instance.update(update)
 		);
 		if (link.outcome === 'conflict') {
-			await eventTracker.notify({
-				message: EventTracker.compileBasicNotification(
-					`Customer ${customer.customerId} is linked to another Stripe customer; the link was not changed. Stripe customer: ${paymentProviderId}`,
-					operation
-				),
-				severity: 'error',
-			});
+			const message = EventTracker.compileBasicNotification(
+				`Customer ${customer.customerId} is linked to another Stripe customer; the link was not changed. Stripe customer: ${paymentProviderId}`,
+				operation
+			);
+			await eventTracker.notify({ message, severity: 'error' });
+			// A cancellation goes on: it only takes away what this subscription gave
+			if (operation !== OperationNameEnum.SUBSCRIPTION_CANCEL) throw new Error(message);
 		}
 		return customer;
 	}
