@@ -6,6 +6,8 @@
  * the REST responses of the Veramo engine stay byte-for-byte the same.
  */
 
+import type { StatusListsNotSignedError } from './errors.js';
+
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue | undefined };
 export type JsonObject = { [key: string]: JsonValue | undefined };
@@ -68,10 +70,16 @@ export interface EngineDidResolution {
 
 /** What an earlier DID update had left to do after it reached the ledger, and has been done now. */
 export interface EngineDidUpdateRemainder {
-	/** The keys (full DID URLs) that were on the ledger and not in Studio's own record of the DID. */
+	/** The document on the ledger. */
+	document: EngineDidDocument;
+	/** Its keys (full DID URLs) that the customer holds in Studio. Anyone who controls the DID can have added others. */
+	heldKeys: string[];
+	/** Those of them in force that were not in Studio's own record of the DID. */
 	recoveredKeys: string[];
 	/** How many status lists were signed with the DID's current keys. */
 	signedLists: number;
+	/** Set when some lists could not be signed. */
+	unfinished?: StatusListsNotSignedError;
 }
 
 export interface EngineImportKey {

@@ -34,6 +34,7 @@ import {
 } from './agent-keys.js';
 import { viewKeys } from './agent-key-view.js';
 import type { AgentKeyView, KeyHistory } from './agent-key-view.js';
+import type { AgentKeyType } from './agent-keys.js';
 import { summariseGrant } from './grant-summary.js';
 import { AGENT_CARD_RESOURCE_TYPE, buildAgentCard, signAgentCard } from './agent-card.js';
 import type { AgentCardActsFor, AgentCardInput } from './agent-card.js';
@@ -237,6 +238,11 @@ const inForce = (document: EngineDidDocument) => {
 const keysChanged = () =>
 	conflict(
 		"The agent's keys were changed by another request, so nothing was changed by this one. Check them and try again"
+	);
+
+const keyNotHeld = (keyId: string, type: AgentKeyType) =>
+	conflict(
+		`The agent's DID has a ${type} key in force that Studio does not hold (${keyId}), so it was not put there by a key change in Studio. No key was changed. Take it out of the DID document, or put one of your own keys in force, and try again`
 	);
 
 const requireCustomer = (customer: CustomerEntity | undefined): CustomerEntity => {
@@ -1045,7 +1051,6 @@ export class AgentService {
 			const keys = viewKeys(resolved.document, false, history, agent.createdAt);
 			const key = keys.find((candidate) => candidate.keyId === keyId);
 			if (!key) throw notFound('Key');
-			const current = keys.find((candidate) => candidate.type === key.type && candidate.status === 'active');
 			const recordRotation = async (newKeyId: string, unfinished: unknown) => {
 				const detail = { oldKeyId: keyId, newKeyId };
 				await this.record(customer, agentId, 'key-rotated', ctx, {
@@ -1055,15 +1060,22 @@ export class AgentService {
 				});
 				await this.audit(customer, ctx, 'agent.key.rotated', { agentId, ...detail });
 			};
-			if (key.status === 'rotated' && current) {
-				const earlier = await this.finishKeyChange(engine, customer, agent.did);
-				const unrecorded = earlier.recoveredKeys.includes(current.keyId);
-				if (unrecorded) await recordRotation(current.keyId, earlier.unfinished);
-				if (earlier.unfinished) throw earlier.unfinished;
+			const replaced = keys.some((other) => other.type === key.type && other.status === 'active');
+			if (key.status === 'rotated' && replaced) {
+				const earlier = await this.finishKeyChange(
+					engine,
+					customer,
+					agent.did,
+					key.type,
+					history,
+					key,
+					agent.createdAt
+				);
+				if (earlier?.unrecorded) await recordRotation(earlier.made.keyId, earlier.unfinished);
+				if (earlier?.unfinished) throw earlier.unfinished;
 				// Asked to send the request again, so it gets its answer, whoever signed the lists in the meantime
-				const promised = history.unfinished.get(keyId);
-				if (promised || unrecorded || earlier.signedLists > 0) {
-					return { oldKeyId: keyId, newKeyId: promised ?? current.keyId, didUpdate: { txHash: null } };
+				if (earlier?.answer) {
+					return { oldKeyId: keyId, newKeyId: earlier.made.keyId, didUpdate: { txHash: null } };
 				}
 			}
 			if (key.status !== 'active') throw conflict(`The key is ${key.status}, only an active key can be rotated`);
@@ -1123,12 +1135,19 @@ export class AgentService {
 			};
 			if (present) {
 				// As for a rotation: the same request again finishes what an earlier one left
-				const earlier = await this.finishKeyChange(engine, customer, agent.did);
-				const unrecorded = earlier.recoveredKeys.includes(present.keyId);
-				if (unrecorded) await recordAddition(present.keyId, earlier.unfinished);
-				if (earlier.unfinished) throw earlier.unfinished;
-				if (unrecorded) return { ...present, createdAt: this.now() };
-				if (history.unfinished.has(present.keyId) || earlier.signedLists > 0) return present;
+				const earlier = await this.finishKeyChange(
+					engine,
+					customer,
+					agent.did,
+					'Ed25519',
+					history,
+					undefined,
+					agent.createdAt
+				);
+				if (earlier?.unrecorded) await recordAddition(earlier.made.keyId, earlier.unfinished);
+				if (earlier?.unfinished) throw earlier.unfinished;
+				if (earlier?.unrecorded) return { ...earlier.made, createdAt: this.now() };
+				if (earlier?.answer) return earlier.made;
 				throw conflict('The agent already has an Ed25519 key');
 			}
 			const created = await engine.createKey('Ed25519', customer, `agent-${agent.name}-ed25519-added`);
@@ -1374,18 +1393,45 @@ export class AgentService {
 		}
 	}
 
-	/** Finishes a key change that an earlier request left. `unfinished` is set when its status lists still cannot be signed. */
+	/**
+	 * Finishes a key change that an earlier request left, and finds the key it made: an active key of `type` that the
+	 * customer holds. Refuses when the DID has such a key but Studio does not hold it, because whoever controls the DID can
+	 * add one without Studio, and then no key change by Studio made it. Undefined when the engine has nothing to finish.
+	 */
 	private async finishKeyChange(
 		engine: IdentityEngine,
 		customer: CustomerEntity,
-		did: string
-	): Promise<EngineDidUpdateRemainder & { unfinished?: StatusListsNotSignedError }> {
-		try {
-			return (await engine.finishDidUpdate?.(did, customer)) ?? { recoveredKeys: [], signedLists: 0 };
-		} catch (error) {
-			if (!(error instanceof StatusListsNotSignedError)) throw error;
-			return { recoveredKeys: error.recoveredKeys, signedLists: 0, unfinished: error };
-		}
+		did: string,
+		type: AgentKeyType,
+		history: KeyHistory & { unfinished: Map<string, string> },
+		subject: { keyId: string } | undefined,
+		registeredAt: Date
+	): Promise<
+		| (Pick<EngineDidUpdateRemainder, 'unfinished'> & { made: AgentKeyView; unrecorded: boolean; answer: boolean })
+		| undefined
+	> {
+		const found = await engine.finishDidUpdate?.(did, customer);
+		if (!found) return undefined;
+		// Read again by the engine, under the lock that key changes take, so later than what the caller decided on
+		const keys = viewKeys(found.document, false, history, registeredAt);
+		const active = keys.filter((key) => key.status === 'active');
+		const retired = subject && keys.find((key) => key.keyId === subject.keyId);
+		if (retired && active.some((key) => key.publicKeyMultibase === retired.publicKeyMultibase)) throw keysChanged();
+		const current = active.filter((key) => key.type === type);
+		if (current.length === 0) throw keysChanged();
+		const held = keys.filter((key) => key.type === type && found.heldKeys.includes(key.keyId));
+		const promised = subject
+			? held.find((key) => key.keyId === history.unfinished.get(subject.keyId))
+			: held.find((key) => key.status === 'active' && history.unfinished.has(key.keyId));
+		const recovered = current.find((key) => found.recoveredKeys.includes(key.keyId));
+		const made = promised ?? recovered ?? current.find((key) => held.includes(key));
+		if (!made) throw keyNotHeld(current[0].keyId, type);
+		return {
+			made,
+			unrecorded: made === recovered,
+			answer: !!promised || !!recovered || found.signedLists > 0,
+			unfinished: found.unfinished,
+		};
 	}
 
 	/**

@@ -278,7 +278,7 @@ export interface IdentityEngine {
 	/**
 	 * Finishes an update of the DID that reached the ledger, if one is unfinished: Studio's own record of the DID follows the
 	 * ledger, and the customer's status lists under it are signed with its current keys, as `updateDid` does after changing
-	 * the document. Throws `StatusListsNotSignedError` if any list is left.
+	 * the document.
 	 */
 	finishDidUpdate?(did: string, customer: CustomerEntity): Promise<EngineDidUpdateRemainder>;
 	/**

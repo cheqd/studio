@@ -512,19 +512,28 @@ export class CredoStatusLists {
 		const network = this.network(did);
 		if (!(await this.deps.store.isDidOwned(customerId, did))) throw new CredoOwnershipError(did);
 		const tenantId = await this.deps.ensureTenant(customerId);
-		const recoveredKeys =
-			(await this.deps.withPayerLock(
-				await this.payerFor(customerId, network),
-				() => this.didRecords.catchUp(customerId, tenantId, did),
-				{ customerId, network }
-			)) ?? [];
-		const signedLists = await this.signLists(did, customer).catch((error: unknown) => {
+		const found = await this.deps.withPayerLock(
+			await this.payerFor(customerId, network),
+			async () => {
+				const ledger = await this.didRecords.current(tenantId, did, new LedgerWait(this.deps.sleep));
+				const document = ledger.document;
+				if (!document) throw new LedgerUnavailableError(`${did} could not be read from the ledger`);
+				const recorded = await this.didRecords.recorded(tenantId, did);
+				const recoveredKeys =
+					recorded && (await this.didRecords.catchUp(customerId, tenantId, did, { ledger, recorded }));
+				const heldKeys = await this.didRecords.heldKeys(customerId, document);
+				return { document, heldKeys, recoveredKeys: recoveredKeys ?? [] };
+			},
+			{ customerId, network }
+		);
+		try {
+			return { ...found, signedLists: await this.signLists(did, customer) };
+		} catch (error) {
 			// The keys are taken in whatever becomes of the lists, so the caller is told of both
-			const left = error instanceof StatusListsNotSignedError ? error : undefined;
-			if (!left) console.error(`Could not look up the status lists of ${did}:`, error);
-			throw new StatusListsNotSignedError(did, { lists: left?.lists, reason: left?.reason, recoveredKeys });
-		});
-		return { recoveredKeys, signedLists };
+			if (error instanceof StatusListsNotSignedError) return { ...found, signedLists: 0, unfinished: error };
+			console.error(`Could not look up the status lists of ${did}:`, error);
+			return { ...found, signedLists: 0, unfinished: new StatusListsNotSignedError(did) };
+		}
 	}
 
 	/**

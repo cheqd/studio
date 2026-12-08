@@ -144,8 +144,8 @@ export class CredoDidRecords {
 	 * Takes a later version of the document from the ledger into the tenant's record. An update can reach the ledger without
 	 * being recorded: the wait for it timed out, or the instance stopped. Credo then signs with keys that are no longer the
 	 * DID's. Only done when the customer holds every key the DID now authenticates with, so never for a DID that somebody
-	 * else has a say in. Call it while holding the payer lock. Returns the ids of the keys that were taken in, or null when
-	 * the record was left as it was.
+	 * else has a say in. Call it while holding the payer lock. Returns the ids of the customer's keys that were taken in, or
+	 * null when the record was left as it was.
 	 */
 	async catchUp(
 		customerId: string,
@@ -180,7 +180,22 @@ export class CredoDidRecords {
 			services: (didDocument.service as Record<string, unknown>[]) ?? [],
 		});
 		const before = new Set(listedMethods(recorded.didDocument).map((method) => method.id));
-		return [...new Set(listedMethods(didDocument).map((method) => method.id))].filter((id) => !before.has(id));
+		const held = await this.heldKeys(customerId, didDocument);
+		return [...new Set(listedMethods(didDocument).map((method) => method.id))].filter(
+			(id) => !before.has(id) && held.includes(id)
+		);
+	}
+
+	/** The verification methods of the document (full DID URLs) whose key this customer holds in Studio. */
+	async heldKeys(customerId: string, didDocument: EngineDidDocument): Promise<string[]> {
+		const held: string[] = [];
+		for (const method of (didDocument.verificationMethod as Record<string, unknown>[] | undefined) ?? []) {
+			const publicKeyHex = publicKeyHexFromVerificationMethod(method);
+			if (!publicKeyHex || !(await this.store.findOwnedKey(customerId, { publicKeyHex }))) continue;
+			const id = String(method.id);
+			held.push(id.startsWith('#') ? `${didDocument.id}${id}` : id);
+		}
+		return held;
 	}
 
 	/**

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { CredentialPlugin } from '@veramo/credential-w3c';
 import { Cheqd } from '@cheqd/did-provider-cheqd';
 import { AgentService } from '../../../../src/services/agent/agent-service.js';
@@ -402,7 +402,7 @@ describe('a DID update that reached the ledger but was not recorded', () => {
 		document.verificationMethod = [...(document.verificationMethod as object[]), theirs] as never;
 		document.authentication = [...(document.authentication as string[]), theirs.id];
 		runtime.publish(document);
-		expect(await engine.finishDidUpdate(did, alice)).toEqual({ recoveredKeys: [], signedLists: 0 });
+		expect(await engine.finishDidUpdate(did, alice)).toMatchObject({ recoveredKeys: [], signedLists: 0 });
 		expect(recorded(did)).toEqual([`${did}#key-1`, `${did}#key-2`]);
 		expect(await engine.getTokenStatus(uri, 0)).toEqual({ status: 0, verified: true });
 	});
@@ -412,8 +412,82 @@ describe('a DID update that reached the ledger but was not recorded', () => {
 		await rotate(agent.agentId, '#key-1');
 		const [old] = runtime.versions.get(did)!;
 		runtime.behind = [old];
-		expect(await engine.finishDidUpdate(did, alice)).toEqual({ recoveredKeys: [], signedLists: 0 });
+		expect(await engine.finishDidUpdate(did, alice)).toMatchObject({ recoveredKeys: [], signedLists: 0 });
 		expect(recorded(did)).toEqual([`${did}#key-3`, `${did}#key-2`]);
+	});
+});
+
+describe('a key that was put in force without Studio', () => {
+	/** A verification method whose private key Studio has never had. */
+	const foreign = (did: string, type: 'P-256' | 'Ed25519') => {
+		const pair =
+			type === 'P-256' ? generateKeyPairSync('ec', { namedCurve: 'P-256' }) : generateKeyPairSync('ed25519');
+		const publicKeyJwk = pair.publicKey.export({ format: 'jwk' });
+		return { id: `${did}#theirs`, type: 'JsonWebKey2020', controller: did, publicKeyJwk };
+	};
+	const publishWith = (did: string, method: { id: string }, authentication: string[], assertion: string[]) => {
+		const document = runtime.document(did);
+		runtime.publish({
+			...document,
+			verificationMethod: [method, ...(document.verificationMethod as { id: string }[])],
+			authentication: authentication.map((id) => `${did}${id}`),
+			assertionMethod: assertion.map((id) => `${did}${id}`),
+		} as never);
+	};
+	const keyEvents = () => agentStore.events.filter((event) => event.type.startsWith('key-'));
+
+	it.each([true, false])('is not reported as the result of a rotation (a list to sign: %s)', async (withList) => {
+		const { agentId, did } = withList
+			? (await agentWithList()).agent
+			: await agents.register(alice, { name: 'a', network: 'testnet' });
+		publishWith(did, foreign(did, 'P-256'), ['#key-2'], ['#theirs', '#key-2']);
+		for (let attempt = 0; attempt < 2; attempt++) {
+			await expect(rotate(agentId, '#key-1')).rejects.toMatchObject({
+				status: 409,
+				message: expect.stringContaining(`Studio does not hold (${did}#theirs)`),
+			});
+		}
+		expect(keyEvents()).toEqual([]);
+	});
+
+	it.each([true, false])('is not reported as an added key (a list to sign: %s)', async (signAgain) => {
+		const { agent, did } = await agentWithList();
+		const only = signAgain ? '#key-2' : '#key-1';
+		const document = runtime.document(did);
+		// Leaves one P-256 key in force; with `signAgain` it is not the one that signed the list
+		if (signAgain) {
+			const key = await engine.createKey('Secp256r1', alice);
+			const methods = document.verificationMethod as Record<string, unknown>[];
+			const next = documentWithNewKey(document, { fragment: 'x', type: 'P-256', publicKeyHex: key.publicKeyHex });
+			methods[1] = { ...(next.verificationMethod as Record<string, unknown>[]).at(-1), id: `${did}#key-2` };
+		}
+		runtime.publish(document);
+		publishWith(did, foreign(did, 'Ed25519'), [only], ['#theirs', only]);
+		await expect(agents.addKey(alice, agent.agentId, { type: 'Ed25519' })).rejects.toMatchObject({
+			status: 409,
+			message: expect.stringContaining(`Studio does not hold (${did}#theirs)`),
+		});
+		expect(keyEvents()).toEqual([]);
+	});
+
+	it('is passed over for the key that the rotation did make', async () => {
+		const { agent, did } = await agentWithList();
+		runtime.loseNextRecord = true;
+		await expect(rotate(agent.agentId, '#key-1')).rejects.toThrow('not found in time');
+		publishWith(did, foreign(did, 'P-256'), ['#key-3', '#key-2'], ['#theirs', '#key-3', '#key-2']);
+		expect((await rotate(agent.agentId, '#key-1')).newKeyId).toBe(`${did}#key-3`);
+	});
+
+	it.each(['#key-1', '#again'])('does not count as a rotation while the old key is in force, as %s', async (id) => {
+		const { agent, did } = await agentWithList();
+		runtime.failPublish = 'node unreachable';
+		await expect(rotate(agent.agentId, '#key-1')).rejects.toMatchObject({ code: 'status_lists_not_signed' });
+		runtime.failPublish = undefined;
+		const rotated = runtime.versions.get(did)!.at(-1)!;
+		const [old] = rotated.didDocument.verificationMethod as { id: string }[];
+		publishWith(did, { ...old, id: `${did}${id}` }, [id, '#key-3', '#key-2'], ['#key-3']);
+		runtime.behind = [rotated]; // the first read is of the version before
+		await expect(rotate(agent.agentId, '#key-1')).rejects.toMatchObject({ status: 409 });
 	});
 });
 
