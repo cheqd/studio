@@ -179,6 +179,7 @@
  *           type: array
  *           items:
  *             type: string
+ *           description: The types of the credential. Studio issues `VerifiableCredential` first, then the requested types in the order given. A credential sent to Studio may have them in any order.
  *           example: [VerifiableCredential, Person]
  *         expirationDate:
  *           type: string
@@ -527,6 +528,22 @@
  *              }
  *       required:
  *         - attributes
+ *     VerificationSigner:
+ *       type: object
+ *       description: The verification method whose key verified the signature, as it is in the signer's DID document. Returned for a valid JWT credential or presentation, not for a JSON-LD one. The public key is in one of `publicKeyBase58`, `publicKeyMultibase` and `publicKeyJwk`, depending on `type`.
+ *       properties:
+ *         id:
+ *           type: string
+ *         type:
+ *           type: string
+ *         controller:
+ *           type: string
+ *         publicKeyBase58:
+ *           type: string
+ *         publicKeyMultibase:
+ *           type: string
+ *         publicKeyJwk:
+ *           type: object
  *     VerifyPresentationResult:
  *       type: object
  *       properties:
@@ -534,8 +551,9 @@
  *           type: boolean
  *         issuer:
  *           type: string
+ *           description: DID that signed the presentation, which is its holder.
  *         signer:
- *           type: object
+ *           $ref: '#/components/schemas/VerificationSigner'
  *         jwt:
  *           type: string
  *         verifiableCredential:
@@ -553,7 +571,7 @@
  *         issuer:
  *           type: string
  *         signer:
- *           type: object
+ *           $ref: '#/components/schemas/VerificationSigner'
  *         jwt:
  *           type: string
  *         verifiableCredential:
@@ -575,7 +593,7 @@
  *         issuer:
  *           type: string
  *         signer:
- *           type: object
+ *           $ref: '#/components/schemas/VerificationSigner'
  *         jwt:
  *           type: string
  *         verifiableCredential:
@@ -1706,6 +1724,10 @@
  *       properties:
  *         did:
  *           type: string
+ *         provider:
+ *           type: string
+ *           description: The DID method and network.
+ *           example: did:cheqd:testnet
  *         controllerKeyId:
  *           type: string
  *         keys:
@@ -1862,6 +1884,10 @@
  *       properties:
  *          did:
  *            type: string
+ *          provider:
+ *            type: string
+ *            description: Always `cheqd` in the answer to an update. Creating and listing DIDs return the method and network, such as `did:cheqd:testnet`.
+ *            example: cheqd
  *          controllerKeyId:
  *            type: string
  *            description: The default key id of which is the key associated with the first verificationMethod
