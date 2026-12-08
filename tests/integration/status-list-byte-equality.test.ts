@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { Cheqd } from '@cheqd/did-provider-cheqd';
+import { Cheqd, setOutboundFetch } from '@cheqd/did-provider-cheqd';
 import {
 	createBitstring,
 	decodeBitstring,
@@ -120,8 +120,7 @@ function veramoRun(input: Input, action: 'revoke' | 'suspend' | 'reinstate', ind
 		resourceType: string;
 	}[] = [];
 	const listUrl = `${RESOLVER}${DID}?resourceName=${input.name}&resourceType=${input.type}`;
-	const realFetch = globalThis.fetch;
-	globalThis.fetch = (async (url: string | URL) => {
+	setOutboundFetch(async (url) => {
 		const text = String(url);
 		if (text.endsWith('/metadata')) {
 			return Response.json({
@@ -141,7 +140,7 @@ function veramoRun(input: Input, action: 'revoke' | 'suspend' | 'reinstate', ind
 		}
 		if (text.split('#')[0] === listUrl || text === listUrl) return Response.json(input.content);
 		throw new Error(`unexpected fetch ${text}`);
-	}) as typeof fetch;
+	});
 
 	const broadcast = async (args: { payload: any }) => {
 		captured.push(args.payload);
@@ -183,7 +182,7 @@ function veramoRun(input: Input, action: 'revoke' | 'suspend' | 'reinstate', ind
 	};
 	return run()
 		.finally(() => {
-			globalThis.fetch = realFetch;
+			setOutboundFetch(undefined);
 		})
 		.then((result: any) => ({ result, captured }));
 }

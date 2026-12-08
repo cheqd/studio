@@ -9,6 +9,8 @@
 # The only change to the exported copy is its package versions: `0.0.0` becomes `0.0.0-<sha>` (and the
 # `@cheqd/agent-identity` dependency of the AP2 package follows), so the commit is visible in the tarball name.
 #
+# Afterwards, record the full commit and the new sha256 of each tarball in vendor/manifest.json, which CI checks.
+#
 # Usage: scripts/vendor-agent-toolkit.sh <path-to-agent-toolkit-checkout> <commit>
 # Example: scripts/vendor-agent-toolkit.sh ../agent-toolkit a831d48
 set -euo pipefail

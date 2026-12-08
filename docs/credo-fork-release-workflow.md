@@ -37,8 +37,12 @@ then for each of core, node, askar, anoncreds, cheqd, tenants and didcomm take t
 with the fresh one, replace the old version string in its `package.json` with the new one (the dependencies between the
 packages are exact versions), and `tar czf` it as `credo-ts-<name>-<version>.tgz` with a top-level `package/` folder.
 Delete the old tarballs, update the seven `file:vendor/credo/...` entries in `package.json` (dependencies and overrides)
-and the lock file (version strings and the `sha512` integrity of each tarball), then `npm ci --force --ignore-scripts`
+and the lock file (version strings and the `sha512` integrity of each tarball), then `npm ci --ignore-scripts`
 and run `scripts/credo-runtime-smoke.mjs` (`PG_PORT` selects the Postgres port).
+
+Then record the new tarballs in `vendor/manifest.json`: the full commit of the fork and the sha256 of each file. CI checks
+them with `node scripts/ci/verify-vendor.mjs`. Push the fork commit to `cheqd/credo-ts` first, so anyone can read the
+source a tarball was built from.
 
 Version `0.7.1-cheqd.09ad0fb` adds `CheqdModuleConfig.resolvePayer`: the fee payer is resolved per write from the tenant
 context, there is no random-payer fallback, `disconnect()` closes connections, a raw hex payer key is decoded to its 32

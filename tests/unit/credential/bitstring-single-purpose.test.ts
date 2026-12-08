@@ -5,8 +5,9 @@
  * the list fetch stubbed.
  */
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { Cheqd } from '@cheqd/did-provider-cheqd';
+import { Cheqd, setOutboundFetch } from '@cheqd/did-provider-cheqd';
 import type { CredentialPayload } from '@veramo/core';
+import { guardedFetch } from '../../../src/helpers/guarded-fetch.js';
 import { Veramo } from '../../../src/services/identity/providers/studio/agent.js';
 import {
 	normaliseFetchedBitstringList,
@@ -69,15 +70,12 @@ function statusOptions(statusPurpose: string): StatusOptions {
 }
 
 describe('Bitstring issuance against stored statusPurpose (U-67)', () => {
-	let fetchSpy: ReturnType<typeof jest.spyOn>;
 	let stored: string | string[];
 
 	beforeEach(() => {
-		fetchSpy = jest
-			.spyOn(globalThis, 'fetch')
-			.mockImplementation(async () => new Response(JSON.stringify(publishedList(stored)), { status: 200 }));
+		setOutboundFetch(async () => new Response(JSON.stringify(publishedList(stored)), { status: 200 }));
 	});
-	afterEach(() => fetchSpy.mockRestore());
+	afterEach(() => setOutboundFetch(guardedFetch));
 
 	it('the unpatched plugin rejects a single-purpose list (reproduces the bug)', async () => {
 		stored = 'message';

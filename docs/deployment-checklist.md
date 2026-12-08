@@ -69,7 +69,12 @@ does not start once shutdown has begun. `/health` (also `/healthz`, `/live`, `/l
 ## Request limits
 
 - [ ] `TRUST_PROXY` is set when the service runs behind a reverse proxy or load balancer (number of hops, or an Express
-      trust-proxy value). Without it every client shares one per-IP counter, the proxy's.
+      trust-proxy value). Without it every client shares one per-IP counter, the proxy's. Do not guess the number: send a
+      request with a made-up `X-Forwarded-For` through the public address and look at the header and the connection
+      address that arrive at Studio. Starting with the connection's address and then reading the header from the right,
+      count the addresses that belong to proxies: that is the number, and the next address must be the client's real one.
+      One too many lets a client choose its own address. `true`, and a range that covers every address, are ignored with
+      a warning.
 - [ ] Rate limits fit the traffic: `RATE_LIMIT_IP_MAX` (default 1000 per window), `RATE_LIMIT_CUSTOMER_MAX` (default 600),
       `RATE_LIMIT_WINDOW_SECONDS` (default 60). Over the limit the API answers `429` with `Retry-After`.
       Counters are in memory and per instance: with N instances the effective limit is up to N times higher. Use an
@@ -86,6 +91,10 @@ does not start once shutdown has begun. `/health` (also `/healthz`, `/live`, `/l
       session-level advisory locks). Lower either value if the budget is tight. Related timeouts:
       `EXTERNAL_DB_POOL_IDLE_TIMEOUT_MS`, `EXTERNAL_DB_POOL_CONNECTION_TIMEOUT_MS`,
       `EXTERNAL_DB_LOCK_POOL_IDLE_TIMEOUT_MS`, `EXTERNAL_DB_LOCK_POOL_CONNECTION_TIMEOUT_MS`.
+- [ ] The ledger-lock pool is shared between customers. `EXTERNAL_DB_LOCK_POOL_MAX_PER_CUSTOMER` (default 2) limits one
+      customer; `EXTERNAL_DB_LOCK_POOL_RESERVED` (default 2) connections are never used by ledger writes, and testnet
+      writes leave twice as many free. With the default pool of 10, per instance, at most 6 testnet writes and 8 ledger
+      writes in all run at once; the rest wait their turn, then answer `503`. Raise `EXTERNAL_DB_LOCK_POOL_MAX` for more.
 - [ ] Ledger indexer (optional, off by default). `LEDGER_INDEXER_ENABLED=true` fills the staff faucet-to-ledger
       ledger figures. Steps: run the migration `1791702200000` (new table `ledgerAddressActivity`, reversible); check the
       pod can reach `LEDGER_INDEXER_SOURCE_URL` (default `https://data-api.cheqd.io`, outbound HTTPS, no key); set

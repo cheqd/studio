@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { LockHolder } from '../../lock-admission.js';
 import {
 	createBitstring,
 	decodeBitstring,
@@ -14,6 +15,7 @@ import {
 import type { CustomerEntity } from '../../../../database/entities/customer.entity.js';
 import type { SafeFetch } from '../../../../helpers/safe-fetch.js';
 import { STATUS_LIST_MAX_LENGTH } from '../../../../types/constants.js';
+import { LedgerUnavailableError } from '../../ledger-lock.js';
 import { EngineGoneError } from '../errors.js';
 import type {
 	EngineResourcePayload,
@@ -26,6 +28,7 @@ import type {
 	EngineTokenStatusUpdate,
 	JsonObject,
 } from '../types.js';
+import { publicKeyHexFromVerificationMethod } from './key-material.js';
 import { encodeLegacyBitstring as encodeBitstring } from './status-list-codec.js';
 import { CredoOwnershipError, NotImplementedByEngineError } from './errors.js';
 import type { CredoEngineStore, CredoRuntime } from './ports.js';
@@ -59,6 +62,18 @@ const BITSTRING_TYPE = 'BitstringStatusListCredential';
 const BITSTRING_PURPOSES = ['revocation', 'suspension', 'message', 'refresh'];
 const DEFAULT_TSL_SIZE = 131072;
 const DEFAULT_TSL_BITS = 2;
+interface SigningMethod {
+	id: string;
+	type?: string;
+	publicKeyJwk?: { crv?: string };
+}
+const curveOf = (method: SigningMethod): string | undefined =>
+	method.type?.startsWith('Ed25519') ? 'Ed25519' : method.publicKeyJwk?.crv;
+
+const TOKEN_STATUS_REVOKED = 1;
+/** About three blocks, which is far more than a healthy node lags. */
+const STALE_READ_ATTEMPTS = 10;
+const STALE_READ_PAUSE_MS = 2000;
 const GENERIC_TOKEN_ERROR = 'The status list is unavailable or could not be verified';
 
 // Results carry per-index arrays and an Error, which the engine-neutral `EngineStatusResult` does not describe
@@ -78,6 +93,18 @@ export class EncryptedStatusListNotSupportedError extends NotImplementedByEngine
 	}
 }
 
+/** A published version of a Token Status List. `version` is the time Studio wrote it. */
+export interface StatusListVersion {
+	resourceId: string;
+	version: string;
+}
+
+/** The last version of each Token Status List that Studio wrote, kept in the database. */
+export interface StatusListVersions {
+	last(did: string, name: string): Promise<StatusListVersion | undefined>;
+	record(did: string, name: string, written: StatusListVersion): Promise<void>;
+}
+
 /** Owner of status lists by registry row: counts, never the shape of a result. */
 export interface StatusListOwnership {
 	/** Number of `statusRegistry` rows for this issuer and list name that belong to a customer other than this one. */
@@ -85,10 +112,13 @@ export interface StatusListOwnership {
 }
 
 export interface StatusListDependencies {
-	store: Pick<CredoEngineStore, 'isDidOwned' | 'findPayerAccount'>;
+	store: Pick<CredoEngineStore, 'isDidOwned' | 'findPayerAccount' | 'findOwnedKey'>;
 	runtime: CredoRuntime;
 	ownership?: StatusListOwnership;
-	withPayerLock: <T>(payerAddress: string, work: () => Promise<T>) => Promise<T>;
+	versions?: StatusListVersions;
+	/** Pause between reads of a list while the node is behind. Injected by tests. */
+	sleep?: (ms: number) => Promise<void>;
+	withPayerLock: <T>(payerAddress: string, work: () => Promise<T>, holder: LockHolder) => Promise<T>;
 	ensureTenant: (customerId: string) => Promise<string>;
 	safeFetch: SafeFetch;
 	/** Base of the public resolver, ending in `/identifiers/`; builds the `uri` of a Token Status List. */
@@ -302,7 +332,7 @@ export class CredoStatusLists {
 		assertListLengthWithinLimit(entries);
 		await this.assertOwnsList(customerId, did, resource.name);
 
-		const signerDidUrl = await this.signerFor(did);
+		const signerDidUrl = await this.signerFor(customerId, did);
 		const tenantId = await this.deps.ensureTenant(customerId);
 		// Whole seconds: the JWT carries the date as `nbf`, and a verifier rebuilds the credential from the JWT and
 		// requires it to equal the published one, so a fractional second here fails that check (U-53).
@@ -348,20 +378,34 @@ export class CredoStatusLists {
 	}
 
 	/** Veramo-compatible and Ed25519 first (the plugin's own validator reads those), else the first usable key. */
-	private async signerFor(did: string): Promise<string> {
+	private async signerFor(customerId: string, did: string): Promise<string> {
+		const usable = await this.signingMethods(customerId, did);
+		const choice = usable.find((m) => curveOf(m) === 'Ed25519') ?? usable[0];
+		if (!choice) throw new Error(`${did} has no authentication or assertion key to sign the status list with`);
+		return choice.id;
+	}
+
+	/**
+	 * The DID's assertion and authentication methods in document order, those whose key the customer holds in Studio
+	 * first. A DID can list a key of the customer's own ahead of Studio's, and Studio cannot sign with that one.
+	 */
+	private async signingMethods(customerId: string, did: string): Promise<SigningMethod[]> {
 		const { didDocument } = await this.deps.runtime.resolveDid(did);
 		if (!didDocument) throw new Error(`${did} could not be resolved`);
 		const doc = didDocument as unknown as Record<string, any>;
 		const listed: (string | { id: string })[] = [...(doc.assertionMethod ?? []), ...(doc.authentication ?? [])];
-		const ids = listed.map((entry) => (typeof entry === 'string' ? entry : entry.id));
-		const methods: { id: string; type?: string; publicKeyJwk?: { crv?: string } }[] = doc.verificationMethod ?? [];
-		const usable = ids
+		const methods: SigningMethod[] = doc.verificationMethod ?? [];
+		const usable = listed
+			.map((entry) => (typeof entry === 'string' ? entry : entry.id))
 			.map((id) => methods.find((m) => m.id === (id.startsWith('#') ? `${did}${id}` : id)))
-			.filter((m): m is NonNullable<typeof m> => !!m);
-		const isEd = (m: (typeof usable)[number]) => m.type?.startsWith('Ed25519') || m.publicKeyJwk?.crv === 'Ed25519';
-		const choice = usable.find(isEd) ?? usable[0];
-		if (!choice) throw new Error(`${did} has no authentication or assertion key to sign the status list with`);
-		return choice.id;
+			.filter((m): m is SigningMethod => !!m);
+		const held = await Promise.all(
+			usable.map(async (method) => {
+				const publicKeyHex = publicKeyHexFromVerificationMethod(method as unknown as Record<string, unknown>);
+				return !!publicKeyHex && (await this.deps.store.findOwnedKey(customerId, { publicKeyHex })) !== null;
+			})
+		);
+		return held.includes(true) ? usable.filter((_, i) => held[i]) : usable;
 	}
 
 	/** Publishes one version under the payer lock and returns the resolver-shaped metadata of what was written. */
@@ -389,7 +433,7 @@ export class CredoStatusLists {
 			);
 		const result = alreadyLocked
 			? await publish()
-			: await this.deps.withPayerLock(await this.payerFor(customerId, network), publish);
+			: await this.deps.withPayerLock(await this.payerFor(customerId, network), publish, { customerId, network });
 		if (result.state !== 'finished') {
 			throw new Error(`Failed to publish the status list on ${did}: ${result.reason ?? result.state}`);
 		}
@@ -528,7 +572,9 @@ export class CredoStatusLists {
 			result.statusList = JSON.parse(JSON.stringify(content));
 			return result;
 		};
-		return publish ? this.deps.withPayerLock(await this.payerFor(customerId, network), run) : run();
+		return publish
+			? this.deps.withPayerLock(await this.payerFor(customerId, network), run, { customerId, network })
+			: run();
 	}
 
 	private async updateBitstring(
@@ -621,7 +667,9 @@ export class CredoStatusLists {
 			summary.statusList = JSON.parse(JSON.stringify(content));
 			return summary;
 		};
-		return publish ? this.deps.withPayerLock(await this.payerFor(customerId, network), run) : run();
+		return publish
+			? this.deps.withPayerLock(await this.payerFor(customerId, network), run, { customerId, network })
+			: run();
 	}
 
 	// -------------------------------------------------------------------------------------- check
@@ -913,33 +961,36 @@ export class CredoStatusLists {
 			throw new Error(`A Token Status List named '${options.name}' already exists under ${did}`);
 		}
 
-		const { didUrl, alg } = await this.tokenSigner(did);
+		const { didUrl, alg } = await this.tokenSigner(customerId, did);
 		const uri = getTokenStatusListUri({ did, name: options.name, resolverUrl: this.deps.resolverUrl });
 		const tenantId = await this.deps.ensureTenant(customerId);
 		const payer = await this.payerFor(customerId, network);
 		const resourceId = randomUUID();
-		await this.deps.withPayerLock(payer, () =>
-			this.deps.runtime.withTenant(tenantId, async (session) => {
-				if (!session.statusLists) throw new NotImplementedByEngineError(ENGINE, 'createTokenStatusList');
-				const jwt = await session.statusLists.createTokenStatusList({
-					didUrl,
-					alg,
-					uri,
-					bits,
-					size,
-					ttlSeconds: options.ttlSeconds,
-				});
-				// Bytes, not a string: a string is read as base64 by the resource registrar (spike finding 1)
-				const result = await session.createResource(did, {
-					id: resourceId,
-					name: options.name,
-					resourceType: tokenStatusListResourceType,
-					version: this.now().toISOString(),
-					data: new TextEncoder().encode(jwt),
-				});
-				if (result.state !== 'finished')
-					throw new Error(`Failed to publish the Token Status List: ${result.reason ?? result.state}`);
-			})
+		await this.deps.withPayerLock(
+			payer,
+			() =>
+				this.deps.runtime.withTenant(tenantId, async (session) => {
+					if (!session.statusLists) throw new NotImplementedByEngineError(ENGINE, 'createTokenStatusList');
+					const jwt = await session.statusLists.createTokenStatusList({
+						didUrl,
+						alg,
+						uri,
+						bits,
+						size,
+						ttlSeconds: options.ttlSeconds,
+					});
+					// Bytes, not a string: a string is read as base64 by the resource registrar (spike finding 1)
+					const result = await session.createResource(did, {
+						id: resourceId,
+						name: options.name,
+						resourceType: tokenStatusListResourceType,
+						version: this.now().toISOString(),
+						data: new TextEncoder().encode(jwt),
+					});
+					if (result.state !== 'finished')
+						throw new Error(`Failed to publish the Token Status List: ${result.reason ?? result.state}`);
+				}),
+			{ customerId, network }
 		);
 		return { uri, name: options.name, bits, size, resourceId };
 	}
@@ -957,36 +1008,76 @@ export class CredoStatusLists {
 		await this.assertOwnsList(customerId, did, parsed.name);
 		if (!this.deps.runtime.readTokenStatusList)
 			throw new NotImplementedByEngineError(ENGINE, 'readTokenStatusList');
-		const { didUrl, alg } = await this.tokenSigner(did);
+		const { didUrl, alg } = await this.tokenSigner(customerId, did);
 		const tenantId = await this.deps.ensureTenant(customerId);
 		const payer = await this.payerFor(customerId, network);
 		const read = this.deps.runtime.readTokenStatusList.bind(this.deps.runtime);
 
 		// Read, change and write inside the payer lock, so two updates to one list cannot overwrite each other
-		await this.deps.withPayerLock(payer, async () => {
-			const current = await read(did, parsed.name);
-			if (!current || current.format !== 'jwt') throw new Error(`Token Status List ${listUri} not found`);
-			const token = current.statusList as string;
-			const { bits } = readStatusList(decodeStatusListToken(token).payload);
-			for (const { index, status } of updates) {
-				if (!Number.isInteger(status) || status < 0 || status >= 2 ** bits)
-					throw new Error(`Status ${status} does not fit in ${bits} bit(s)`);
-				if (!Number.isInteger(index) || index < 0) throw new Error(`Invalid index ${index}`);
-			}
-			await this.deps.runtime.withTenant(tenantId, async (session) => {
-				if (!session.statusLists) throw new NotImplementedByEngineError(ENGINE, 'updateTokenStatusList');
-				const jwt = await session.statusLists.updateTokenStatusList({ didUrl, alg, token, updates });
-				const result = await session.createResource(did, {
-					id: randomUUID(),
-					name: parsed.name,
-					resourceType: tokenStatusListResourceType,
-					version: this.now().toISOString(),
-					data: new TextEncoder().encode(jwt),
+		await this.deps.withPayerLock(
+			payer,
+			async () => {
+				const current = await this.readUpToDate(did, parsed.name, read);
+				if (!current || current.format !== 'jwt') throw new Error(`Token Status List ${listUri} not found`);
+				const token = current.statusList as string;
+				const entries = readStatusList(decodeStatusListToken(token).payload);
+				const { bits } = entries;
+				for (const { index, status } of updates) {
+					if (!Number.isInteger(status) || status < 0 || status >= 2 ** bits)
+						throw new Error(`Status ${status} does not fit in ${bits} bit(s)`);
+					if (!Number.isInteger(index) || index < 0) throw new Error(`Invalid index ${index}`);
+				}
+				// Revocation is final: a suspension or reactivation decided before it must not undo it
+				const applied = updates.filter(
+					({ index, status }) =>
+						status === TOKEN_STATUS_REVOKED || statusAt(entries, index) !== TOKEN_STATUS_REVOKED
+				);
+				if (applied.length === 0) return;
+				const written = { resourceId: randomUUID(), version: this.now().toISOString() };
+				await this.deps.runtime.withTenant(tenantId, async (session) => {
+					if (!session.statusLists) throw new NotImplementedByEngineError(ENGINE, 'updateTokenStatusList');
+					const jwt = await session.statusLists.updateTokenStatusList({
+						didUrl,
+						alg,
+						token,
+						updates: applied,
+					});
+					const result = await session.createResource(did, {
+						id: written.resourceId,
+						name: parsed.name,
+						resourceType: tokenStatusListResourceType,
+						version: written.version,
+						data: new TextEncoder().encode(jwt),
+					});
+					if (result.state !== 'finished')
+						throw new Error(`Failed to publish the Token Status List: ${result.reason ?? result.state}`);
 				});
-				if (result.state !== 'finished')
-					throw new Error(`Failed to publish the Token Status List: ${result.reason ?? result.state}`);
-			});
-		});
+				// Before the lock is released, so the next writer knows which version it must build on
+				await this.deps.versions?.record(did, parsed.name, written);
+			},
+			{ customerId, network }
+		);
+	}
+
+	/**
+	 * The latest version of a list, for building the next one on. The node that answers can be a block behind the one
+	 * the last write went to, and a version built on an old copy would drop the statuses set since. So a copy older than
+	 * the last version Studio wrote is read again, and the write is refused if the node does not catch up.
+	 */
+	private async readUpToDate(did: string, name: string, read: NonNullable<CredoRuntime['readTokenStatusList']>) {
+		const last = await this.deps.versions?.last(did, name);
+		const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+		for (let attempt = 1; ; attempt++) {
+			const current = await read(did, name);
+			if (!last || (current && (current.resourceId === last.resourceId || current.version > last.version)))
+				return current;
+			if (attempt === STALE_READ_ATTEMPTS) {
+				throw new LedgerUnavailableError(
+					`The ledger node has not yet caught up with the last update of status list '${name}'. Nothing was changed`
+				);
+			}
+			await sleep(STALE_READ_PAUSE_MS);
+		}
 	}
 
 	/** Never throws: a list that cannot be fetched or verified is `verified: false` and the verifier must fail closed. */
@@ -1037,18 +1128,11 @@ export class CredoStatusLists {
 	}
 
 	/** The signing key of a DID for Token Status Lists: its first assertion or authentication key. */
-	private async tokenSigner(did: string): Promise<{ didUrl: string; alg: TokenStatusListAlg }> {
-		const { didDocument } = await this.deps.runtime.resolveDid(did);
-		if (!didDocument) throw new Error(`${did} could not be resolved`);
-		const doc = didDocument as unknown as Record<string, any>;
-		const listed: (string | { id: string })[] = [...(doc.assertionMethod ?? []), ...(doc.authentication ?? [])];
-		for (const entry of listed) {
-			const id = typeof entry === 'string' ? entry : entry.id;
-			const absoluteId = id.startsWith('#') ? `${did}${id}` : id;
-			const method = (doc.verificationMethod ?? []).find((m: { id: string }) => m.id === absoluteId);
-			const crv = method?.publicKeyJwk?.crv;
-			if (crv === 'P-256') return { didUrl: absoluteId, alg: 'ES256' };
-			if (crv === 'Ed25519' || method?.type?.startsWith('Ed25519')) return { didUrl: absoluteId, alg: 'EdDSA' };
+	private async tokenSigner(customerId: string, did: string): Promise<{ didUrl: string; alg: TokenStatusListAlg }> {
+		for (const method of await this.signingMethods(customerId, did)) {
+			const curve = curveOf(method);
+			if (curve === 'P-256') return { didUrl: method.id, alg: 'ES256' };
+			if (curve === 'Ed25519') return { didUrl: method.id, alg: 'EdDSA' };
 		}
 		throw new Error(`${did} has no P-256 or Ed25519 key to sign a Token Status List with`);
 	}

@@ -72,6 +72,10 @@ to `true`, then define below environment variables in `.env` file:
 2. `EXTERNAL_DB_ENCRYPTION_KEY`: Secret key used to encrypt the Veramo key-specific database tables. This adds a layer
    of protection by not storing the database in plaintext.
 3. `EXTERNAL_DB_CERTIFICATE`: Custom CA certificate required to connect to the database (optional).
+4. `EXTERNAL_DB_LOCK_POOL_MAX_PER_CUSTOMER`: Most ledger-lock connections one customer's ledger writes hold at once
+   (Default: `2`, one per network).
+5. `EXTERNAL_DB_LOCK_POOL_RESERVED`: Ledger-lock connections that ledger writes leave free for other work; testnet writes
+   leave twice as many (Default: `2`). See [`docs/deployment-checklist.md`](docs/deployment-checklist.md).
 
 #### API Authentication using LogTo
 

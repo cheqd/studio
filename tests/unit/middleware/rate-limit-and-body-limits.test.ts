@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import express from 'express';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { jsonBodyParsers, bodyLimits } from '../../../src/middleware/body-parsers.js';
 import {
+	clientAddressKey,
 	createRateLimiter,
 	customerRateLimiter,
 	ipRateLimiter,
@@ -76,14 +77,93 @@ describe('rate limiting', () => {
 		expect((await fetch(`${base}/x`)).status).toBe(200);
 	});
 
-	it('bounds the number of tracked keys', async () => {
-		let n = 0;
-		const limiter = createRateLimiter({ windowMs: 60_000, max: 1, key: () => `k${n++}`, maxKeys: 5 });
+	/** A limiter called directly, so a test can make many requests from many keys. */
+	function direct(options: { max: number; maxKeys: number; windowMs?: number }) {
+		let now = 1_000;
+		const limiter = createRateLimiter({
+			windowMs: 60_000,
+			...options,
+			key: (request) => request.ip,
+			now: () => now,
+		});
+		const call = (ip: string): number => {
+			let status = 200;
+			const response = {
+				setHeader: () => undefined,
+				status: (code: number) => ((status = code), response),
+				json: () => response,
+			};
+			limiter({ ip } as express.Request, response as unknown as express.Response, () => undefined);
+			return status;
+		};
+		return { call, advance: (ms: number) => (now += ms) };
+	}
+
+	it('keeps the count of a limited key while the table is full of other keys', () => {
+		const { call } = direct({ max: 2, maxKeys: 5 });
+		expect([call('a'), call('a'), call('a')]).toEqual([200, 200, 429]);
+		for (let i = 0; i < 50; i++) call(`other-${i}`);
+		expect(call('a')).toBe(429);
+	});
+
+	it('still limits a new key when the table is full, and does not restart its count when room appears', () => {
+		const { call, advance } = direct({ max: 2, maxKeys: 5 });
+		for (let i = 0; i < 5; i++) call(`early-${i}`);
+		advance(30_000);
+		expect([call('late'), call('late'), call('late')]).toEqual([200, 200, 429]);
+		advance(31_000); // the early windows have ended, the late one has not
+		expect(call('late')).toBe(429);
+		advance(30_000);
+		expect(call('late')).toBe(200);
+	});
+
+	it('serves other new keys while the table is full', () => {
+		const { call } = direct({ max: 100, maxKeys: 5 });
+		for (let i = 0; i < 500; i++) expect(call(`k${i}`)).toBe(200);
+	});
+
+	it('counts public IPv6 addresses by /64, and IPv4 and private proxy addresses one by one', () => {
+		const key = clientAddressKey;
+		expect(key('2a00:1450:4009:81f::1')).toBe(key('2a00:1450:4009:081f:ffff:1:2:3'));
+		expect(key('2a00:1450:4009:81f::1')).not.toBe(key('2a00:1450:4009:820::1'));
+		expect(key('::ffff:203.0.113.7')).toBe('203.0.113.7');
+		expect(key('::ffff:cb00:7107')).toBe('203.0.113.7');
+		expect(key('64:ff9b::203.0.113.7')).toBe('203.0.113.7');
+		expect(key('203.0.113.7')).not.toBe(key('203.0.113.8'));
+		expect(key('fd00::1')).not.toBe(key('fd00::2'));
+		expect(key('fe80::1%eth0')).not.toBe(key('fe80::2%eth0'));
+		expect(key(undefined)).toBe('unknown');
+	});
+
+	/** The statuses of five requests that each claim a different client address, at a limit of three. */
+	async function withForwardedFor(trustProxy: string | undefined, forwarded: (i: number) => string) {
 		const app = express();
-		app.use(limiter);
+		const setting = trustProxySetting(trustProxy);
+		if (setting !== undefined) app.set('trust proxy', setting);
+		app.use(ipRateLimiter(config));
 		app.get('/x', (_req, res) => res.json({}));
 		const base = await listen(app);
-		for (let i = 0; i < 20; i++) expect((await fetch(`${base}/x`)).status).toBe(200);
+		const statuses: number[] = [];
+		for (let i = 0; i < 5; i++) {
+			statuses.push((await fetch(`${base}/x`, { headers: { 'x-forwarded-for': forwarded(i) } })).status);
+		}
+		return statuses;
+	}
+
+	it.each([undefined, 'true', ' TRUE ', '0.0.0.0/0, ::/0'])(
+		'does not take the client address from a header the client wrote (TRUST_PROXY=%p)',
+		async (setting) => {
+			const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+			expect(await withForwardedFor(setting, (i) => `198.51.100.${i}`)).toEqual([200, 200, 200, 429, 429]);
+			expect(warn).toHaveBeenCalledTimes(setting === undefined ? 0 : 1);
+			warn.mockRestore();
+		}
+	);
+
+	it('with a hop count, uses the address the proxy added and ignores what came before it', async () => {
+		expect(await withForwardedFor('1', (i) => `198.51.100.${i}, 203.0.113.7`)).toEqual([200, 200, 200, 429, 429]);
+		expect(await withForwardedFor('1', (i) => `203.0.113.${i}`)).toEqual([200, 200, 200, 200, 200]);
+		expect(await withForwardedFor('1', (i) => `2a00:1450:4009:81f::${i}`)).toEqual([200, 200, 200, 429, 429]);
 	});
 
 	it('reads limits from the environment and ignores invalid values', () => {
@@ -93,7 +173,7 @@ describe('rate limiting', () => {
 		).toMatchObject({ enabled: false, ipMax: 50, customerMax: 600 });
 		expect(trustProxySetting(undefined)).toBeUndefined();
 		expect(trustProxySetting('1')).toBe(1);
-		expect(trustProxySetting('true')).toBe(true);
+		expect(trustProxySetting('false')).toBe(false);
 		expect(trustProxySetting('loopback')).toBe('loopback');
 		expect(isRateLimitExempt({ path: '/did/create' })).toBe(false);
 		expect(isRateLimitExempt({ path: '/healthcheck-not-exempt' })).toBe(false);

@@ -16,6 +16,7 @@ const accreditation = {
 	},
 };
 
+let stored: Record<string, unknown> = accreditation;
 let recorded: 'credo' | 'veramo' = 'credo';
 const engines: Record<string, Record<string, jest.Mock>> = {};
 const make = (status: number) => ({
@@ -28,7 +29,7 @@ const make = (status: number) => ({
 
 jest.unstable_mockModule('../../../../src/services/identity/index.js', () => ({
 	IdentityServiceStrategySetup: class {
-		agent = { resolve: async () => ({ json: async () => accreditation }) };
+		agent = { resolve: async () => ({ json: async () => stored }) };
 		routed = async () => engines[recorded];
 		engine = async () => engines[recorded];
 	},
@@ -73,6 +74,7 @@ const run = async (action: 'revoke' | 'suspend' | 'reinstate') => {
 };
 
 beforeEach(() => {
+	stored = accreditation;
 	recorded = 'credo';
 });
 
@@ -99,4 +101,25 @@ describe('accreditation status changes that would change nothing', () => {
 		expect(response.statusCode).toBe(200);
 		expect(engines.credo.revokeCredentials).toHaveBeenCalledTimes(1);
 	});
+});
+
+describe('an accreditation issued without a status list entry', () => {
+	it.each(['revoke', 'suspend', 'reinstate'] as const)(
+		'%s answers 400 no_status_entry on both engines',
+		async (action) => {
+			const { credentialStatus: _none, ...without } = accreditation;
+			stored = without;
+			for (const engine of ['veramo', 'credo'] as const) {
+				recorded = engine;
+				engines[engine] = make(0);
+				const response = await run(action);
+				expect(response.statusCode).toBe(400);
+				expect(response.body).toEqual({
+					error: expect.stringMatching(/issued without a credentialStatus/),
+					code: 'no_status_entry',
+				});
+				expect(engines[engine].revokeCredentials).not.toHaveBeenCalled();
+			}
+		}
+	);
 });

@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { startHarness, type Harness } from './harness/app.js';
+import { startHarness, type Harness, type Tenant } from './harness/app.js';
 import { expectNoLeak } from './helpers.js';
 
 let h: Harness;
@@ -50,9 +50,10 @@ describe('POST /admin/api-key/create', () => {
 		const f = forged();
 		const res = await h.request('POST', '/admin/api-key/create', {
 			as: h.tenantB,
+			mode: 'portal',
 			body: { name: 'forged', ...f.body },
 			query: f.query,
-			headers: f.headers,
+			// Without the forged headers: a session that also sends `customer-id` is refused outright
 		});
 		expect(res.status).toBe(201);
 		await expectVictimUntouched(before);
@@ -63,14 +64,6 @@ describe('POST /admin/api-key/create', () => {
 
 describe('POST /key/create', () => {
 	it('[POST /key/create] attaches the new key to the caller, not the customerId named in the request', async () => {
-		h.stubVeramo('createKey', async () => {
-			const kid = randomBytes(32).toString('hex');
-			await h.query(
-				`INSERT INTO "key" ("kid","kms","type","publicKeyHex","meta") VALUES ($1,'postgres','Ed25519',$1,'{}')`,
-				[kid]
-			);
-			return { kid, kms: 'postgres', type: 'Ed25519', publicKeyHex: kid };
-		});
 		const before = await h.snapshot(h.tenantA);
 		const f = forged();
 		const res = await h.request('POST', '/key/create', {
@@ -88,21 +81,6 @@ describe('POST /key/create', () => {
 
 describe('POST /did/create', () => {
 	it('[POST /did/create] attaches the new DID to the caller, not the customerId named in the request', async () => {
-		h.stubVeramo('createKey', async () => {
-			const kid = randomBytes(32).toString('hex');
-			await h.query(
-				`INSERT INTO "key" ("kid","kms","type","publicKeyHex","meta") VALUES ($1,'postgres','Ed25519',$1,'{}')`,
-				[kid]
-			);
-			return { kid, kms: 'postgres', type: 'Ed25519', publicKeyHex: kid };
-		});
-		h.stubVeramo('createDid', async (_agent: unknown, _network: unknown, doc: any) => {
-			await h.query(
-				`INSERT INTO "identifier" ("did","provider","alias","saveDate","updateDate") VALUES ($1,'did:cheqd:testnet',$1,now(),now())`,
-				[doc.id]
-			);
-			return { did: doc.id, provider: 'did:cheqd:testnet', keys: [], services: [] };
-		});
 		const before = await h.snapshot(h.tenantA);
 		const f = forged();
 		const res = await h.request('POST', '/did/create', {
@@ -115,6 +93,34 @@ describe('POST /did/create', () => {
 		await expectVictimUntouched(before);
 		const [row] = await h.query('SELECT "customerId" FROM "identifier" WHERE "did" = $1', [res.body.did]);
 		expect(row.customerId).toBe(h.tenantB.customerId);
+	});
+});
+
+describe('POST /credential-status/create/encrypted', () => {
+	it("[POST /credential-status/create/encrypted] is gone for everyone, and writes nothing under another tenant's DID", async () => {
+		const before = await h.snapshot(h.tenantA);
+		const send = (owner: Tenant) =>
+			h.request('POST', '/credential-status/create/encrypted', {
+				as: h.tenantB,
+				query: { listType: 'BitstringStatusList', statusPurpose: 'revocation' },
+				body: {
+					did: owner.did,
+					statusListName: 'new-encrypted-list',
+					paymentConditions: [
+						{
+							feePaymentAddress: 'cheqd1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqzr3k7p',
+							feePaymentAmount: 20,
+							feePaymentWindow: 10,
+						},
+					],
+				},
+			});
+		const [own, others] = [await send(h.tenantB), await send(h.tenantA)];
+		expect(own.status).toBe(410);
+		expect(others.status).toBe(410);
+		expect(others.text).toBe(own.text);
+		expect(h.allWrites()).toEqual([]);
+		await expectVictimUntouched(before);
 	});
 });
 

@@ -1,4 +1,4 @@
-import { describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import {
 	LedgerIndexer,
 	ledgerIndexerConfig,
@@ -78,7 +78,7 @@ describe('LedgerIndexer.runOnce', () => {
 			noSleep
 		);
 		expect(await indexer.runOnce()).toEqual({ checked: 2, failed: 0, aborted: false });
-		expect(selects[0]).toEqual([7, 24]);
+		expect(selects[0]).toEqual([7, 24, []]);
 		expect(writes).toHaveLength(2);
 		expect(writes[0]).toEqual([
 			'cheqd1a',
@@ -144,6 +144,64 @@ describe('LedgerIndexer.runOnce', () => {
 		await indexer.runOnce();
 		await indexer.runOnce();
 		expect(writes[0]).toEqual(writes[1]);
+	});
+});
+
+describe('LedgerIndexer with a row that cannot be stored', () => {
+	const addresses = ['cheqd1a', 'cheqd1b', 'cheqd1c', 'cheqd1d', 'cheqd1e'];
+	/** Refuses the rows of the given addresses with a Postgres error code, and honours the skipped addresses. */
+	function refusingDb(refused: string[], code: string) {
+		const stored: string[] = [];
+		const db: Queryable = {
+			query: async (sql: string, parameters: unknown[] = []) => {
+				if (!sql.includes('INSERT INTO "ledgerAddressActivity"')) {
+					const skipped = parameters[2] as string[];
+					return addresses.filter((a) => !skipped.includes(a)).map(funded);
+				}
+				if (refused.includes(parameters[0] as string)) throw Object.assign(new Error('refused'), { code });
+				stored.push(parameters[0] as string);
+				return [];
+			},
+		};
+		return { db, stored };
+	}
+	const source = () => ({ summarise: async () => ({ ...EMPTY_SUMMARY }) });
+	let errors: ReturnType<typeof jest.spyOn>;
+	beforeEach(() => {
+		errors = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+	});
+	afterEach(() => {
+		errors.mockRestore();
+	});
+
+	it('goes on with the rest of the batch, however many values are refused', async () => {
+		const { db, stored } = refusingDb(addresses.slice(0, 4), '22P05');
+		const indexer = new LedgerIndexer(() => db, config, source, noSleep);
+		expect(await indexer.runOnce()).toEqual({ checked: 1, failed: 4, aborted: false });
+		expect(stored).toEqual(['cheqd1e']);
+	});
+
+	it('leaves the address out of the next batches for an hour, then tries it again', async () => {
+		const { db, stored } = refusingDb(['cheqd1a'], '22003');
+		let clock = 1_000_000_000;
+		const indexer = new LedgerIndexer(
+			() => db,
+			config,
+			source,
+			noSleep,
+			() => clock
+		);
+		expect(await indexer.runOnce()).toMatchObject({ checked: 4, failed: 1 });
+		expect(await indexer.runOnce()).toMatchObject({ checked: 4, failed: 0 });
+		clock += 61 * 60_000;
+		expect(await indexer.runOnce()).toMatchObject({ checked: 4, failed: 1 });
+		expect(stored).not.toContain('cheqd1a');
+	});
+
+	it('stops when the database itself keeps failing', async () => {
+		const { db } = refusingDb(addresses, '08006');
+		const indexer = new LedgerIndexer(() => db, config, source, noSleep);
+		expect(await indexer.runOnce()).toEqual({ checked: 0, failed: 3, aborted: true });
 	});
 });
 

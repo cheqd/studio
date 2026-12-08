@@ -10,6 +10,7 @@ import { APIGuard } from './auth/auth-gaurd.js';
 import { createAuthRuleRepository } from './auth/routes/auth-rules.js';
 import type { IOAuthProvider } from './auth/oauth/abstract.js';
 import type { UnsuccessfulResponseBody } from '../types/shared.js';
+import { requestBodyRefusal } from './body-parsers.js';
 
 dotenv.config();
 
@@ -46,6 +47,9 @@ export class Authentication {
 
 	public async handleError(error: Error, request: Request, response: Response, next: NextFunction) {
 		if (error) {
+			// A body that is too large or not valid JSON fails before authentication, and is not an authentication failure
+			const refusal = requestBodyRefusal(error);
+			if (refusal) return response.status(refusal.status).send({ error: refusal.error });
 			return response.status(StatusCodes.UNAUTHORIZED).send({
 				error: `${error.message}`,
 			});

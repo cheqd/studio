@@ -6,6 +6,7 @@ import {
 	networkOfDid,
 } from '../../../../src/services/identity/engine/veramo-payer-lock.js';
 import type { VeramoPayerLock } from '../../../../src/services/identity/engine/veramo-payer-lock.js';
+import type { CustomerEntity } from '../../../../src/database/entities/customer.entity.js';
 import { withPayerLock } from '../../../../src/services/identity/ledger-lock.js';
 import type { LockDataSource } from '../../../../src/services/identity/ledger-lock.js';
 import type { IIdentityService } from '../../../../src/services/identity/index.js';
@@ -156,6 +157,19 @@ describe('createVeramoPayerLock', () => {
 		await Promise.all([write(1), write(2), credoLike, write(3)]);
 		expect(overlap).toBe(1);
 		expect([...order].sort((a, b) => a - b)).toEqual([1, 2, 3, 99]);
+	});
+
+	it('says whose write it is, so the lock connections can be shared between customers', async () => {
+		const spy = jest.fn(withPayerLock);
+		const lock = createVeramoPayerLock({
+			resolveAddress: async () => 'cheqd1holder',
+			withPayerLock: spy as unknown as typeof withPayerLock,
+			lockSource: sqlite,
+		});
+		await lock.run(customer, 'testnet', async () => 'a');
+		expect(spy.mock.calls[0][3]).toEqual({
+			holder: { customerId: (customer as CustomerEntity).customerId, network: 'testnet' },
+		});
 	});
 
 	it('runs unlocked when there is no customer, no network or no payment account', async () => {

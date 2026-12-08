@@ -12,6 +12,8 @@ import { UserService } from '../../services/api/user.js';
 import type { CustomerEntity } from '../../database/entities/customer.entity.js';
 import { buildSubscriptionData } from '../../services/track/helpers.js';
 import { linkStripeCustomer } from '../../services/admin/stripe-customer-link.js';
+import { withPayerLock } from '../../services/identity/ledger-lock.js';
+import { sharedPayerLockSource } from '../../services/identity/payer-lock-pool.js';
 
 dotenv.config();
 export class WebhookController {
@@ -90,7 +92,26 @@ export class WebhookController {
 		}
 	}
 
+	/**
+	 * Stripe can deliver a customer's events together and out of order. Each is handled on its own, so an older one
+	 * cannot finish after a newer one and put back the roles of the plan the customer has left. The lock is the one
+	 * ledger writes use: it waits in memory and has its own connection pool, so a burst of events cannot use up the
+	 * main pool that the work itself needs.
+	 */
+	private oneAtATime<T>(stripeSubscription: Stripe.Subscription, work: () => Promise<T>): Promise<T> {
+		const { paymentProviderId } = buildSubscriptionData(stripeSubscription);
+		return withPayerLock(sharedPayerLockSource(), `stripe-customer:${paymentProviderId}`, work);
+	}
+
 	async handleSubscriptionCreate(
+		stripe: Stripe,
+		stripeSubscription: Stripe.Subscription,
+		customer?: CustomerEntity
+	): Promise<void> {
+		return this.oneAtATime(stripeSubscription, () => this.createSubscription(stripe, stripeSubscription, customer));
+	}
+
+	private async createSubscription(
 		stripe: Stripe,
 		stripeSubscription: Stripe.Subscription,
 		customer?: CustomerEntity
@@ -217,6 +238,19 @@ export class WebhookController {
 	}
 
 	async handleSubscriptionUpdate(stripe: Stripe, stripeSubscription: Stripe.Subscription): Promise<void> {
+		return this.oneAtATime(stripeSubscription, async () => {
+			// The event holds the subscription as it was when the event was made; only Stripe knows how it is now
+			const current = await stripe.subscriptions.retrieve(stripeSubscription.id);
+			if (current.status === 'canceled') return this.cancelSubscription(current);
+			return this.updateSubscription(stripe, current);
+		});
+	}
+
+	async handleSubscriptionCancel(_stripe: Stripe, stripeSubscription: Stripe.Subscription): Promise<void> {
+		return this.oneAtATime(stripeSubscription, () => this.cancelSubscription(stripeSubscription));
+	}
+
+	private async updateSubscription(stripe: Stripe, stripeSubscription: Stripe.Subscription): Promise<void> {
 		const data = buildSubscriptionData(stripeSubscription);
 		const operation = OperationNameEnum.SUBSCRIPTION_UPDATE;
 
@@ -250,13 +284,10 @@ export class WebhookController {
 		}
 
 		const [customer, product] = await Promise.all([
-			CustomerService.instance.findbyPaymentProviderId(data.paymentProviderId),
+			this.customerOf(operation, data.subscriptionId, data.paymentProviderId),
 			stripe.products.retrieve(data.productId),
 		]);
-
-		if (customer) {
-			await this.syncLogtoRoles(operation, customer.customerId, product);
-		}
+		await this.syncLogtoRoles(operation, customer.customerId, product);
 
 		await eventTracker.notify({
 			message: EventTracker.compileBasicNotification(
@@ -267,7 +298,7 @@ export class WebhookController {
 		});
 	}
 
-	async handleSubscriptionCancel(stripe: Stripe, stripeSubscription: Stripe.Subscription): Promise<void> {
+	private async cancelSubscription(stripeSubscription: Stripe.Subscription): Promise<void> {
 		const data = buildSubscriptionData(stripeSubscription);
 		const operation = OperationNameEnum.SUBSCRIPTION_CANCEL;
 
@@ -293,22 +324,55 @@ export class WebhookController {
 			throw new Error(message);
 		}
 
-		const [customer, product] = await Promise.all([
-			CustomerService.instance.findbyPaymentProviderId(data.paymentProviderId),
-			stripe.products.retrieve(data.productId),
-		]);
-
-		if (customer) {
-			await this.syncLogtoRoles(operation, customer.customerId, product);
-		}
+		const customer = await this.customerOf(operation, data.subscriptionId, data.paymentProviderId);
+		// The roles belong to the customer, not to the subscription: one that is still running keeps them
+		const running = await SubscriptionService.instance.findCurrent(customer);
+		if (!running) await this.syncLogtoRoles(operation, customer.customerId);
 
 		await eventTracker.notify({
 			message: EventTracker.compileBasicNotification(
-				`Subscription canceled with id: ${data.subscriptionId}.`,
+				`Subscription canceled with id: ${data.subscriptionId}.${running ? ' Roles kept: another subscription is running.' : ''}`,
 				operation
 			),
 			severity: 'info',
 		});
+	}
+
+	/**
+	 * The Studio customer a subscription belongs to. An account that was matched to Stripe by email may have no Stripe
+	 * customer id, so the subscription's own record is the fallback, and the id is saved for next time (#943). With no
+	 * customer this throws: the webhook then answers 500 and Stripe sends the event again.
+	 */
+	private async customerOf(
+		operation: OperationNameEnum,
+		subscriptionId: string,
+		paymentProviderId: string
+	): Promise<CustomerEntity> {
+		const linked = await CustomerService.instance.findbyPaymentProviderId(paymentProviderId);
+		if (linked) return linked;
+
+		const customer = (await SubscriptionService.instance.get(subscriptionId))?.customer;
+		if (!customer) {
+			const message = EventTracker.compileBasicNotification(
+				`No customer found for subscription with id: ${subscriptionId}. Roles were not changed.`,
+				operation
+			);
+			await eventTracker.notify({ message, severity: 'error' });
+			throw new Error(message);
+		}
+		const link = await linkStripeCustomer(customer, paymentProviderId, (update) =>
+			CustomerService.instance.update(update)
+		);
+		if (link.outcome === 'conflict') {
+			await eventTracker.notify({
+				message: EventTracker.compileBasicNotification(
+					`Customer ${customer.customerId} is linked to another Stripe customer; the link was not changed. Stripe customer: ${paymentProviderId}`,
+					operation
+				),
+				severity: 'error',
+			});
+		}
+		return customer;
 	}
 
 	private async handleCustomerRoleAssignment(
@@ -372,7 +436,7 @@ export class WebhookController {
 	private async syncLogtoRoles(
 		operation: OperationNameEnum,
 		customerId: string,
-		product: Stripe.Response<Stripe.Product>
+		product?: Stripe.Response<Stripe.Product>
 	) {
 		const logToHelper = new LogToHelper();
 		const setupResp = await logToHelper.setup();
@@ -395,6 +459,7 @@ export class WebhookController {
 			switch (operation) {
 				case OperationNameEnum.SUBSCRIPTION_CREATE:
 				case OperationNameEnum.SUBSCRIPTION_UPDATE:
+					if (!product) throw new Error('A plan is needed to assign roles');
 					return await this.handleCustomerRoleAssignment(operation, logToHelper, user.logToId, product);
 				case OperationNameEnum.SUBSCRIPTION_CANCEL:
 					return await this.handleCustomerRoleRemoval(operation, logToHelper, user.logToId);

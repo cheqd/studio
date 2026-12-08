@@ -1,0 +1,14 @@
+diff --git a/node_modules/@verida/vda-did-resolver/dist/resolver.js b/node_modules/@verida/vda-did-resolver/dist/resolver.js
+index 4fe4819..c166cad 100644
+--- a/node_modules/@verida/vda-did-resolver/dist/resolver.js
++++ b/node_modules/@verida/vda-did-resolver/dist/resolver.js
+@@ -172,7 +172,8 @@ var VdaDidResolver = /** @class */ (function () {
+                         _d.label = 2;
+                     case 2:
+                         _d.trys.push([2, 4, , 5]);
+-                        return [4 /*yield*/, axios_1.default.get(endpointUri, {
++                        // Studio patch: the endpoints come from the DID's own record, so Studio supplies the request
++                        return [4 /*yield*/, this.options.get(endpointUri, {
+                                 timeout: this.options.timeout ? this.options.timeout : this.defaultTimeout
+                             })];
+                     case 3:
