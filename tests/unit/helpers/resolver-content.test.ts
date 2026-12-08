@@ -19,9 +19,9 @@ beforeAll(async () => {
 });
 afterAll(() => new Promise((resolve) => server.close(resolve)));
 
-const get = async (type: string | null, status = 200) => {
+const get = async (type: string | null, status = 200, body: string | Uint8Array<ArrayBuffer> = 'content') => {
 	resolved = () => {
-		const response = new globalThis.Response('content', { status });
+		const response = new globalThis.Response(body, { status });
 		response.headers.delete('content-type');
 		if (type) response.headers.set('content-type', type);
 		return response;
@@ -60,6 +60,28 @@ describe('content returned by the resolver', () => {
 		const response = await get(type);
 		expect(response.headers.get('content-type')).toMatch(/^application\/octet-stream/);
 		expect(response.headers.get('content-disposition')).toBe('attachment');
+	});
+
+	it.each(['image/png', 'application/pdf', 'application/cbor', 'application/octet-stream', 'text/html'])(
+		'sends %s content byte for byte',
+		async (type) => {
+			const bytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x00, 0xff, 0xfe]);
+			const response = await get(type, 200, bytes);
+			expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+		}
+	);
+
+	it.each([
+		['text/plain; ,text/html=1', 'text/plain; charset=utf-8'],
+		['text/plain; a="x', 'text/plain; charset=utf-8'],
+		['application/json;=', 'application/json; charset=utf-8'],
+		['image/png; ,text/html=1', 'image/png'],
+		['application/ld+json; profile="a\\"b"; v=1', 'application/ld+json; profile="a\\"b"; v=1; charset=utf-8'],
+	])('answers %s with well-formed parameters only', async (type, sent) => {
+		const response = await get(type);
+		expect(response.status).toBe(200);
+		expect(response.headers.get('content-type')).toBe(sent);
+		expect(await response.text()).toBe('content');
 	});
 
 	it('is sandboxed and never sniffed, and keeps the status', async () => {

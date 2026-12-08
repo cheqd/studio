@@ -8,15 +8,23 @@ import type { Response } from 'express';
 const PASSIVE_TYPES =
 	/^(application\/([a-z0-9.-]+\+)?(json|jwt|sd-jwt|cbor|cwt)|application\/(json5|pdf|octet-stream)|text\/plain|image\/(png|jpeg|gif|webp))$/;
 const FALLBACK_TYPE = 'application/octet-stream';
+/** The passive types that are text. The others are sent byte for byte: decoding them would change them. */
+const TEXT_TYPES = /^(application\/([a-z0-9.-]+\+)?(json|jwt|sd-jwt)|application\/json5|text\/plain)$/;
+/** `; name=value` parameters as RFC 9110 writes them. Express throws on a header with a malformed one. */
+const PARAMETERS = /^(\s*;\s*[\w!#$%&'*+.^`|~-]+=([\w!#$%&'*+.^`|~-]+|"([ !#-[\]-~]|\\[ -~])*"))*\s*$/;
+
+const mediaType = (header: string) => header.split(';')[0].trim().toLowerCase();
 
 export function passiveContentType(header: string | null): string {
-	const type = (header ?? '').split(';')[0].trim().toLowerCase();
-	return header && PASSIVE_TYPES.test(type) ? header : FALLBACK_TYPE;
+	const type = mediaType(header ?? '');
+	if (!header || !PASSIVE_TYPES.test(type)) return FALLBACK_TYPE;
+	return PARAMETERS.test(header.slice(header.split(';')[0].length)) ? header : type;
 }
 
 export async function sendResolverContent(response: Response, resolved: globalThis.Response): Promise<Response> {
 	const contentType = passiveContentType(resolved.headers.get('Content-Type'));
-	const body = new TextDecoder().decode(await resolved.arrayBuffer());
+	const bytes = Buffer.from(await resolved.arrayBuffer());
+	const body = TEXT_TYPES.test(mediaType(contentType)) ? new TextDecoder().decode(bytes) : bytes;
 
 	response.setHeader('Content-Type', contentType);
 	response.setHeader('X-Content-Type-Options', 'nosniff');
