@@ -36,7 +36,7 @@ describe('POST /admin/organisation/update', () => {
 			query: f.query,
 			headers: f.headers,
 		});
-		expect(res.status).toBeLessThan(500);
+		expect(res.status).toBe(200);
 		await expectVictimUntouched(before);
 		const [b] = await h.query('SELECT "name" FROM "customer" WHERE "customerId" = $1', [h.tenantB.customerId]);
 		expect(b.name).toBe('Renamed By B');
