@@ -150,14 +150,22 @@ signed credential) in `authorityGrant.claims` so the replacement can be built.
 
 ## KYA-OS delegations
 
-Off unless `ENABLE_KYA_OS_DELEGATIONS=true`. A `delegation` grant is a KYA-OS `DelegationCredential` as a compact
+Off unless `ENABLE_KYA_OS_DELEGATIONS=true`: until then a new delegation, or a new expiry for one, is a 403
+`feature_disabled`. A `delegation` grant is a KYA-OS `DelegationCredential` as a compact
 VC-JWT, signed with an Ed25519 key the organisation DID lists under `assertionMethod` (409 `issuer_key_unsupported`
 without one). Its `credentialStatus` is a `BitstringStatusListEntry` on a list of at least 131,072 one-bit entries,
 which Studio publishes under the organisation DID as a plain `BitstringStatusListCredential` with an `eddsa-jcs-2022`
-proof, and signs again on every revocation. These lists are separate from the ones `/credential-status` writes, and no other
-route can write to them (409 `status_list_managed`; the same holds for the Token Status Lists of agent credentials). If
-the organisation has replaced its key, the list is signed again before the next delegation goes on it. `expiresAt` is
-required.
+proof, and signs again on every revocation. These lists are separate from the ones `/credential-status` writes, and no
+other route can write to them (409 `status_list_managed`).
+
+`expiresAt` is required, and no later than the maximum for every grant (365 days from now, or
+`AGENT_GRANT_MAX_LIFETIME_DAYS`). Give a delegation the shortest life that works, hours or days rather than months:
+see the check of who is calling, below.
+
+When the organisation changes its keys in Studio, its delegation lists are signed again like its other lists. The
+delegations are not: KYA-OS refuses one signed by a key that is no longer under `assertionMethod`, so grant again after
+replacing that key, or keep the old key listed until they expire. An organisation left with no Ed25519 key cannot
+publish a revocation (409 `issuer_key_unsupported`); KYA-OS refuses all its delegations meanwhile.
 
 What a relying party using `@kya-os/mcp` (checked with 1.23.0) has to configure:
 

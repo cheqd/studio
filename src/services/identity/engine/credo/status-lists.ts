@@ -90,6 +90,8 @@ interface SigningMethod {
 interface SigningState {
 	documents: EngineDidDocument[];
 	methods: SigningMethod[];
+	/** `methods`, and those whose key the customer holds but Credo has no link for: enough for a raw signature. */
+	held: SigningMethod[];
 }
 const curveOf = (method: SigningMethod): string | undefined =>
 	method.type?.startsWith('Ed25519') ? 'Ed25519' : method.publicKeyJwk?.crv;
@@ -249,6 +251,10 @@ function signedByKeyOf(jwt: string, document: EngineDidDocument): boolean {
 	const key = method ? publicKeyOf(method) : null;
 	return !!key && verifySignature(token, key);
 }
+
+/** The key for a list of delegations: Ed25519 and listed for assertion, the only kind KYA-OS accepts. */
+const delegationMethod = ({ documents, held }: SigningState): SigningMethod | undefined =>
+	held.find(({ id }) => documents.every((document) => ed25519AssertionKeyIds(document).includes(id)));
 
 /** Refuses an oversize list before anything is allocated. */
 function assertListLengthWithinLimit(length: number, label = 'statusListLength'): void {
@@ -486,9 +492,14 @@ export class CredoStatusLists {
 	 *
 	 * A key must be listed both on the ledger and in Studio's own record of the DID. Just after a key change the node that
 	 * answers can still serve the old document, and the record alone does not show a change made outside Studio. The
-	 * ledger is read again while the two have no key in common or, with `settled`, while they differ at all.
+	 * ledger is read again while the two have no key in common that `canSign` or, with `settled`, while they differ at all.
 	 */
-	private async signingState(customerId: string, did: string, settled = false): Promise<SigningState> {
+	private async signingState(
+		customerId: string,
+		did: string,
+		settled = false,
+		canSign: (state: SigningState) => boolean = ({ methods }) => methods.length > 0
+	): Promise<SigningState> {
 		const tenantId = await this.deps.ensureTenant(customerId);
 		const recorded = await this.deps.runtime.withTenant(tenantId, (session) => {
 			if (!session.statusLists) throw new NotImplementedByEngineError(ENGINE, 'recordedDid');
@@ -507,16 +518,16 @@ export class CredoStatusLists {
 			const { didDocument } = await this.deps.runtime.resolveDid(did, { fresh: true });
 			if (!didDocument) throw new Error(`${did} could not be resolved`);
 			const methods: SigningMethod[] = [];
+			const held: SigningMethod[] = [];
 			for (const method of listedMethods(didDocument)) {
 				const publicKeyHex = publicKeyHexOf(method);
 				if (!publicKeyHex || inRecord.get(method.id) !== publicKeyHex) continue;
-				const held = await this.deps.store.findOwnedKey(customerId, { publicKeyHex });
-				if (held && linked.get(method.id) === held.kid) methods.push(method);
+				const key = await this.deps.store.findOwnedKey(customerId, { publicKeyHex });
+				if (key) held.push(method);
+				if (key && linked.get(method.id) === key.kid) methods.push(method);
 			}
-			const same = sameKeys(didDocument, recorded.didDocument);
-			if (same || (methods.length > 0 && !settled)) {
-				return { documents: [didDocument, recorded.didDocument], methods };
-			}
+			const state = { documents: [didDocument, recorded.didDocument], methods, held };
+			if (sameKeys(didDocument, recorded.didDocument) || (canSign(state) && !settled)) return state;
 			if (attempt === STALE_READ_ATTEMPTS) {
 				throw new LedgerUnavailableError(
 					`The DID document of ${did} on the ledger does not have the keys Studio last wrote. Nothing was changed`
@@ -1170,7 +1181,7 @@ export class CredoStatusLists {
 			await this.payerFor(customerId, network),
 			async () => {
 				// The key is chosen under the lock a key change also takes, so it cannot be replaced before the list is written
-				const state = await this.signingState(customerId, did);
+				const state = await this.signingState(customerId, did, false, (found) => !!delegationMethod(found));
 				const list = await this.signRevocations(customerId, did, uri, createBitstring(size, 1), state);
 				await this.write(customerId, did, network, { name: options.name }, BITSTRING_TYPE, list, 'locked');
 			},
@@ -1231,7 +1242,7 @@ export class CredoStatusLists {
 				const bits = decodeBitstring(current.credentialSubject.encodedList);
 				const added = indexes.filter((index) => getBitstringStatus(bits, index, 1) === 0);
 				for (const index of added) setBitstringStatus(bits, index, 1, 1);
-				const state = await this.signingState(customerId, did, settled);
+				const state = await this.signingState(customerId, did, settled, (found) => !!delegationMethod(found));
 				if (added.length === 0 && state.documents.every((document) => isSignedByCurrentKey(current, document)))
 					return false;
 				// The `id` the list was published with, which is what the credentials on it name
@@ -1243,15 +1254,9 @@ export class CredoStatusLists {
 		);
 	}
 
-	/** The list signed whole by an Ed25519 key that the DID lists for assertion, the only kind KYA-OS accepts. */
-	private async signRevocations(
-		customerId: string,
-		did: string,
-		uri: string,
-		bits: Uint8Array,
-		{ documents, methods }: SigningState
-	) {
-		const method = methods.find(({ id }) => documents.every((doc) => ed25519AssertionKeyIds(doc).includes(id)));
+	/** The list signed whole, over its statuses too, unlike Studio's enveloped lists. */
+	private async signRevocations(customerId: string, did: string, uri: string, bits: Uint8Array, state: SigningState) {
+		const method = delegationMethod(state);
 		const publicKeyHex = method && publicKeyHexOf(method);
 		const held = publicKeyHex ? await this.deps.store.findOwnedKey(customerId, { publicKeyHex }) : null;
 		if (!method || !held) throw new DelegationKeyMissingError(did);

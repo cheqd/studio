@@ -11,7 +11,8 @@ export interface DelegationInput {
 	agentDid: string;
 	scopes: string[];
 	issuedAt: Date;
-	expiresAt?: Date;
+	/** Always set: whoever holds a delegation may be able to use it, so it must not last for ever. */
+	expiresAt: Date;
 	status: { uri: string; index: number };
 }
 
@@ -39,7 +40,7 @@ export async function issueDelegationJwt(signer: DidSigner, input: DelegationInp
 	if (signer.alg !== 'EdDSA') throw new Error('A KYA-OS delegation is signed with an Ed25519 key');
 	const seconds = (date: Date) => Math.floor(date.getTime() / 1000);
 	const nbf = seconds(input.issuedAt);
-	const exp = input.expiresAt ? seconds(input.expiresAt) : undefined;
+	const exp = seconds(input.expiresAt);
 	const iso = (epochSeconds: number) => new Date(epochSeconds * 1000).toISOString();
 	const credentialId = `urn:uuid:${input.id}`;
 	const vc = {
@@ -48,14 +49,14 @@ export async function issueDelegationJwt(signer: DidSigner, input: DelegationInp
 		type: ['VerifiableCredential', 'DelegationCredential'],
 		issuer: input.issuerDid,
 		issuanceDate: iso(nbf),
-		...(exp !== undefined ? { expirationDate: iso(exp) } : {}),
+		expirationDate: iso(exp),
 		credentialSubject: {
 			id: input.agentDid,
 			delegation: {
 				id: input.id,
 				issuerDid: input.issuerDid,
 				subjectDid: input.agentDid,
-				constraints: { scopes: input.scopes, ...(exp !== undefined ? { notAfter: exp } : {}) },
+				constraints: { scopes: input.scopes, notAfter: exp },
 				status: 'active',
 			},
 		},
@@ -66,7 +67,7 @@ export async function issueDelegationJwt(signer: DidSigner, input: DelegationInp
 		sub: input.agentDid,
 		jti: credentialId,
 		nbf,
-		...(exp !== undefined ? { exp } : {}),
+		exp,
 		vc,
 	};
 	const encode = (value: unknown) => toString(fromString(JSON.stringify(value)), 'base64url');

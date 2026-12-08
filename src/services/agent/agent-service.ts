@@ -97,7 +97,7 @@ export interface GrantInput {
 export interface IssuedAuthority {
 	grant: AuthorityGrantWithStatus;
 	credential: { format: 'sd-jwt-vc' | 'jwt'; value: unknown };
-	/** `untested` for KYA-OS delegations until the owner switches them on for good (gate T9), absent otherwise. */
+	/** `untested` for KYA-OS delegations, absent otherwise. */
 	label?: 'untested';
 }
 
@@ -1761,7 +1761,7 @@ export class AgentService {
 	private requireDelegationsEnabled(): void {
 		if (!this.kyaOsEnabled()) {
 			throw featureDisabled(
-				'KYA-OS delegations are switched off (ENABLE_KYA_OS_DELEGATIONS). They are untested until gate T9 passes.'
+				'KYA-OS delegations are not available on this service yet. Use a tool-scope grant to limit what an agent may do.'
 			);
 		}
 	}
@@ -1774,7 +1774,7 @@ export class AgentService {
 		issuerDid: string,
 		scopes: string[],
 		now: Date,
-		expiresAt: Date | undefined
+		expiresAt: Date
 	) {
 		requireCapabilities(
 			engine,
@@ -1785,12 +1785,7 @@ export class AgentService {
 			'revokeOnBitstringList'
 		);
 		// The key first: an issuer KYA-OS would refuse costs no ledger write and no index
-		const issuer = await resolveDidKeys(engine, issuerDid);
-		if (issuer.deactivated) throw conflict('The issuer DID is deactivated');
-		const kid = await engineMethod(engine, 'ed25519AssertionKey')(issuerDid, customer);
-		const key = issuer.keys.find((candidate) => candidate.kid === kid);
-		if (!key) throw issuerKeyUnsupported(issuerDid);
-
+		await this.delegationKey(customer, engine, issuerDid);
 		const statusFormat = 'SignedBitstringStatusList' as const;
 		const { list, index } = await this.takeStatusIndex(
 			customer,
@@ -1799,6 +1794,8 @@ export class AgentService {
 			'agent-delegation',
 			statusFormat
 		);
+		// Read again: taking the index can wait on a key change, and KYA-OS refuses a key that is no longer listed
+		const key = await this.delegationKey(customer, engine, issuerDid);
 		const value = await issueDelegationJwt(didSigner(engine, customer, issuerDid, key), {
 			id: this.newId(),
 			issuerDid,
@@ -1817,6 +1814,16 @@ export class AgentService {
 			statusFormat,
 			credential: { format: 'jwt' as const, value },
 		};
+	}
+
+	/** The key of the issuer, as the ledger has it now, that a delegation can be signed with. */
+	private async delegationKey(customer: CustomerEntity, engine: IdentityEngine, issuerDid: string) {
+		const issuer = await resolveDidKeys(engine, issuerDid, true);
+		if (issuer.deactivated) throw conflict('The issuer DID is deactivated');
+		const kid = await engineMethod(engine, 'ed25519AssertionKey')(issuerDid, customer);
+		const key = issuer.keys.find((candidate) => candidate.kid === kid);
+		if (!key) throw issuerKeyUnsupported(issuerDid);
+		return key;
 	}
 
 	/** KYA-OS delegation, only reachable with `ENABLE_KYA_OS_DELEGATIONS=true`. The UI must show its label. */

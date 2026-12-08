@@ -9,6 +9,7 @@ import {
 	Kms,
 	TokenStatusListService,
 } from '@credo-ts/core';
+import { decodeBitstring, getBitstringStatus } from '@credo-ts/cheqd';
 import { CredentialPlugin } from '@veramo/credential-w3c';
 import { Cheqd } from '@cheqd/did-provider-cheqd';
 import { AgentService } from '../../../../src/services/agent/agent-service.js';
@@ -17,6 +18,8 @@ import { CredoEngine } from '../../../../src/services/identity/engine/credo/cred
 import { createStatusListSession } from '../../../../src/services/identity/engine/credo/status-lists-session.js';
 import type { CredoTenantSession, DidKeyLink } from '../../../../src/services/identity/engine/credo/ports.js';
 import type { EngineDidDocument } from '../../../../src/services/identity/engine/types.js';
+import { mapEngineError } from '../../../../src/helpers/engine-errors.js';
+import { kyaOsRelyingParty } from '../../../helpers/kya-os-verifier.js';
 import { FakeStore as FakeAgentStore, World } from '../../agent/fakes.js';
 import { customer, FakeRuntime, FakeStore } from './fakes.js';
 
@@ -428,5 +431,161 @@ describe('the proof of a Bitstring list whose key changes', () => {
 		const result = await engine.updateUnencryptedStatusList(did, 'BitstringStatusList', update, alice);
 		expect(result).toMatchObject({ updated: [true], published: true });
 		expect(await verified()).toBe(true);
+	});
+});
+
+describe('the list of KYA-OS delegations, read by @kya-os/mcp, when the organisation’s keys change', () => {
+	const RESOLVER = 'https://resolver.cheqd.net/1.0/identifiers/';
+	// A new relying party each time: the library keeps the result of a signature check for a while
+	const party = () =>
+		kyaOsRelyingParty(
+			(async (input: unknown) => {
+				const url = String(input).slice(RESOLVER.length);
+				const body = url.includes('?')
+					? (await runtime.readResource(url)).resource
+					: runtime.documents.get(url);
+				const headers = { 'content-type': 'application/json' };
+				return new Response(JSON.stringify(body ?? {}), { status: body ? 200 : 404, headers });
+			}) as typeof fetch,
+			RESOLVER
+		);
+	const verify = (jwt: string) => party().verifier.verifyDelegationJwt(jwt);
+	const revokedByKya = { valid: false, code: 'delegation_revoked' };
+	let organisation: string;
+	let delegations: AgentService;
+
+	beforeEach(async () => {
+		jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+		organisation = (await engine.createDid('testnet', { id: '' }, alice)).did;
+		jest.spyOn(agentStore, 'countOwnedDids').mockResolvedValue(1);
+		delegations = new AgentService({
+			store: agentStore,
+			engineFor: async () => engine,
+			kyaOsDelegationsEnabled: () => true,
+		});
+	});
+
+	async function delegate() {
+		const { agentId } = await delegations.register(alice, {
+			name: 'a',
+			network: 'testnet',
+			actsForDid: organisation,
+		});
+		const issued = await delegations.grantAuthority(alice, agentId, {
+			grantType: 'delegation',
+			scopes: ['read'],
+			expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+		});
+		const revoke = () => delegations.revokeAuthority(alice, agentId, issued.grant.id);
+		return { jwt: issued.credential.value as string, revoke };
+	}
+	/** The organisation's document with `key-<old>` replaced by a new key of the same type. */
+	async function replacing(old: 1 | 2, fragment: string) {
+		const type = old === 1 ? 'P-256' : 'Ed25519';
+		const { publicKeyHex } = await engine.createKey(old === 1 ? 'Secp256r1' : 'Ed25519', alice);
+		const document = clone(runtime.documents.get(organisation)!);
+		return documentWithNewKey(document, { fragment, type, publicKeyHex }, `${organisation}#key-${old}`);
+	}
+	const signer = () => JSON.parse(latest()).proof.verificationMethod.split('#')[1];
+
+	it('is signed again and keeps every revocation, through a key change and the updates after it', async () => {
+		const before = [await delegate(), await delegate()];
+		await before[0].revoke();
+		expect([await verify(before[0].jwt), await verify(before[1].jwt)]).toMatchObject([
+			revokedByKya,
+			{ valid: true },
+		]);
+		const versions = runtime.published.length;
+
+		await engine.updateDid(await replacing(2, 'key-3'), alice);
+		expect([runtime.published.length, signer()]).toEqual([versions + 1, 'key-3']);
+		const after = [await delegate(), await delegate(), await delegate()];
+		// The list needed no further signature, and these are on it
+		expect(runtime.published).toHaveLength(versions + 1);
+		for (const { jwt } of after) expect(await verify(jwt)).toMatchObject({ valid: true });
+
+		await after[0].revoke();
+		await after[1].revoke();
+		expect(await verify(after[0].jwt)).toMatchObject(revokedByKya);
+		expect(await verify(after[1].jwt)).toMatchObject(revokedByKya);
+		expect(await verify(after[2].jwt)).toMatchObject({ valid: true });
+		const bits = decodeBitstring(JSON.parse(latest()).credentialSubject.encodedList);
+		expect([0, 1, 2, 3, 4].map((index) => getBitstringStatus(bits, index, 1))).toEqual([1, 0, 1, 1, 0]);
+		// One signed by the key that was replaced is refused for that, whatever the list says
+		expect(await verify(before[1].jwt)).toMatchObject({ valid: false, code: 'key_not_authorized' });
+	});
+
+	it('is left alone, with its delegations, when another key changes', async () => {
+		const { jwt } = await delegate();
+		const versions = runtime.published.length;
+		await engine.updateDid(await replacing(1, 'key-3'), alice);
+		expect(runtime.published).toHaveLength(versions);
+		expect(await verify(jwt)).toMatchObject({ valid: true });
+	});
+
+	it('is named when it could not be signed, and put right before the next delegation goes on it', async () => {
+		await (await delegate()).revoke();
+		const next = await replacing(2, 'key-3');
+		runtime.failPublish = 'node unreachable';
+		const [{ name }] = [...agentStore.lists.values()];
+		await expect(engine.updateDid(next, alice)).rejects.toMatchObject({
+			code: 'status_lists_not_signed',
+			lists: [name],
+		});
+		runtime.failPublish = undefined;
+		expect(signer()).toBe('key-2');
+		const { jwt } = await delegate();
+		expect(signer()).toBe('key-3');
+		expect(await verify(jwt)).toMatchObject({ valid: true });
+	});
+
+	it('is not signed with the old key when the node that answers still has the old document', async () => {
+		const { revoke } = await delegate();
+		const old = clone(runtime.documents.get(organisation)!);
+		await engine.updateDid(await replacing(2, 'key-3'), alice);
+		const versions = runtime.published.length;
+		runtime.behind = [old, old];
+		pauses = 0;
+		await revoke();
+		expect([pauses, runtime.published.length, signer()]).toEqual([2, versions + 1, 'key-3']);
+	});
+
+	it('takes a delegation signed by the new key when the key changes while its index is taken', async () => {
+		const next = await replacing(2, 'key-3');
+		const reserve = agentStore.reserveStatusIndex.bind(agentStore);
+		jest.spyOn(agentStore, 'reserveStatusIndex').mockImplementationOnce(async (...args) => {
+			await engine.updateDid(next, alice);
+			return reserve(...args);
+		});
+		const { jwt } = await delegate();
+		expect(kidOf(jwt)).toBe(`${organisation}#key-3`);
+		expect(await verify(jwt)).toMatchObject({ valid: true });
+	});
+
+	it('is signed by a held key the organisation lists for assertion only', async () => {
+		const added = await replacing(2, 'key-3');
+		Object.assign(added, {
+			authentication: [`${organisation}#key-1`],
+			assertionMethod: [`${organisation}#key-3`],
+		});
+		await engine.updateDid(added, alice);
+		const { jwt, revoke } = await delegate();
+		const inStudio = () => engine.verifyCredential(jwt, { verifyStatus: true }, alice);
+		expect(await inStudio()).toMatchObject({ verified: true });
+		expect(signer()).toBe('key-3');
+		expect(await verify(jwt)).toMatchObject({ valid: true });
+		await revoke();
+		expect(await verify(jwt)).toMatchObject(revokedByKya);
+		expect(await inStudio()).toMatchObject({ verified: false, error: { errorCode: 'revoked' } });
+	});
+
+	it('cannot be signed once the organisation has no Ed25519 key, and says so', async () => {
+		const { jwt, revoke } = await delegate();
+		const document = clone(runtime.documents.get(organisation)!);
+		document.authentication = document.assertionMethod = [`${organisation}#key-1`];
+		await expect(engine.updateDid(document, alice)).rejects.toMatchObject({ code: 'status_lists_not_signed' });
+		const refused = await revoke().catch((error: unknown) => error);
+		expect(mapEngineError(refused)).toMatchObject({ status: 409, code: 'issuer_key_unsupported' });
+		expect(await verify(jwt)).toMatchObject({ valid: false });
 	});
 });

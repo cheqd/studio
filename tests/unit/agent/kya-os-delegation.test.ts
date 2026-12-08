@@ -19,7 +19,7 @@ import type { FakeStore, World } from './fakes.js';
 
 /**
  * Gate T9 without the network: what Studio issues is judged by `@kya-os/mcp` itself, over a fake cheqd resolver that
- * serves the fake ledger. `tests/integration/kya-os-delegation-live.test.ts` runs the same verifier on testnet.
+ * serves the fake ledger. `tests/integration/agent-interop-live.test.ts` runs the same verifier on testnet.
  */
 let world: World;
 let store: FakeStore;
@@ -81,11 +81,13 @@ describe('the delegation Studio issues, read by @kya-os/mcp', () => {
 		});
 	});
 
-	it('needs an expiry', async () => {
+	it('needs an expiry, within the maximum for every grant', async () => {
 		const actsForDid = await seedOrganisationDid(world, customerA);
 		const agent = await service.register(customerA, { name: 'a', network: 'testnet', actsForDid });
 		const grant = { grantType: 'delegation' as const, scopes: ['read'] };
 		expect(await codeOf(service.grantAuthority(customerA, agent.agentId, grant))).toBe('400 invalid_request');
+		const tooLong = service.grantAuthority(customerA, agent.agentId, { ...grant, expiresAt: inDays(366) });
+		await expect(tooLong).rejects.toThrow('later than the platform maximum (365 days from now)');
 		expect(world.bitstringLists.size).toBe(0);
 	});
 
@@ -195,6 +197,16 @@ describe('the delegation Studio issues, read by @kya-os/mcp', () => {
 });
 
 describe('what @kya-os/mcp refuses', () => {
+	it('a delegation that has expired', async () => {
+		const { jwt } = await delegate({ expiresAt: new Date(Date.now() + 60_000).toISOString() });
+		expect(await party.verifier.verifyDelegationJwt(jwt)).toMatchObject({ valid: true });
+		const later = Date.now() + 10 * 60_000;
+		const clock = jest.spyOn(Date, 'now').mockReturnValue(later);
+		const result = await kyaOsRelyingParty(resolver, RESOLVER_URL).verifier.verifyDelegationJwt(jwt);
+		clock.mockRestore();
+		expect(result).toMatchObject({ valid: false, code: 'delegation_expired' });
+	});
+
 	it('a revoked delegation, while another on the same list stays valid', async () => {
 		const first = await delegate();
 		const second = await delegate({ organisation: first.organisation });
@@ -369,6 +381,8 @@ describe('expiry changes', () => {
 		enabled = false;
 		const change = service.changeGrantExpiry(customerA, agent.agentId, issued.grant.id, { expiresAt: inDays(30) });
 		expect(await codeOf(change)).toBe('403 feature_disabled');
+		const again = service.grantAuthority(customerA, agent.agentId, { grantType: 'delegation', scopes: ['read'] });
+		await expect(again).rejects.toThrow(/^KYA-OS delegations are not available on this service yet\./);
 		await service.revokeAuthority(customerA, agent.agentId, issued.grant.id);
 		expect(await party.verifier.verifyDelegationJwt(jwt)).toMatchObject({ code: 'delegation_revoked' });
 	});

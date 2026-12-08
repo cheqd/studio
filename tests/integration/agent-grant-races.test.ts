@@ -49,6 +49,7 @@ describe('overlapping changes to one grant (Postgres)', { skip }, () => {
 				store: new TypeormAgentStore(),
 				engineFor: async () => new Engine(world, customer.customerId) as never,
 				removalWaitMs: () => 10_000,
+				kyaOsDelegationsEnabled: () => true,
 			});
 		const services: RaceSetup['services'] = [service(), service()];
 		setup = {
@@ -121,6 +122,85 @@ describe('overlapping changes to one grant (Postgres)', { skip }, () => {
 		]);
 		assert.equal(other.outcomes[0].value.state, 'deleted');
 		assert.deepEqual(other.live(), []);
+	});
+
+	it('the same overlaps for a KYA-OS delegation, on its signed list', async () => {
+		const [one, two] = setup.services;
+		const grant = () => ({ grantType: 'delegation' as const, scopes: ['read'], ...inDays(1) });
+		const revoked = await overlap(
+			setup,
+			({ agentId, grantId }) => [
+				() => one.changeGrantExpiry(customer, agentId, grantId, inDays(2)),
+				() => two.revokeAuthority(customer, agentId, grantId),
+			],
+			grant()
+		);
+		assert.equal(revoked.outcomes[0].error?.status, 409);
+		assert.deepEqual(revoked.live(), []);
+		const changed = await overlap(
+			setup,
+			({ agentId, grantId }) => [
+				() => one.revokeAuthority(customer, agentId, grantId),
+				() => two.changeGrantExpiry(customer, agentId, grantId, inDays(2)),
+			],
+			grant()
+		);
+		assert.ok(changed.outcomes[1].value.credential.value);
+		assert.deepEqual(changed.live(), []);
+		const twice = await overlap(
+			setup,
+			({ agentId, grantId }) => [
+				() => one.changeGrantExpiry(customer, agentId, grantId, inDays(2)),
+				() => two.changeGrantExpiry(customer, agentId, grantId, inDays(3)),
+			],
+			grant()
+		);
+		assert.deepEqual(twice.live(), [twice.outcomes[1].value.credential.value]);
+		const deleted = await overlap(
+			setup,
+			({ agentId, grantId }) => [
+				() => one.changeGrantExpiry(customer, agentId, grantId, inDays(2)),
+				() => two.remove(customer, agentId),
+			],
+			grant()
+		);
+		assert.equal(deleted.outcomes[1].value.state, 'deleted');
+		assert.deepEqual(deleted.live(), []);
+	});
+
+	it('finds a list of delegations to sign again and to protect, and keeps it out of the Bitstring lists', async () => {
+		const { TypeOrmStatusListOwnership, TypeOrmStatusListVersions } =
+			await import('../../src/services/identity/engine/credo/status-list-ownership.js');
+		const { CredentialStatusService } = await import('../../src/services/api/credential-status.js');
+		const connection = db.studio.Connection.instance.dbConnection;
+		const ownership = new TypeOrmStatusListOwnership(connection);
+		const { agentId } = await setup.newAgent();
+		const delegation = { grantType: 'delegation' as const, scopes: ['read'], ...inDays(1) };
+		await setup.services[0].grantAuthority(customer, agentId, delegation);
+		await setup.services[0].grantAuthority(customer, agentId, { grantType: 'acts-for' });
+		const rows = await db.query<{ issuerId: string; registryName: string; registryType: string }>(
+			`SELECT "issuerId", "registryName", "registryType" FROM "statusRegistry" ORDER BY "createdAt" DESC LIMIT 2`
+		);
+		const [token, signed] = rows;
+		assert.deepEqual([token.registryType, signed.registryType], ['TokenStatusList', 'SignedBitstringStatusList']);
+		const did = signed.issuerId;
+		assert.deepEqual(await ownership.signedLists(customer.customerId, did), [
+			{ name: token.registryName, type: 'TokenStatusList' },
+			{ name: signed.registryName, type: 'SignedBitstringStatusList' },
+		]);
+		assert.deepEqual(await ownership.signedLists(randomUUID(), did), []);
+		assert.equal(await ownership.isDelegationList(did, signed.registryName), true);
+		assert.equal(await ownership.isDelegationList(did, token.registryName), false);
+		assert.equal(await ownership.isDelegationList('did:cheqd:testnet:x', signed.registryName), false);
+
+		const versions = new TypeOrmStatusListVersions(connection);
+		const written = { resourceId: 'a', version: new Date().toISOString(), builtOn: 1 };
+		await versions.record(did, signed.registryName, 'SignedBitstringStatusList', written);
+		assert.deepEqual(await versions.last(did, signed.registryName, 'SignedBitstringStatusList'), written);
+
+		const list = async (query: object) =>
+			(await new CredentialStatusService().listStatusList({ did, ...query } as never, customer)).data?.total;
+		assert.deepEqual([await list({}), await list({ listType: 'BitstringStatusList' })], [2, 0]);
 	});
 
 	it('many requests at once, on both instances, with nothing held in order', async () => {

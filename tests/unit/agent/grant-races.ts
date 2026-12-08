@@ -1,4 +1,4 @@
-import type { AgentService } from '../../../src/services/agent/agent-service.js';
+import type { AgentService, GrantInput } from '../../../src/services/agent/agent-service.js';
 import type { CustomerEntity } from '../../../src/database/entities/customer.entity.js';
 import { FakeEngine, type World } from './fakes.js';
 
@@ -32,9 +32,14 @@ export function holdNextStatusWrite(world: World) {
 	return { reached, release };
 }
 
-/** The ledger's value for the status entry of an SD-JWT VC: 0 valid, 1 revoked. */
+/** The ledger's value for the status entry of an SD-JWT VC or a delegation: 0 valid, 1 revoked. */
 export function statusOf(world: World, credential: unknown): number {
 	const body = JSON.parse(Buffer.from(String(credential).split('.')[1] as string, 'base64url').toString('utf8'));
+	if (body.vc) {
+		const { statusListCredential, statusListIndex } = body.vc.credentialStatus;
+		const bits = world.bitstringLists.get(statusListCredential)?.bits as Uint8Array;
+		return ((bits[statusListIndex >> 3] as number) >> (7 - (statusListIndex % 8))) & 1;
+	}
 	const { uri, idx } = body.status.status_list;
 	return world.lists.get(uri)?.entries[idx] as number;
 }
@@ -79,10 +84,11 @@ const settle = (work: Promise<unknown>): Promise<Outcome> =>
  */
 export async function overlap(
 	{ world, customer, services, newAgent }: RaceSetup,
-	operations: (ids: { agentId: string; grantId: string }) => [() => Promise<unknown>, () => Promise<unknown>]
+	operations: (ids: { agentId: string; grantId: string }) => [() => Promise<unknown>, () => Promise<unknown>],
+	grant: GrantInput = { grantType: 'tool-scope', tools: ['search'] }
 ) {
 	const { agentId } = await newAgent();
-	const issued = await services[0].grantAuthority(customer, agentId, { grantType: 'tool-scope', tools: ['search'] });
+	const issued = await services[0].grantAuthority(customer, agentId, grant);
 	const [first, second] = operations({ agentId, grantId: issued.grant.id });
 	const held = holdNextStatusWrite(world);
 	const firstOutcome = settle(first());

@@ -346,6 +346,7 @@ export class FakeEngine {
 	}
 
 	async revokeOnBitstringList(did: string, listUri: string, indexes: number[], customer: CustomerEntity) {
+		await this.world.beforeTokenStatus?.();
 		if (this.world.failNextTokenStatus) {
 			const failure = this.world.failNextTokenStatus;
 			this.world.failNextTokenStatus = undefined;

@@ -22,6 +22,7 @@ import {
 	type CredoStatusLists,
 	type StatusListVersion,
 } from '../../../../src/services/identity/engine/credo/status-lists.js';
+import { buildRevocationList } from '../../../../src/services/identity/engine/credo/bitstring-revocation-list.js';
 import type { CredoTenantSession, DidKeyLink } from '../../../../src/services/identity/engine/credo/ports.js';
 import { publicKeyHexFromJwk } from '../../../../src/services/identity/engine/credo/key-material.js';
 import type { LedgerResourceRead } from '../../../../src/services/identity/engine/credo/status-list-types.js';
@@ -558,6 +559,16 @@ describe('status list updates', () => {
 	});
 });
 
+const delegationListUri = `${URL_BASE}${DID}?resourceName=list&resourceType=BitstringStatusListCredential`;
+const delegationContent = (set: number[]) => {
+	const bits = createBitstring(131072, 1);
+	for (const index of set) setBitstringStatus(bits, index, 1, 1);
+	return {
+		...buildRevocationList(delegationListUri, DID, bits, new Date()),
+		proof: { cryptosuite: 'eddsa-jcs-2022' },
+	};
+};
+
 describe.each([
 	['StatusList2021', 'StatusList2021Revocation', (set: number[]) => sl2021Content(set)],
 	[
@@ -565,9 +576,11 @@ describe.each([
 		'BitstringStatusListCredential',
 		(set: number[]) => bitstringContent(set.map((index): [number, number] => [index, 1])),
 	],
+	['SignedBitstringStatusList', 'BitstringStatusListCredential', (set: number[]) => delegationContent(set)],
 ])('%s updates when the node that answers is behind the last write', (listType, resourceType, content) => {
 	const block = (n: number) => new Date(Date.UTC(2026, 11, 1) + n * 6000);
-	const size = listType === 'StatusList2021' ? 1 : 2;
+	const size = listType === 'BitstringStatusList' ? 2 : 1;
+	const delegations = listType === 'SignedBitstringStatusList';
 	let h: Harness;
 	let engine: CredoEngine;
 	let versions: Map<string, StatusListVersion>;
@@ -578,6 +591,10 @@ describe.each([
 
 	beforeEach(() => {
 		h = harness();
+		const document = h.runtime.didDocuments.get(DID) as Record<string, any>;
+		for (const method of document.verificationMethod) method.controller = DID;
+		document.assertionMethod = document.authentication;
+		h.runtime.signingKey = generateKeyPairSync('ed25519').privateKey;
 		versions = new Map();
 		const first = { ...metaOf(DID, 'first', 'list', resourceType), created: block(0) };
 		ledger = [{ resource: content([]), resourceMetadata: first }];
@@ -609,16 +626,18 @@ describe.each([
 			statusListSleep: async () => undefined,
 		});
 	});
-	const revoke = (index: number) =>
-		engine.updateUnencryptedStatusList(
-			DID,
-			listType,
-			{ statusListName: 'list', statusAction: 1, indices: [index] },
-			alice
-		);
+	const revoke = async (index: number) => {
+		if (delegations) {
+			await engine.revokeOnBitstringList(DID, delegationListUri, [index], alice);
+			return { published: true };
+		}
+		const update = { statusListName: 'list', statusAction: 1, indices: [index] };
+		return engine.updateUnencryptedStatusList(DID, listType, update, alice);
+	};
 	const revoked = () => {
 		const stored = ledger.at(-1)!.resource as any;
-		const list = stored.StatusList2021 ?? stored.bitstringStatusListCredential.credentialSubject;
+		const { credentialSubject } = stored.bitstringStatusListCredential ?? stored;
+		const list = stored.StatusList2021 ?? credentialSubject;
 		const bits = decodeBitstring(list.encodedList);
 		return [5, 6, 7].filter((index) => getBitstringStatus(bits, index, size) === 1);
 	};
@@ -630,6 +649,8 @@ describe.each([
 		lag = [2, 1];
 		await revoke(7);
 		expect(revoked()).toEqual([5, 6, 7]);
+		// Kept under the list's own `registryType`, which is where its `statusRegistry` row is found
+		expect([...versions.keys()]).toEqual([`list|${delegations ? listType : resourceType}`]);
 	});
 
 	it('writes nothing and answers unavailable if the node does not catch up', async () => {
@@ -1441,6 +1462,13 @@ describe('signed Bitstring revocation lists (for KYA-OS)', () => {
 					DID,
 					{ name, resourceType: type },
 					{ statusPurpose: 'revocation', size: 1 },
+					alice
+				),
+			() =>
+				h.engine.updateUnencryptedStatusList(
+					DID,
+					'BitstringStatusList',
+					{ indices: [1], statusListName: name, statusAction: 0 },
 					alice
 				),
 			() =>
