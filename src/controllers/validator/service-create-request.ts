@@ -38,6 +38,13 @@ export class CreateDIDDocumentServiceValidator implements IValidator {
 				error: `service.serviceEndpoint should be an array or a string in object ${service}`,
 			};
 		}
+		// The ledger holds strings only: anything else would be published as "[object Object]"
+		if (
+			Array.isArray(service.serviceEndpoint) &&
+			!service.serviceEndpoint.every((endpoint: unknown) => typeof endpoint === 'string')
+		) {
+			return { valid: false, error: `service.serviceEndpoint should contain only strings in object ${service}` };
+		}
 		// Optional fields validation
 		if (service.priority !== undefined && (typeof service.priority !== 'number' || service.priority < 0)) {
 			return { valid: false, error: `service.priority should be a non-negative number in object ${service}` };

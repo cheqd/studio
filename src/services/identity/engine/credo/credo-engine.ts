@@ -73,6 +73,8 @@ import type {
 } from '../types.js';
 
 const ENGINE = 'credo';
+/** The `provider` in the answer to a DID update. Create and import answer `did:cheqd:<network>`; import takes both. */
+const UPDATED_DID_PROVIDER = 'cheqd';
 const NETWORKS = ['mainnet', 'testnet'];
 const DEFAULT_RESOLVER_URL = 'https://resolver.cheqd.net/1.0/identifiers/';
 
@@ -125,13 +127,19 @@ function importableKey(type: EngineKeyType | string, privateKeyHex: string): Gen
 
 /**
  * The create and update answers as documented for `POST /did/create` and `POST /did/update`: each key with its
- * controller, plus the keys that signed (`controllerKeyRefs`, `controllerKeys`). Public key information only.
+ * controller, plus the keys that signed (`controllerKeyRefs`, `controllerKeys`). Public key information only. The
+ * services are the document's: the `service` table has no columns for `accept`, `priority`, `recipientKeys` and so on.
  */
-function withControllerKeys(identifier: EngineIdentifier, links: DidKeyLink[]): EngineIdentifier {
+function withControllerKeys(
+	identifier: EngineIdentifier,
+	links: DidKeyLink[],
+	document: EngineDidDocument
+): EngineIdentifier {
 	const keys = (identifier.keys ?? []).map((key) => ({ ...key, controller: identifier.did }));
 	const controllerKeyRefs = links.map((link) => link.kmsKeyId);
 	return {
 		...identifier,
+		services: (document.service as EngineIdentifier['services']) ?? [],
 		keys,
 		controllerKeyRefs,
 		controllerKeys: keys.filter((key) => controllerKeyRefs.includes(key.kid)),
@@ -395,7 +403,7 @@ export class CredoEngine implements IdentityEngine {
 			keyIds: links.map((link) => link.kmsKeyId),
 			services: (document.service as Record<string, unknown>[]) ?? [],
 		});
-		return withControllerKeys(saved, links);
+		return withControllerKeys(saved, links, document);
 	}
 
 	async updateDid(
@@ -519,7 +527,8 @@ export class CredoEngine implements IdentityEngine {
 			});
 		});
 		// The ledger transaction of this update, for callers that report it (agent key rotation, U-86)
-		const identifier = withControllerKeys(saved, links);
+		// Veramo answers an update, and only an update, with this provider name. The row keeps the method and network.
+		const identifier = { ...withControllerKeys(saved, links, didDocument), provider: UPDATED_DID_PROVIDER };
 		return result.txHash ? { ...identifier, txHash: result.txHash } : identifier;
 	}
 
@@ -700,7 +709,7 @@ export class CredoEngine implements IdentityEngine {
 		if (!did.startsWith('did:cheqd:'))
 			throw new CredoNotSupportedError('importing DIDs of methods other than cheqd');
 		const network = didNetwork(did);
-		if (provider && provider !== `did:cheqd:${network}`) {
+		if (provider && provider !== UPDATED_DID_PROVIDER && provider !== `did:cheqd:${network}`) {
 			throw new Error(`Provider '${provider}' does not match ${did}`);
 		}
 

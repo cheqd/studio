@@ -48,7 +48,7 @@ export interface CredoVerification {
 	undefinedTerms?: string[];
 	/** Issuers whose DID document lists no assertion key, so that their authentication keys were used */
 	issuersWithoutAssertionKey?: string[];
-	/** The verification method that signed, when Credo could tell (JWT with a DID URL `kid`) */
+	/** The verification method whose key verified the signature of a valid JWT, as its DID document has it */
 	signer?: JsonObject;
 }
 

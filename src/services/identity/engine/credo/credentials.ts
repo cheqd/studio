@@ -246,6 +246,7 @@ export class CredoCredentials {
 		const signature = await this.signer.signWith(customerId, key, signingInput(parts));
 		const issued = jwtToPresentation(assembleJwt(parts, signature));
 		if (!issued) throw new Error('Could not encode the presentation');
+		if (options.challenge) issued.nonce = options.challenge;
 		return issued;
 	}
 
@@ -328,7 +329,9 @@ export class CredoCredentials {
 			);
 		}
 		const holder = jwt ? issuerFromJwt(jwt) : issuerId((input as JsonObject).holder);
-		const result = this.baseResult(outcome, { holder }, warnings);
+		// Veramo names the signer of a JWT presentation `issuer`
+		const parties = jwt && outcome.isValid ? { issuer: holder, holder } : { holder };
+		const result = this.baseResult(outcome, parties, warnings);
 
 		let statusChecked = false;
 		if (options.verifyStatus && outcome.isValid) {
@@ -337,7 +340,8 @@ export class CredoCredentials {
 				.filter((subject): subject is StatusSubject => subject !== null);
 			if (subjects.length > 0) {
 				statusChecked = true;
-				const { failure } = await this.checkStatus(subjects, tenantId, warnings);
+				const { failure, revoked, suspended } = await this.checkStatus(subjects, tenantId, warnings);
+				if (revoked !== undefined) Object.assign(result, { revoked, suspended });
 				if (failure) return this.failed(result, failure, warnings, statusChecked);
 			}
 		}

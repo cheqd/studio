@@ -27,20 +27,6 @@ export const NEEDS_LEDGER: Record<string, string> = {
  * when one of these goes away, so that it is removed here.
  */
 export const KNOWN_DIFFERENCES: Record<string, string[]> = {
-	// `provider` is the DID's method and network, as on create, not "cheqd"
-	'did-update': ['changed $body.provider'],
-	// `type` keeps the caller's types first and "VerifiableCredential" last
-	'credential-issue-jwt': [
-		'changed $body.proof.jwt.$jwt.payload.vc.type[0]',
-		'changed $body.proof.jwt.$jwt.payload.vc.type[1]',
-		'changed $body.type[0]',
-		'changed $body.type[1]',
-	],
-	// No `signer`. The rest is the credential issued by the step above, sent back as the request.
-	'credential-verify-jwt': [
-		'missing $body.signer',
-		'extra [scenario-drift] $request.body.credential.$jwt.header.kid',
-		'changed [scenario-drift] $request.body.credential.$jwt.payload.vc.type[0]',
-		'changed [scenario-drift] $request.body.credential.$jwt.payload.vc.type[1]',
-	],
+	// The credential of the step before, sent back as the request: Credo names its key in the JWT header
+	'credential-verify-jwt': ['extra [scenario-drift] $request.body.credential.$jwt.header.kid'],
 };

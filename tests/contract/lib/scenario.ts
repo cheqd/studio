@@ -453,6 +453,7 @@ export function buildScenario(): Step[] {
 			body: { credential: '{credentialJwt}' },
 			auth: 'api-key',
 			requires: ['credentialJwt'],
+			normalise: { shapeOnlyPaths: ['signer.publicKeyBase58'] },
 		},
 		{
 			tier: 2,
