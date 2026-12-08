@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from '@jest/globals';
-import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
+import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, type JsonWebKey } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import {
 	createBitstring,
@@ -10,7 +10,8 @@ import {
 } from '@credo-ts/cheqd';
 import { CredoEngine } from '../../../../src/services/identity/engine/credo/credo-engine.js';
 import { EncryptedStatusListNotSupportedError } from '../../../../src/services/identity/engine/credo/status-lists.js';
-import type { CredoTenantSession } from '../../../../src/services/identity/engine/credo/ports.js';
+import type { CredoTenantSession, DidKeyLink } from '../../../../src/services/identity/engine/credo/ports.js';
+import { publicKeyHexFromJwk } from '../../../../src/services/identity/engine/credo/key-material.js';
 import type { LedgerResourceRead } from '../../../../src/services/identity/engine/credo/status-list-types.js';
 import { SafeFetchError, type SafeFetch } from '../../../../src/helpers/safe-fetch.js';
 import { EngineGoneError } from '../../../../src/services/identity/engine/errors.js';
@@ -42,6 +43,8 @@ class StatusRuntime extends FakeRuntime {
 	resources = new Map<string, { resource: unknown; meta: ReturnType<typeof metaOf> }>(); // by did url
 	tokenLists = new Map<string, string>(); // `${did}|${name}`
 	didDocuments = new Map<string, Record<string, unknown>>();
+	/** The KMS key of each method, in the tenant's record of its DIDs. */
+	links: DidKeyLink[] = [];
 	signed: unknown[] = [];
 	written: {
 		did: string;
@@ -95,6 +98,10 @@ class StatusRuntime extends FakeRuntime {
 					return result;
 				},
 				statusLists: {
+					recordedDid: async (did) => {
+						const didDocument = this.didDocuments.get(did) as never;
+						return didDocument ? { didDocument, keys: this.links } : null;
+					},
 					signBitstringProof: async (input) => {
 						this.signed.push(input);
 						return 'proof.jwt.value';
@@ -145,6 +152,7 @@ function harness(): Harness {
 				claimed.asked.push(`${customerId}|${did}|${name}`);
 				return claimed.count;
 			},
+			signedLists: async () => [],
 		},
 		withPayerLock: async (address, work) => {
 			events.push(`lock:${address}`);
@@ -158,15 +166,38 @@ function harness(): Harness {
 	store.addPayer('alice', 'testnet', 'cheqd1alice');
 	store.addPayer('bob', 'testnet', 'cheqd1bob');
 	store.identifiers.push({ did: DID, provider: 'did:cheqd:testnet', keyIds: [], services: [], customerId: 'alice' });
+	const h = { engine, store, runtime, events, fetchCalls, fetchBody, claimed };
 	runtime.didDocuments.set(DID, {
 		id: DID,
 		verificationMethod: [
-			{ id: `${DID}#key-1`, type: 'JsonWebKey2020', publicKeyJwk: { kty: 'EC', crv: 'P-256' } },
-			{ id: `${DID}#key-2`, type: 'Ed25519VerificationKey2020' },
+			{ id: `${DID}#key-1`, type: 'JsonWebKey2020', publicKeyJwk: hold(h, '#key-1', newJwk('ec')) },
+			{ id: `${DID}#key-2`, type: 'JsonWebKey2020', publicKeyJwk: hold(h, '#key-2', newJwk('ed25519')) },
 		],
 		authentication: [`${DID}#key-1`, `${DID}#key-2`],
 	});
-	return { engine, store, runtime, events, fetchCalls, fetchBody, claimed };
+	return h;
+}
+
+const newJwk = (type: 'ec' | 'ed25519'): JsonWebKey =>
+	(type === 'ec'
+		? generateKeyPairSync('ec', { namedCurve: 'P-256' })
+		: generateKeyPairSync('ed25519')
+	).publicKey.export({ format: 'jwk' }) as JsonWebKey;
+
+/** Makes a key one that alice holds in Studio, linked to this method of her DID. */
+function hold(h: Pick<Harness, 'store' | 'runtime'>, relativeId: string, jwk: JsonWebKey): JsonWebKey {
+	const kid = publicKeyHexFromJwk(jwk);
+	h.store.keys.push({
+		kid,
+		type: jwk.kty === 'EC' ? 'Secp256r1' : 'Ed25519',
+		publicKeyHex: kid,
+		customerId: 'alice',
+	});
+	h.runtime.links = [
+		...h.runtime.links.filter((link) => link.didDocumentRelativeKeyId !== relativeId),
+		{ didDocumentRelativeKeyId: relativeId, kmsKeyId: kid },
+	];
+	return jwk;
 }
 
 const sl2021Content = (indices: number[] = [], purpose = 'revocation', extra: Record<string, unknown> = {}) => {
@@ -837,7 +868,7 @@ describe('Token Status List', () => {
 		h.runtime.didDocuments.set(DID, {
 			id: DID,
 			verificationMethod: [
-				{ id: `${DID}#key-1`, type: 'JsonWebKey2020', publicKeyJwk: { kty: 'EC', crv: 'P-256' } },
+				{ id: `${DID}#key-1`, type: 'JsonWebKey2020', publicKeyJwk: hold(h, '#key-1', newJwk('ec')) },
 			],
 			assertionMethod: [`${DID}#key-1`],
 		});
@@ -880,26 +911,22 @@ describe('Token Status List', () => {
 	});
 
 	it('signs every kind of list with a key Studio holds when the DID lists an outside key first', async () => {
-		const jwk = (type: 'ec' | 'ed25519') => {
-			const { publicKey } =
-				type === 'ec' ? generateKeyPairSync('ec', { namedCurve: 'P-256' }) : generateKeyPairSync('ed25519');
-			return publicKey.export({ format: 'jwk' });
-		};
 		const method = (id: string, publicKeyJwk: object) => ({
 			id: `${DID}#${id}`,
 			type: 'JsonWebKey2020',
 			controller: DID,
 			publicKeyJwk,
 		});
-		const held = jwk('ed25519');
 		h.runtime.didDocuments.set(DID, {
 			id: DID,
-			verificationMethod: [method('own-ec', jwk('ec')), method('own-ed', jwk('ed25519')), method('key-1', held)],
+			verificationMethod: [
+				method('own-ec', newJwk('ec')),
+				method('own-ed', newJwk('ed25519')),
+				method('key-1', hold(h, '#key-1', newJwk('ed25519'))),
+			],
 			assertionMethod: [`${DID}#own-ec`, `${DID}#own-ed`, `${DID}#key-1`],
 			authentication: [`${DID}#key-1`],
 		});
-		const publicKeyHex = Buffer.from(String(held.x), 'base64url').toString('hex');
-		h.store.keys.push({ kid: publicKeyHex, type: 'Ed25519', publicKeyHex, customerId: 'alice' } as never);
 
 		await h.engine.createTokenStatusList(DID, { name: 'new' }, alice);
 		h.runtime.tokenLists.set(`${DID}|tsl`, signedToken({ alg: 'EdDSA' }).jwt);
@@ -909,7 +936,9 @@ describe('Token Status List', () => {
 	});
 
 	it('never undoes a revocation: a later suspension or reactivation of that entry is left out', async () => {
-		h.runtime.tokenLists.set(`${DID}|tsl`, signedToken({ alg: 'ES256' }).jwt); // 3 revoked, 4 suspended
+		const token = signedToken({ alg: 'ES256' }); // 3 revoked, 4 suspended
+		hold(h, '#key-1', token.jwk);
+		publish(token);
 		await h.engine.setTokenStatus!(DID, uri, [{ index: 3, status: 0 }], alice);
 		expect(h.runtime.written).toHaveLength(0);
 		const updates = [3, 4].map((index) => ({ index, status: 0 as const }));

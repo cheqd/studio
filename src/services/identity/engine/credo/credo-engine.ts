@@ -58,6 +58,7 @@ import type { CredoEngineStore, CredoRuntime, DidKeyLink, StoredKey } from './po
 import { CredoSigner } from './signing.js';
 import { safeFetch as defaultSafeFetch, type SafeFetch } from '../../../../helpers/safe-fetch.js';
 import { CredoStatusLists, type StatusListOwnership, type StatusListVersions } from './status-lists.js';
+import { StatusListsNotSignedError } from '../errors.js';
 import { deactivationGasLimit } from '../deactivation-gas.js';
 import type { EngineAccreditationOutcome, EngineAccreditationVerifyRequest } from '../types.js';
 import type {
@@ -454,6 +455,16 @@ export class CredoEngine implements IdentityEngine {
 			controllerKeyId: current?.controllerKeyId,
 			keyIds: Array.from(new Set([...(current?.keys ?? []).map((k) => k.kid), ...links.map((l) => l.kmsKeyId)])),
 			services: (didDocument.service as Record<string, unknown>[]) ?? [],
+		});
+		// Only now: the lists follow the document, and the document is saved whatever becomes of them
+		await this.statusLists.signLists(did, customer, true).catch((error: unknown) => {
+			const left = error instanceof StatusListsNotSignedError ? error : undefined;
+			if (!left) console.error(`Could not look up the status lists of ${did}:`, error);
+			throw new StatusListsNotSignedError(did, {
+				lists: left?.lists,
+				reason: left?.reason,
+				txHash: result.txHash,
+			});
 		});
 		// The ledger transaction of this update, for callers that report it (agent key rotation, U-86)
 		const identifier = withControllerKeys(saved, links);
@@ -907,6 +918,9 @@ export class CredoEngine implements IdentityEngine {
 		customer: CustomerEntity
 	): Promise<void> {
 		return this.statusLists.setTokenStatus(did, listUri, updates, customer);
+	}
+	signStatusLists(did: string, customer: CustomerEntity): Promise<number> {
+		return this.statusLists.signLists(did, customer);
 	}
 	getTokenStatus(listUri: string, index: number): Promise<EngineTokenStatusReading> {
 		return this.statusLists.getTokenStatus(listUri, index);

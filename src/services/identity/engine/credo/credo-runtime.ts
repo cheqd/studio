@@ -344,7 +344,7 @@ export async function createCredoRuntime(options: CredoRuntimeOptions): Promise<
 				resolveOptions?.resourceMetadata !== undefined
 					? `${did}?resourceMetadata=${resolveOptions.resourceMetadata}`
 					: did;
-			const result = await agent.dids.resolve(url);
+			const result = await agent.dids.resolve(url, { useCache: !resolveOptions?.fresh });
 			return {
 				didDocument: (result.didDocument?.toJSON() as EngineDidDocument | undefined) ?? null,
 				didDocumentMetadata: (result.didDocumentMetadata ?? {}) as EngineDidResolution['didDocumentMetadata'],

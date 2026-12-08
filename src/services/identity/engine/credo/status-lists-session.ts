@@ -5,6 +5,7 @@ import {
 	getKmsKeyIdForVerifiacationMethod,
 	getPublicJwkFromVerificationMethod,
 } from '@credo-ts/core';
+import type { EngineDidDocument } from '../types.js';
 import type { StatusListSession } from './status-list-types.js';
 
 /** The pieces of a Credo tenant agent the status-list session uses. */
@@ -49,14 +50,32 @@ export function bitstringProofPayload({
 	};
 }
 
+/**
+ * The token with `didUrl` as its `kid`, in the relative form Credo writes on create. Credo's update copies the header of
+ * the old token and signs with the key it is given, so without this the new token would name the old key. The
+ * signature no longer matches; Credo's update does not read it.
+ */
+function withKeyId(token: string, didUrl: string): string {
+	const [header, ...rest] = token.split('.');
+	const parsed = JSON.parse(Buffer.from(header, 'base64url').toString('utf8'));
+	const renamed = JSON.stringify({ ...parsed, kid: didUrl.slice(didUrl.indexOf('#')) });
+	return [Buffer.from(renamed).toString('base64url'), ...rest].join('.');
+}
+
 /** Signing for status lists inside one customer's tenant. Ledger writes stay with the engine, under the payer lock. */
 export function createStatusListSession(tenantAgent: TenantAgentLike): StatusListSession {
 	const context = tenantAgent.context as never;
+	const findRecord = (did: string) =>
+		tenantAgent.dependencyManager.resolve<DidRepository>(DidRepository).findCreatedDid(context, did);
 	return {
+		async recordedDid(did) {
+			const record = await findRecord(did);
+			if (!record?.didDocument) return null;
+			return { didDocument: record.didDocument.toJSON() as EngineDidDocument, keys: record.keys ?? [] };
+		},
+
 		async signBitstringProof({ did, signerDidUrl, statusPurpose, ttl, issuanceDate, expirationDate }) {
-			const record = await tenantAgent.dependencyManager
-				.resolve<DidRepository>(DidRepository)
-				.findCreatedDid(context, did);
+			const record = await findRecord(did);
 			if (!record?.didDocument) throw new Error(`${did} is not a DID created or imported by this tenant`);
 			const method = record.didDocument.dereferenceKey(signerDidUrl, ['assertionMethod', 'authentication']);
 			const publicJwk = getPublicJwkFromVerificationMethod(method);
@@ -85,7 +104,7 @@ export function createStatusListSession(tenantAgent: TenantAgentLike): StatusLis
 		async updateTokenStatusList({ didUrl, alg, token, updates }) {
 			const result = await tenantAgent.tokenStatusList.updateTokenStatusList({
 				format: 'jwt',
-				token,
+				token: withKeyId(token, didUrl),
 				status: updates,
 				signer: { method: 'did', didUrl },
 				alg,

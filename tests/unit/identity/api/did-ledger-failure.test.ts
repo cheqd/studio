@@ -5,11 +5,12 @@ import type { Request, Response } from 'express';
 // the error body carries a stable code (U-30).
 const createKey = jest.fn(async () => ({ publicKeyHex: 'aa'.repeat(32), kid: 'aa'.repeat(32) }));
 const createDid = jest.fn<() => Promise<unknown>>();
+const updateDid = jest.fn<() => Promise<unknown>>();
 
 jest.unstable_mockModule('../../../../src/services/identity/index.js', () => ({
 	IdentityServiceStrategySetup: class {
 		agent = {};
-		engine = async (kind: string) => (kind === 'key' ? { createKey } : { createDid });
+		engine = async (kind: string) => (kind === 'key' ? { createKey } : { createDid, updateDid });
 	},
 }));
 jest.unstable_mockModule('../../../../src/services/identity/providers/index.js', () => ({
@@ -21,6 +22,9 @@ jest.unstable_mockModule('../../../../src/services/api/operation.js', () => ({
 }));
 
 const { DIDController } = await import('../../../../src/controllers/api/did.js');
+
+const { StatusListsNotSignedError } = await import('../../../../src/services/identity/engine/errors.js');
+const { eventTracker } = await import('../../../../src/services/track/tracker.js');
 
 const customer = { customerId: 'c-1' };
 
@@ -101,4 +105,17 @@ describe('POST /did/create when the ledger write fails', () => {
 		expect(response.statusCode).toBe(500);
 		expect(response.body).toEqual(expect.objectContaining({ code: 'ledger_unavailable' }));
 	});
+});
+
+it('POST /did/update answers 502, and counts the update as made, when only the status lists are left', async () => {
+	const did = 'did:cheqd:testnet:11111111-1111-4111-8111-111111111111';
+	const left = new StatusListsNotSignedError(did, { lists: ['list-a'] });
+	updateDid.mockRejectedValueOnce(left);
+	const track = jest.spyOn(eventTracker, 'emit').mockReturnValue(true as never);
+	const response = respond();
+	await new DIDController().updateDid({ body: { didDocument: { id: did } } } as unknown as Request, response);
+	expect(response.statusCode).toBe(502);
+	expect(response.body).toEqual({ error: left.message, code: 'status_lists_not_signed' });
+	expect(track).toHaveBeenCalledWith('track', expect.objectContaining({ name: 'did-update', data: { did } }));
+	expect(create).not.toHaveBeenCalled();
 });

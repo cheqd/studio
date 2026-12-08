@@ -346,17 +346,20 @@ describe('T4: the next version of a legacy list is byte-identical on Credo and V
 });
 
 describe('T3: Veramo reads and updates what Credo writes', () => {
+	const publicKeyHex = '11'.repeat(32);
+	const publicKeyJwk = { kty: 'OKP', crv: 'Ed25519', x: Buffer.from(publicKeyHex, 'hex').toString('base64url') };
+	const didDocument = {
+		id: DID,
+		verificationMethod: [{ id: `${DID}#key-1`, type: 'JsonWebKey2020', publicKeyJwk }],
+		authentication: [`${DID}#key-1`],
+	};
 	const runtime = (written: any[]) =>
 		({
 			readResource: async () => {
 				throw new Error('not needed');
 			},
 			resolveDid: async () => ({
-				didDocument: {
-					id: DID,
-					verificationMethod: [{ id: `${DID}#key-1`, type: 'Ed25519VerificationKey2020' }],
-					authentication: [`${DID}#key-1`],
-				},
+				didDocument,
 				didDocumentMetadata: {},
 				didResolutionMetadata: {},
 			}),
@@ -366,12 +369,22 @@ describe('T3: Veramo reads and updates what Credo writes', () => {
 						written.push(resource);
 						return { state: 'finished' };
 					},
-					statusLists: { signBitstringProof: async () => 'eyJhbGciOiJFZERTQSJ9.eyJpc3MiOiJ4In0.c2ln' },
+					statusLists: {
+						recordedDid: async () => ({
+							didDocument,
+							keys: [{ didDocumentRelativeKeyId: '#key-1', kmsKeyId: publicKeyHex }],
+						}),
+						signBitstringProof: async () => 'eyJhbGciOiJFZERTQSJ9.eyJpc3MiOiJ4In0.c2ln',
+					},
 				}),
 		}) as any;
 	const lists = (written: any[]) =>
 		new CredoStatusLists({
-			store: { isDidOwned: async () => true, findPayerAccount: async () => ({ address: 'cheqd1x', kid: 'k' }) },
+			store: {
+				isDidOwned: async () => true,
+				findPayerAccount: async () => ({ address: 'cheqd1x', kid: 'k' }),
+				findOwnedKey: async () => ({ kid: publicKeyHex }) as never,
+			},
 			runtime: { ...runtime(written) },
 			withPayerLock: (_a, work) => work(),
 			ensureTenant: async () => 'tenant',

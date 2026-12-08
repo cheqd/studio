@@ -28,6 +28,7 @@ describe('agent key rotation through the Credo engine (ledger in memory)', { ski
 	const alice = { customerId: randomUUID() } as never;
 	const ledger = new Map<string, LedgerEntry>();
 	const updates: { signers: string[] }[] = [];
+	const resources: { id: string; name: string; version: string; data: Uint8Array; created: Date }[] = [];
 
 	before(async () => {
 		db = await createTestDatabase(adminUrl as string);
@@ -64,6 +65,15 @@ describe('agent key rotation through the Credo engine (ledger in memory)', { ski
 				didDocument: structuredClone(entry.didDocument),
 				didDocumentMetadata: { versionId: entry.versionId, deactivated: false },
 			};
+		};
+		fake.createResource = async (_context: unknown, _did: string, payload: (typeof resources)[number]) => {
+			resources.push({ ...payload, created: new Date(Date.UTC(2026, 0, 1) + resources.length * 6000) });
+			return { code: 0 };
+		};
+		fake.resolveLatestResource = async (_did: string, _collection: string, name: string) => {
+			const metadata = resources.filter((resource) => resource.name === name).at(-1);
+			if (!metadata) throw new Error('not found');
+			return { resource: { data: metadata.data }, metadata };
 		};
 		fake.resolveCollectionResources = async () => ({ resources: [] });
 
@@ -129,5 +139,28 @@ describe('agent key rotation through the Credo engine (ledger in memory)', { ski
 		const after = (await agentEngine.resolveDidKeys(engine, did)).document;
 		assert.deepEqual(agentKeys.relationshipIds(after, 'authentication'), [`${did}#key-3`, `${did}#key-4`]);
 		assert.equal((after.verificationMethod as unknown[]).length, 4, 'rotated keys stay so old credentials verify');
+	});
+
+	it("signs the agent's status list with its new key, so the list still verifies", async () => {
+		const { AgentService } = await import('../../src/services/agent/agent-service.js');
+		const { TypeormAgentStore } = await import('../../src/services/agent/agent-store.js');
+		await db.query(
+			`INSERT INTO "credentialProvider" ("providerId", "name", "providerType", "metadata", "createdAt") VALUES ('studio', 'Studio', 'studio', '{}', now())`
+		);
+		const engine = studio.engine;
+		const agents = new AgentService({ store: new TypeormAgentStore(), engineFor: async () => engine });
+		const { agentId } = await agents.register(alice, { name: 'listed', network: 'testnet' });
+		const account = `eip155:8453:0x${'ab'.repeat(20)}`;
+		const { binding } = await agents.bindPaymentAddress(alice, agentId, { account });
+		const [{ uri }] = await db.query<{ uri: string }>(`SELECT "uri" FROM "statusRegistry"`);
+		const kid = () => {
+			const [header] = new TextDecoder().decode(resources.at(-1)?.data).split('.');
+			return JSON.parse(Buffer.from(header, 'base64url').toString()).kid;
+		};
+		assert.deepEqual([kid(), await engine.getTokenStatus(uri, 0)], ['#key-1', { status: 0, verified: true }]);
+		await agents.rotateKey(alice, agentId, { keyId: '#key-1', confirm: true });
+		assert.deepEqual([kid(), await engine.getTokenStatus(uri, 0)], ['#key-3', { status: 0, verified: true }]);
+		await agents.revokePaymentAddress(alice, agentId, binding.id);
+		assert.deepEqual([kid(), await engine.getTokenStatus(uri, 0)], ['#key-3', { status: 1, verified: true }]);
 	});
 });

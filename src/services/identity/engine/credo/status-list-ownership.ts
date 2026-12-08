@@ -13,6 +13,16 @@ export class TypeOrmStatusListOwnership implements StatusListOwnership {
 		);
 		return Number(rows[0]?.count ?? 0);
 	}
+
+	async signedLists(customerId: string, did: string): Promise<{ name: string; type: string }[]> {
+		return this.dataSource.query(
+			`SELECT DISTINCT "registryName" AS "name", "registryType" AS "type" FROM "statusRegistry"
+			 WHERE "customerId" = $1 AND "issuerId" = $2 AND "engine" = 'credo' AND NOT "encrypted"
+			 AND "registryType" IN ('TokenStatusList', 'BitstringStatusListCredential')
+			 ORDER BY "type" DESC, "name"`,
+			[customerId, did]
+		);
+	}
 }
 
 /** Kept in the `metadata` of the list's `statusRegistry` row, as `lastWritten`. Written under the payer lock. */
