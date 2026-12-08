@@ -73,7 +73,7 @@ const whereOf = (call: RecordedCall) => {
 beforeEach(() => {
 	recorded.length = 0;
 	queries.length = 0;
-	lockedRows = [{ issuedCredentialId: 'old-credential' }];
+	lockedRows = [{ issuedCredentialId: 'old-credential', status: 'active' }];
 	counts = {};
 	rows = {};
 });
@@ -280,6 +280,31 @@ describe('TypeormAgentStore', () => {
 		expect((await store.markGrantRevoked(customerId, agentId, grantId, entry))?.revokedAt).toBeNull();
 		expect(queries.at(-1)?.params).toEqual([grantId, agentId, customerId, 'r', 0]);
 		expect(recorded.filter((call) => ['save', 'update', 'softDelete'].includes(call.method))).toEqual([]);
+	});
+
+	it('changes the status only when every live payment address has followed, and binds none to a suspended agent', async () => {
+		rows.PaymentAddressBindingEntity = { id: grantId };
+		const suspend = (followed: string[]) =>
+			store.updateAgentStatus(customerId, agentId, { status: 'suspended' }, new Set(followed));
+		expect(await suspend([])).toBe('binding-added');
+		expect(recorded.filter((call) => call.method === 'update')).toEqual([]);
+		expect(queries[0]?.sql).toContain('FOR UPDATE');
+		await suspend([grantId]);
+		expect(recorded.filter((call) => call.method === 'update')).toHaveLength(1);
+
+		lockedRows = [{ status: 'suspended' }];
+		const entry = { statusListId: 'r', statusIndex: 0, statusUri: 'u' };
+		await expect(
+			store.createBinding({
+				...entry,
+				agentId,
+				customerId,
+				issuerDid: 'did:x',
+				subjectDid: 'did:x',
+				account: 'a',
+			})
+		).rejects.toMatchObject({ status: 409, message: 'The agent is suspended' });
+		expect(recorded.filter((call) => call.method === 'save')).toEqual([]);
 	});
 
 	it('does not delete an agent that still has a live grant or payment address', async () => {

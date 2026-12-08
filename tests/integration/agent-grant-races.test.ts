@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { CustomerEntity } from '../../src/database/entities/customer.entity.js';
 import { FakeEngine, World, seedOrganisationDid } from '../unit/agent/fakes.js';
-import { inDays, overlap, statusOf } from '../unit/agent/grant-races.js';
+import { bindDuringSuspension, inDays, overlap, statusOf, suspendDuringBinding } from '../unit/agent/grant-races.js';
 import type { RaceSetup } from '../unit/agent/grant-races.js';
 import { createTestDatabase, type TestDatabase } from './helpers/credo-database.js';
 
@@ -162,6 +162,14 @@ describe('overlapping changes to one grant (Postgres)', { skip }, () => {
 			new TypeormAgentStore().createGrant({ ...grant, issuerDid: 'did:x', subjectDid: 'did:y', vct: 'v' }),
 			{ status: 404 }
 		);
+	});
+
+	it('a payment address bound during a suspension', async () => {
+		const refused = await suspendDuringBinding(setup);
+		assert.equal(refused.bound.error?.status, 409);
+		assert.deepEqual(refused.addresses, []);
+		const { agent, statuses } = await bindDuringSuspension(setup);
+		assert.deepEqual([agent.status, statuses], ['suspended', [2, 2]]);
 	});
 
 	it('remembers the last version of a status list beside the other metadata of its row', async () => {

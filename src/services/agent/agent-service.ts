@@ -424,16 +424,22 @@ export class AgentService {
 		// Payment address bindings follow the agent's status on their status lists (suspended while the agent is
 		// suspended, valid again on reactivation), so a relying party stops accepting them. If the write cannot
 		// be made the status does not change.
-		if (change.status !== undefined && change.status !== current.status) {
-			await this.setLiveBindingsStatus(
-				customer,
-				agentId,
-				change.status === 'suspended' ? STATUS_SUSPENDED : STATUS_VALID
-			);
+		if (change.status === undefined || change.status === current.status) {
+			const updated = await this.store.updateAgent(customer.customerId, agentId, change);
+			if (!updated) throw notFound();
+			return updated;
 		}
-		const updated = await this.store.updateAgent(customer.customerId, agentId, change);
-		if (!updated) throw notFound();
-		return updated;
+		// A binding made while this runs is found in the next round, because the store does not change the status before
+		// every live binding has it. Once the agent is suspended the store takes no new binding.
+		const status = change.status === 'suspended' ? STATUS_SUSPENDED : STATUS_VALID;
+		const followed = new Set<string>();
+		for (let round = 0; round < MAX_REVOCATION_ROUNDS; round++) {
+			await this.setLiveBindingsStatus(customer, agentId, status, followed);
+			const updated = await this.store.updateAgentStatus(customer.customerId, agentId, change, followed);
+			if (!updated) throw notFound();
+			if (updated !== 'binding-added') return updated;
+		}
+		throw conflict('Payment addresses kept being added while the status was being changed. Try again');
 	}
 
 	/**
@@ -1619,15 +1625,22 @@ export class AgentService {
 		return revoked;
 	}
 
-	/** Suspends (2) or restores (0) the status list entries of the agent's live bindings. A no-op with none. */
-	private async setLiveBindingsStatus(customer: CustomerEntity, agentId: string, status: 0 | 2): Promise<void> {
-		const live = (await this.store.listLiveBindings(customer.customerId, agentId)).filter(
-			(binding) =>
-				binding.statusListUri &&
-				binding.issuerDid &&
-				binding.statusIndex !== null &&
-				binding.statusIndex !== undefined
+	/**
+	 * Suspends (2) or restores (0) the status list entries of the agent's live bindings that are not in `followed`, and adds
+	 * them to it. A no-op with none.
+	 */
+	private async setLiveBindingsStatus(
+		customer: CustomerEntity,
+		agentId: string,
+		status: 0 | 2,
+		followed: Set<string>
+	): Promise<void> {
+		const added = (await this.store.listLiveBindings(customer.customerId, agentId)).filter(
+			(binding) => !followed.has(binding.id)
 		);
+		const live = added.filter((binding) => statusEntryOf(binding).onLedger);
+		// Nothing on the ledger to change for these
+		for (const binding of added) if (!live.includes(binding)) followed.add(binding.id);
 		if (live.length === 0) return;
 		const engine = await this.engineFor(customer);
 		requireCapabilities(engine, 'setTokenStatus');
@@ -1639,6 +1652,7 @@ export class AgentService {
 				[{ index: binding.statusIndex as number, status }],
 				customer
 			);
+			followed.add(binding.id);
 		}
 	}
 
