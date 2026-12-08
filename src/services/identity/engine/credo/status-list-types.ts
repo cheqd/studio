@@ -3,6 +3,9 @@
  * (`status-lists-session.ts`, `credo-runtime.ts`). Type-only, so the engine can be unit tested without Credo.
  */
 
+import type { EngineDidDocument } from '../types.js';
+import type { DidKeyLink } from './ports.js';
+
 /** Resource metadata as the ledger reports it (the cheqd SDK's `Metadata`), before it is shaped like the resolver's. */
 export interface LedgerResourceMetadata {
 	id: string;
@@ -28,12 +31,22 @@ export interface RawTokenStatusList {
 	statusList: string | Uint8Array;
 	resourceId: string;
 	version: string;
+	/** When the ledger recorded this version. */
+	created: LedgerResourceMetadata['created'];
 }
 
 export type TokenStatusListAlg = 'ES256' | 'EdDSA';
 
+/** A DID as Studio last wrote it, with the KMS key of each method the tenant can sign with. */
+export interface RecordedDid {
+	didDocument: EngineDidDocument;
+	keys: DidKeyLink[];
+}
+
 /** What the engine needs from a customer's Credo tenant beyond creating resources. Signing only; no ledger writes. */
 export interface StatusListSession {
+	/** The tenant's own record of the DID, shared by every instance; null when it has none. */
+	recordedDid(did: string): Promise<RecordedDid | null>;
 	/** The JwtProof2020 JWT a Bitstring list carries. Like the plugin's, it does not cover `encodedList` (#657). */
 	signBitstringProof(input: {
 		did: string;
@@ -53,7 +66,7 @@ export interface StatusListSession {
 		size: number;
 		ttlSeconds?: number;
 	}): Promise<string>;
-	/** The list `token` with `updates` applied, re-signed by `didUrl`. */
+	/** The list `token` with `updates` applied, signed by `didUrl` and naming it as its `kid`, whichever key signed `token`. */
 	updateTokenStatusList(input: {
 		didUrl: string;
 		alg: TokenStatusListAlg;

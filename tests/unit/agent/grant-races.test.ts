@@ -2,7 +2,14 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { AgentService } from '../../../src/services/agent/agent-service.js';
 import { customerA, newWorld, seedOrganisationDid } from './fakes.js';
 import type { FakeStore } from './fakes.js';
-import { holdNextStatusWrite, inDays, overlap, statusOf } from './grant-races.js';
+import {
+	bindDuringSuspension,
+	holdNextStatusWrite,
+	inDays,
+	overlap,
+	statusOf,
+	suspendDuringBinding,
+} from './grant-races.js';
 import type { RaceSetup } from './grant-races.js';
 
 let setup: RaceSetup;
@@ -141,5 +148,19 @@ describe('overlapping changes to one grant leave no credential that cannot be re
 		held.release();
 		await reactivated;
 		expect(statusOf(setup.world, bound.credential.value)).toBe(1);
+	});
+});
+
+describe('a payment address bound while the agent is suspended is not left valid', () => {
+	it('is refused when the suspension finishes first', async () => {
+		const { bound, addresses } = await suspendDuringBinding(setup);
+		expect(bound.error).toMatchObject({ status: 409, message: 'The agent is suspended' });
+		expect(addresses).toEqual([]);
+	});
+
+	it('is suspended too when it is bound first', async () => {
+		const { agent, statuses } = await bindDuringSuspension(setup);
+		expect(agent.status).toBe('suspended');
+		expect(statuses).toEqual([2, 2]);
 	});
 });

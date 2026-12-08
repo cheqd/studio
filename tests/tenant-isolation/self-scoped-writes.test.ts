@@ -3,7 +3,7 @@
  * a `customer-id` header) must never redirect the write to another tenant, and nothing A owns may change.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { startHarness, type Harness, type Tenant } from './harness/app.js';
 import { expectNoLeak } from './helpers.js';
 
@@ -36,11 +36,29 @@ describe('POST /admin/organisation/update', () => {
 			query: f.query,
 			headers: f.headers,
 		});
-		expect(res.status).toBeLessThan(500);
+		expect(res.status).toBe(200);
 		await expectVictimUntouched(before);
 		const [b] = await h.query('SELECT "name" FROM "customer" WHERE "customerId" = $1', [h.tenantB.customerId]);
 		expect(b.name).toBe('Renamed By B');
 		expectNoLeak(res, h.tenantA, { body: f.body, query: f.query, headers: f.headers });
+	});
+
+	it('[POST /admin/organisation/update] keeps the email the account signed up with', async () => {
+		const select = 'SELECT "name", "email" FROM "customer" WHERE "customerId" = $1';
+		const [before] = await h.query(select, [h.tenantB.customerId]);
+		const changed = await h.request('POST', '/admin/organisation/update', {
+			as: h.tenantB,
+			body: { name: 'Not Saved', email: 'other@isolation.invalid' },
+		});
+		expect(changed.status).toBe(400);
+		expect(changed.body).toMatchObject({ code: 'email_not_changeable' });
+		expect(await h.query(select, [h.tenantB.customerId])).toEqual([before]);
+
+		const same = await h.request('POST', '/admin/organisation/update', {
+			as: h.tenantB,
+			body: { name: before.name, email: before.email },
+		});
+		expect(same.status).toBe(200);
 	});
 });
 
@@ -178,6 +196,40 @@ describe('POST /account/create and POST /account/faucet', () => {
 		expect(res.status).toBeGreaterThanOrEqual(400);
 		const [{ count: customersAfter }] = await h.query('SELECT count(*)::int AS count FROM "customer"');
 		expect(customersAfter).toBe(customersBefore);
+	});
+
+	const signUp = (id: string, primaryEmail: string) => {
+		const body = { event: 'User.Created', user: { id, primaryEmail, name: 'new user' } };
+		const signature = createHmac('sha256', process.env.LOGTO_WEBHOOK_SECRET as string)
+			.update(JSON.stringify(body))
+			.digest('hex');
+		return h.request('POST', '/account/bootstrap', { body, headers: { 'logto-signature-sha-256': signature } });
+	};
+	const usersWithId = (id: string) => h.query('SELECT "customerId" FROM "user" WHERE "logToId" = $1', [id]);
+
+	it('[POST /account/bootstrap] never adds a new user to a customer that has one', async () => {
+		const [{ email }] = await h.query('SELECT "email" FROM "customer" WHERE "customerId" = $1', [
+			h.tenantA.customerId,
+		]);
+		const id = randomUUID();
+		const before = await h.snapshot(h.tenantA);
+		const res = await signUp(id, email);
+		expect(res.status).toBe(409);
+		expect(res.body).toMatchObject({ code: 'account_exists' });
+		expect(await usersWithId(id)).toEqual([]);
+		await expectVictimUntouched(before);
+	});
+
+	it('[POST /account/bootstrap] completes a sign-up that stopped before its user was created', async () => {
+		const id = randomUUID();
+		const customerId = randomUUID();
+		const email = `${id}@isolation.invalid`;
+		await h.query(
+			'INSERT INTO "customer" ("customerId", "name", "email", "createdAt") VALUES ($1, $2, $3, now())',
+			[customerId, email, email]
+		);
+		await signUp(id, email);
+		expect(await usersWithId(id)).toEqual([{ customerId }]);
 	});
 });
 

@@ -1,5 +1,6 @@
 import { unfundedPayerFailure } from '../../helpers/ledger-errors.js';
 import { LedgerUnavailableError } from '../identity/ledger-lock.js';
+import { StatusListsNotSignedError } from '../identity/engine/errors.js';
 import { isTimeoutError } from '../idempotency/idempotency.js';
 import { sanitiseEventDetail } from './agent-event-detail.js';
 import { v4 as uuidv4 } from 'uuid';
@@ -23,6 +24,7 @@ import type {
 } from '../../types/agent.js';
 import { AGENT_SETTABLE_STATUSES, CAPABILITY_NAMES, VCT, defaultCapabilities } from '../../types/agent.js';
 import type { IdentityEngine } from '../identity/engine/identity-engine.js';
+import type { EngineDidDocument } from '../identity/engine/types.js';
 import { buildAgentDidDocument, documentWithNewKey, nextKeyFragment } from './agent-keys.js';
 import { viewKeys } from './agent-key-view.js';
 import type { AgentKeyView, KeyHistory } from './agent-key-view.js';
@@ -422,16 +424,22 @@ export class AgentService {
 		// Payment address bindings follow the agent's status on their status lists (suspended while the agent is
 		// suspended, valid again on reactivation), so a relying party stops accepting them. If the write cannot
 		// be made the status does not change.
-		if (change.status !== undefined && change.status !== current.status) {
-			await this.setLiveBindingsStatus(
-				customer,
-				agentId,
-				change.status === 'suspended' ? STATUS_SUSPENDED : STATUS_VALID
-			);
+		if (change.status === undefined || change.status === current.status) {
+			const updated = await this.store.updateAgent(customer.customerId, agentId, change);
+			if (!updated) throw notFound();
+			return updated;
 		}
-		const updated = await this.store.updateAgent(customer.customerId, agentId, change);
-		if (!updated) throw notFound();
-		return updated;
+		// A binding made while this runs is found in the next round, because the store does not change the status before
+		// every live binding has it. Once the agent is suspended the store takes no new binding.
+		const status = change.status === 'suspended' ? STATUS_SUSPENDED : STATUS_VALID;
+		const followed = new Set<string>();
+		for (let round = 0; round < MAX_REVOCATION_ROUNDS; round++) {
+			await this.setLiveBindingsStatus(customer, agentId, status, followed);
+			const updated = await this.store.updateAgentStatus(customer.customerId, agentId, change, followed);
+			if (!updated) throw notFound();
+			if (updated !== 'binding-added') return updated;
+		}
+		throw conflict('Payment addresses kept being added while the status was being changed. Try again');
 	}
 
 	/**
@@ -978,6 +986,10 @@ export class AgentService {
 	 * (the old key signs the update, through the engine's payer lock and write queue), and the old key is left in the
 	 * document but out of `authentication` and `assertionMethod`, so it is `rotated` and still verifies earlier
 	 * credentials. Existing mandates stay bound to the key they were issued for: grant them again to bind a new key.
+	 *
+	 * The engine then signs the agent's status lists with its current keys. If that is left unfinished the rotation stands
+	 * and is recorded, the caller gets `StatusListsNotSignedError`, and the same request again finishes the lists: the key is
+	 * `rotated` by then, so nothing is rotated twice.
 	 */
 	async rotateKey(
 		customerIn: CustomerEntity | undefined,
@@ -993,7 +1005,7 @@ export class AgentService {
 		const agent = await this.owned(customer, agentId);
 		return this.withAgentLock(agentId, async () => {
 			const engine = await this.engineFor(customer);
-			const resolved = await resolveDidKeys(engine, agent.did);
+			const resolved = await resolveDidKeys(engine, agent.did, true);
 			if (resolved.deactivated) throw conflict('The agent DID is deactivated');
 			const wanted = input.keyId as string;
 			const keyId = wanted.startsWith('#')
@@ -1004,6 +1016,10 @@ export class AgentService {
 			const keys = viewKeys(resolved.document, false, await this.keyHistory(customer, agentId), agent.createdAt);
 			const key = keys.find((candidate) => candidate.keyId === keyId);
 			if (!key) throw notFound('Key');
+			if (key.status === 'rotated' && (await engine.signStatusLists?.(agent.did, customer))) {
+				const current = keys.find((candidate) => candidate.type === key.type && candidate.status === 'active');
+				if (current) return { oldKeyId: keyId, newKeyId: current.keyId, didUpdate: { txHash: null } };
+			}
 			if (key.status !== 'active') throw conflict(`The key is ${key.status}, only an active key can be rotated`);
 
 			const created = await engine.createKey(
@@ -1017,17 +1033,11 @@ export class AgentService {
 				{ fragment, type: key.type, publicKeyHex: created.publicKeyHex },
 				keyId
 			);
-			let identifier;
-			try {
-				identifier = await engine.updateDid(document, customer);
-			} catch (error) {
-				await this.discardNewKeyAfterFailedUpdate(engine, customer, agent.did, fragment, created.kid, error);
-				throw error;
-			}
+			const { txHash, unfinished } = await this.writeNewKey(engine, customer, document, fragment, created.kid);
 			const newKeyId = `${agent.did}#${fragment}`;
-			const txHash = typeof identifier?.txHash === 'string' ? identifier.txHash : null;
 			await this.record(customer, agentId, 'key-rotated', ctx, { oldKeyId: keyId, newKeyId, keyType: key.type });
 			await this.audit(customer, ctx, 'agent.key.rotated', { agentId, oldKeyId: keyId, newKeyId });
+			if (unfinished) throw unfinished;
 			return { oldKeyId: keyId, newKeyId, didUpdate: { txHash } };
 		});
 	}
@@ -1047,11 +1057,14 @@ export class AgentService {
 		const agent = await this.owned(customer, agentId);
 		return this.withAgentLock(agentId, async () => {
 			const engine = await this.engineFor(customer);
-			const resolved = await resolveDidKeys(engine, agent.did);
+			const resolved = await resolveDidKeys(engine, agent.did, true);
 			if (resolved.deactivated) throw conflict('The agent DID is deactivated');
 			const history = await this.keyHistory(customer, agentId);
 			const existing = viewKeys(resolved.document, false, history, agent.createdAt);
-			if (existing.some((key) => key.type === 'Ed25519' && key.status === 'active')) {
+			const present = existing.find((key) => key.type === 'Ed25519' && key.status === 'active');
+			if (present) {
+				// As for a rotation: the same request again finishes the status lists an earlier one left
+				if (await engine.signStatusLists?.(agent.did, customer)) return present;
 				throw conflict('The agent already has an Ed25519 key');
 			}
 			const created = await engine.createKey('Ed25519', customer, `agent-${agent.name}-ed25519-added`);
@@ -1061,16 +1074,12 @@ export class AgentService {
 				type: 'Ed25519',
 				publicKeyHex: created.publicKeyHex,
 			});
-			try {
-				await engine.updateDid(document, customer);
-			} catch (error) {
-				await this.discardNewKeyAfterFailedUpdate(engine, customer, agent.did, fragment, created.kid, error);
-				throw error;
-			}
+			const { unfinished } = await this.writeNewKey(engine, customer, document, fragment, created.kid);
 			const keyId = `${agent.did}#${fragment}`;
 			const addedAt = this.now();
 			await this.record(customer, agentId, 'key-added', ctx, { keyId, keyType: 'Ed25519' });
 			await this.audit(customer, ctx, 'agent.key.added', { agentId, keyId, keyType: 'Ed25519' });
+			if (unfinished) throw unfinished;
 			const added = viewKeys(
 				document,
 				false,
@@ -1300,6 +1309,27 @@ export class AgentService {
 					`Could not remove the unused key ${kid}: ${error instanceof Error ? error.message : 'unknown error'}`
 				);
 			}
+		}
+	}
+
+	/**
+	 * Writes a DID document with a new key to the ledger. A write that fails throws, after the key is removed if it is
+	 * certainly unused. `unfinished` is set when the write landed but the DID's status lists do not all follow it yet.
+	 */
+	private async writeNewKey(
+		engine: IdentityEngine,
+		customer: CustomerEntity,
+		document: EngineDidDocument,
+		fragment: string,
+		kid: string
+	): Promise<{ txHash: string | null; unfinished?: StatusListsNotSignedError }> {
+		try {
+			const identifier = await engine.updateDid(document, customer);
+			return { txHash: typeof identifier?.txHash === 'string' ? identifier.txHash : null };
+		} catch (error) {
+			if (error instanceof StatusListsNotSignedError) return { txHash: error.txHash ?? null, unfinished: error };
+			await this.discardNewKeyAfterFailedUpdate(engine, customer, document.id, fragment, kid, error);
+			throw error;
 		}
 	}
 
@@ -1595,15 +1625,22 @@ export class AgentService {
 		return revoked;
 	}
 
-	/** Suspends (2) or restores (0) the status list entries of the agent's live bindings. A no-op with none. */
-	private async setLiveBindingsStatus(customer: CustomerEntity, agentId: string, status: 0 | 2): Promise<void> {
-		const live = (await this.store.listLiveBindings(customer.customerId, agentId)).filter(
-			(binding) =>
-				binding.statusListUri &&
-				binding.issuerDid &&
-				binding.statusIndex !== null &&
-				binding.statusIndex !== undefined
+	/**
+	 * Suspends (2) or restores (0) the status list entries of the agent's live bindings that are not in `followed`, and adds
+	 * them to it. A no-op with none.
+	 */
+	private async setLiveBindingsStatus(
+		customer: CustomerEntity,
+		agentId: string,
+		status: 0 | 2,
+		followed: Set<string>
+	): Promise<void> {
+		const added = (await this.store.listLiveBindings(customer.customerId, agentId)).filter(
+			(binding) => !followed.has(binding.id)
 		);
+		const live = added.filter((binding) => statusEntryOf(binding).onLedger);
+		// Nothing on the ledger to change for these
+		for (const binding of added) if (!live.includes(binding)) followed.add(binding.id);
 		if (live.length === 0) return;
 		const engine = await this.engineFor(customer);
 		requireCapabilities(engine, 'setTokenStatus');
@@ -1615,6 +1652,7 @@ export class AgentService {
 				[{ index: binding.statusIndex as number, status }],
 				customer
 			);
+			followed.add(binding.id);
 		}
 	}
 

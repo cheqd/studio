@@ -1,6 +1,6 @@
 import type { AgentService } from '../../../src/services/agent/agent-service.js';
 import type { CustomerEntity } from '../../../src/database/entities/customer.entity.js';
-import type { World } from './fakes.js';
+import { FakeEngine, type World } from './fakes.js';
 
 /**
  * Operations on one grant that overlap, as they do when the ledger is slow or two instances serve the account. Shared
@@ -38,6 +38,33 @@ export function statusOf(world: World, credential: unknown): number {
 	const { uri, idx } = body.status.status_list;
 	return world.lists.get(uri)?.entries[idx] as number;
 }
+
+/** Binds a payment address, and suspends the agent on the other instance after the binding is signed, before it is kept. */
+export async function suspendDuringBinding({ customer, services, newAgent }: RaceSetup) {
+	const { agentId } = await newAgent();
+	const sign = FakeEngine.prototype.signWithDidKey;
+	FakeEngine.prototype.signWithDidKey = async function (...args) {
+		FakeEngine.prototype.signWithDidKey = sign;
+		await services[1].update(customer, agentId, { status: 'suspended' });
+		return sign.apply(this, args);
+	};
+	const bound = await settle(services[0].bindPaymentAddress(customer, agentId, { account: account('a') }));
+	return { bound, addresses: await services[0].listPaymentAddresses(customer, agentId) };
+}
+
+/** Suspends an agent with one payment address, and binds another while the suspension is at its ledger write. */
+export async function bindDuringSuspension({ world, customer, services, newAgent }: RaceSetup) {
+	const { agentId } = await newAgent();
+	const first = await services[0].bindPaymentAddress(customer, agentId, { account: account('a') });
+	const held = holdNextStatusWrite(world);
+	const suspension = services[0].update(customer, agentId, { status: 'suspended' });
+	await held.reached;
+	const second = await services[1].bindPaymentAddress(customer, agentId, { account: account('b') });
+	held.release();
+	const agent = await suspension;
+	return { agent, statuses: [first, second].map(({ credential }) => statusOf(world, credential.value)) };
+}
+const account = (digit: string) => `eip155:8453:0x${digit.repeat(40)}`;
 
 type Outcome = { value?: any; error?: { status?: number; code?: string; message?: string } };
 const settle = (work: Promise<unknown>): Promise<Outcome> =>

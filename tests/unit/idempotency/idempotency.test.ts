@@ -187,6 +187,15 @@ describe('IdempotencyService', () => {
 		expect(store.rows.size).toBe(0);
 	});
 
+	it('forgets the key for an error that the same request can pick up from', async () => {
+		const failure = Object.assign(new Error('Half done'), { status: 502, code: 'x', resumable: true });
+		const half = service.execute(input(), async () => {
+			throw failure;
+		});
+		await expect(half).rejects.toBe(failure);
+		expect((await service.execute(input(), async () => ok)).replayed).toBe(false);
+	});
+
 	it.each([
 		[409, 'conflict'],
 		[422, 'idempotency_key_reused'],

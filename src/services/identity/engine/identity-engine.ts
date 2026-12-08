@@ -261,6 +261,11 @@ export interface IdentityEngine {
 		customer: CustomerEntity
 	): Promise<void>;
 	/**
+	 * Signs again the customer's status lists under a DID whose signature its current keys do not support, as `updateDid`
+	 * does after changing the document. Returns how many it signed; throws `StatusListsNotSignedError` if any are left.
+	 */
+	signStatusLists?(did: string, customer: CustomerEntity): Promise<number>;
+	/**
 	 * Read one entry of any Token Status List, fetched through the shared internal-destination block. Takes no
 	 * customer: a verifier checks lists issued by other tenants. Must report `verified: false` rather than throw
 	 * when the list is unreachable or its signature does not check out.

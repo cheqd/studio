@@ -257,6 +257,15 @@ describe('errors a caller can fix when issuing', () => {
 		expect(mapEngineError(new Error('some other failure'))).toBeUndefined();
 	});
 
+	it('answers 400 for a status list position other than the next one, and names the next one', async () => {
+		const { StatusListIndexError } = await import('../../../../src/helpers/issuance-status.js');
+		expect(mapEngineError(new StatusListIndexError(10, 1))).toMatchObject({
+			status: 400,
+			code: 'status_list_index_not_available',
+			error: expect.stringContaining('the next position in this list is 1'),
+		});
+	});
+
 	it('answers 400 for a status list that cannot be issued against (#945)', async () => {
 		const { UnusableStatusListError } = await import('../../../../src/helpers/issuance-status.js');
 		expect(mapEngineError(new UnusableStatusListError('old', ['revocation']))).toMatchObject({

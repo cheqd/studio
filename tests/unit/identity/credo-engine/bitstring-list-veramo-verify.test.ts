@@ -3,6 +3,7 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 import { CredentialPlugin } from '@veramo/credential-w3c';
 import { Cheqd } from '@cheqd/did-provider-cheqd';
 import { CredoStatusLists } from '../../../../src/services/identity/engine/credo/status-lists.js';
+import { publicKeyHexFromJwk } from '../../../../src/services/identity/engine/credo/key-material.js';
 import { bitstringProofPayload } from '../../../../src/services/identity/engine/credo/status-lists-session.js';
 
 /**
@@ -40,7 +41,7 @@ async function createWithCredo(options: Record<string, any>): Promise<any> {
 		store: {
 			isDidOwned: async () => true,
 			findPayerAccount: async () => ({ address: 'cheqd1x', kid: 'k' }),
-			findOwnedKey: async () => null,
+			findOwnedKey: async (_customerId: string, { publicKeyHex }: any) => ({ kid: publicKeyHex }),
 		},
 		runtime: {
 			resolveDid: async () => ({ didDocument, didDocumentMetadata: {}, didResolutionMetadata: {} }),
@@ -51,6 +52,10 @@ async function createWithCredo(options: Record<string, any>): Promise<any> {
 						return { state: 'finished' };
 					},
 					statusLists: {
+						recordedDid: async () => ({
+							didDocument,
+							keys: [{ didDocumentRelativeKeyId: '#key-1', kmsKeyId: publicKeyHexFromJwk(publicKeyJwk) }],
+						}),
 						signBitstringProof: async (input: any) => signJwt(bitstringProofPayload(input)),
 					},
 				}),

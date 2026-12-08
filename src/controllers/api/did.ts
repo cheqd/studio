@@ -51,6 +51,7 @@ import { unfundedPayerFailure } from '../../helpers/ledger-errors.js';
 import { sendResolverContent } from '../../helpers/resolver-content.js';
 import { ledgerErrorCode, recordFailedLedgerWrite } from '../../helpers/ledger-write-failure.js';
 import { engineErrorResponse } from '../../helpers/engine-errors.js';
+import { StatusListsNotSignedError } from '../../services/identity/engine/errors.js';
 import { respondWithEncryptedExport } from '../../helpers/key-export.js';
 import {
 	ALREADY_DEACTIVATED,
@@ -464,6 +465,8 @@ export class DIDController {
 	 *           application/json:
 	 *             schema:
 	 *               $ref: '#/components/schemas/EngineNotImplemented'
+	 *       502:
+	 *         description: "`status_lists_not_signed`: the DID Document was updated, but some of the DID's status lists are not yet signed with its current keys. Send the same request again to finish."
 	 *       503:
 	 *         description: Nothing was done; retry after `Retry-After` when it is sent.
 	 *         content:
@@ -478,6 +481,16 @@ export class DIDController {
 			request.body as UpdateDidRequestBody;
 		// Get the didDocument from the request if it's placed there
 		let updatedDocument: DIDDocument;
+		const trackUpdate = (updated: string) =>
+			eventTracker.emit('track', {
+				category: OperationCategoryNameEnum.DID,
+				name: OperationNameEnum.DID_UPDATE,
+				data: {
+					did: updated,
+				},
+				customer: response.locals.customer,
+				user: response.locals.user,
+			} satisfies ITrackOperation<IDIDTrack>);
 		// Get strategy e.g. postgres or local
 		const identityServiceStrategySetup = new IdentityServiceStrategySetup(response.locals.customer.customerId);
 
@@ -533,18 +546,15 @@ export class DIDController {
 			).updateDid(updatedDocument, response.locals.customer, publicKeyHexs)) as unknown as IIdentifier;
 
 			// Track the operation
-			eventTracker.emit('track', {
-				category: OperationCategoryNameEnum.DID,
-				name: OperationNameEnum.DID_UPDATE,
-				data: {
-					did: result.did,
-				},
-				customer: response.locals.customer,
-				user: response.locals.user,
-			} satisfies ITrackOperation<IDIDTrack>);
+			trackUpdate(result.did);
 
 			return response.status(StatusCodes.OK).json(result satisfies UpdateDidResponseBody);
 		} catch (error) {
+			if (error instanceof StatusListsNotSignedError) {
+				// The DID was updated: a ledger write that succeeded, with more left to do
+				trackUpdate(error.did);
+				return response.status(error.status).json({ error: error.message, code: error.code });
+			}
 			const ledgerFailure = await recordFailedLedgerWrite(
 				{
 					category: OperationCategoryNameEnum.DID,
