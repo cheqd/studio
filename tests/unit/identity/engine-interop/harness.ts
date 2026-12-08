@@ -100,7 +100,7 @@ jest.unstable_mockModule('../../../../src/services/identity/engine/credo/askar-n
 }));
 
 const { DIDModule } = await import('@cheqd/sdk');
-const { setOutboundFetch } = await import('@cheqd/did-provider-cheqd');
+const { CheqdDIDProvider, setOutboundFetch } = await import('@cheqd/did-provider-cheqd');
 const { CheqdLedgerService } = await import('@credo-ts/cheqd');
 const { Entities, PrivateKeyStore } = await import('@veramo/data-store');
 const { KeyManagementSystem, SecretBox } = await import('@veramo/kms-local');
@@ -233,6 +233,10 @@ Object.assign(CheqdLedgerService.prototype, {
 		await ledger.putDocument(document);
 		return { code: 0, transactionHash: 'in-memory' };
 	},
+	async update(_context: unknown, document: Json) {
+		await ledger.putDocument(document);
+		return { code: 0, transactionHash: 'in-memory' };
+	},
 	async resolve(did: string) {
 		return {
 			didDocument: await ledger.document(did),
@@ -278,16 +282,23 @@ export async function startEngines() {
 	const store = new FakeStore();
 	for (const network of ['testnet', 'mainnet']) store.addPayer('alice', network);
 
-	// What the cheqd plugin asks of a provider when it writes a list. Only the broadcast is replaced.
-	const provider = (network: 'testnet' | 'mainnet') => ({
-		network,
-		dkgOptions: { chain: 'cosmos', network: 'datil-test' },
-		getWalletAccounts: async () => [{ address: 'cheqd1rnr5jrt4exl0samwj0yegv99jeskl0hsxmcz96' }],
-		createResource: async ({ options }: Json) => {
-			ledger.putResource(`did:cheqd:${network}:${options.payload.collectionId}`, options.payload);
-			return true;
-		},
-	});
+	// The cheqd plugin's own provider. Only the broadcast is replaced.
+	const writeDocument = async (_signatures: unknown, document: Json) => {
+		await ledger.putDocument(document);
+		return { code: 0 };
+	};
+	const provider = (network: 'testnet' | 'mainnet') =>
+		Object.assign(Object.create(CheqdDIDProvider.prototype), {
+			network,
+			defaultKms: 'postgres',
+			dkgOptions: { chain: 'cosmos', network: 'datil-test' },
+			getWalletAccounts: async () => [{ address: 'cheqd1rnr5jrt4exl0samwj0yegv99jeskl0hsxmcz96' }],
+			getCheqdSDK: async () => ({ createDidDocTx: writeDocument, updateDidDocTx: writeDocument }),
+			createResource: async ({ options }: Json) => {
+				ledger.putResource(`did:cheqd:${network}:${options.payload.collectionId}`, options.payload);
+				return true;
+			},
+		});
 	const providers = { testnet: provider('testnet'), mainnet: provider('mainnet') };
 	const agent = Veramo.instance.createVeramoAgent({
 		dbConnection: db,

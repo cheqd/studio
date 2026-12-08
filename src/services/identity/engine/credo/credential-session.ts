@@ -1,4 +1,5 @@
 import {
+	type AgentContext,
 	ClaimFormat,
 	type DidDocument,
 	JsonLdModuleConfig,
@@ -17,7 +18,7 @@ import {
 import type { JsonObject } from '../types.js';
 import type { CredentialSession, CredoVerification, CredoVerificationCheck } from './credential-ports.js';
 import { CredoUndefinedTermsError } from './errors.js';
-import { findIssuerKey, hasNoIssuerKey, withStandIns } from './jwt-issuer-key.js';
+import { findIssuerKey, findSigner, hasNoIssuerKey, withStandIns } from './jwt-issuer-key.js';
 
 /**
  * The Credo side of credentials, presentations and signing: the one place these operations touch Credo's API. It is
@@ -136,6 +137,21 @@ function toVerification(
 	};
 }
 
+/** The verification of a JWT, with the key that signed it when it is valid. One that is not may not even parse. */
+async function toJwtVerification(
+	context: AgentContext,
+	jwt: Jwt | string,
+	purpose: 'assertionMethod' | 'authentication',
+	result: Parameters<typeof toVerification>[0],
+	standIns?: DidDocument[]
+): Promise<CredoVerification> {
+	const verification = toVerification(result, standIns);
+	if (!result.isValid) return verification;
+	const parsed = typeof jwt === 'string' ? Jwt.fromSerializedJwt(jwt) : jwt;
+	const signer = await findSigner(context, parsed, purpose);
+	return signer ? { ...verification, signer } : verification;
+}
+
 /**
  * A JWT presentation as Credo takes it. Credo's parser refuses one with no `nonce`, which is what Veramo writes when the
  * holder gave no challenge. When the verifier supplied none either there is nothing to compare, so it is parsed here and
@@ -188,7 +204,9 @@ export function credentialSession(agent: TenantAgent): CredentialSession {
 					credential,
 					verifyCredentialStatus: false,
 				});
-				if (!hasNoIssuerKey(result)) return toVerification(result);
+				if (!hasNoIssuerKey(result)) {
+					return await toJwtVerification(agent.context, credential, 'assertionMethod', result);
+				}
 
 				const parsed = W3cJwtVerifiableCredential.fromSerializedJwt(credential);
 				const key = await findIssuerKey(agent.context, parsed);
@@ -198,7 +216,7 @@ export function credentialSession(agent: TenantAgent): CredentialSession {
 				const second = await context
 					.resolve(W3cCredentialService)
 					.verifyCredential(context, { credential: parsed, verifyCredentialStatus: false });
-				return toVerification(second, standIns);
+				return await toJwtVerification(context, parsed.jwt, 'assertionMethod', second, standIns);
 			} catch (error) {
 				return { isValid: false, checks: [], error: message(error) };
 			}
@@ -223,7 +241,9 @@ export function credentialSession(agent: TenantAgent): CredentialSession {
 					...options,
 				});
 				const credentialResults = [result.validations?.credentials ?? []].flat();
-				if (!credentialResults.some(hasNoIssuerKey)) return toVerification(result);
+				if (!credentialResults.some(hasNoIssuerKey)) {
+					return await toJwtVerification(agent.context, presentation, 'authentication', result);
+				}
 
 				// Only the credentials are looked at again: the presentation's own key is for Credo to find
 				const parsed = new W3cJwtVerifiablePresentation({ jwt: Jwt.fromSerializedJwt(presentation) });
@@ -241,7 +261,7 @@ export function credentialSession(agent: TenantAgent): CredentialSession {
 				const second = await context
 					.resolve(W3cCredentialService)
 					.verifyPresentation(context, { presentation: parsed, ...options } as never);
-				return toVerification(second, standIns);
+				return await toJwtVerification(context, parsed.jwt, 'authentication', second, standIns);
 			} catch (error) {
 				return { isValid: false, checks: [], error: message(error) };
 			}
