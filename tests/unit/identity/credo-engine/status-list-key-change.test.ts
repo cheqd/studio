@@ -228,8 +228,24 @@ describe('a rotation whose lists cannot be signed', () => {
 		});
 		expect(await engine.getTokenStatus(uri, 0)).toEqual({ status: 0, verified: true });
 		expect(runtime.calls.filter((call) => call.method === 'updateDid')).toHaveLength(1);
-		// Finished: from here it is a key that is already rotated
-		await expect(rotate(agent.agentId, '#key-1')).rejects.toMatchObject({ status: 409 });
+		// The request that was to be sent again keeps its answer, and changes nothing more
+		const before = runtime.published.length;
+		await rotate(agent.agentId, '#key-3');
+		expect((await rotate(agent.agentId, '#key-1')).newKeyId).toBe(`${did}#key-3`);
+		expect(runtime.versions.get(did)).toHaveLength(3);
+		expect(runtime.published).toHaveLength(before + 1);
+		// One that was answered the first time is a key that is already rotated
+		await expect(rotate(agent.agentId, '#key-3')).rejects.toMatchObject({ status: 409 });
+	});
+
+	it('is finished by the same request when something else has signed the lists since', async () => {
+		const { agent, did, binding, uri } = await agentWithList();
+		runtime.failPublish = 'node unreachable';
+		await expect(rotate(agent.agentId, '#key-1')).rejects.toMatchObject({ code: 'status_lists_not_signed' });
+		runtime.failPublish = undefined;
+		await agents.revokePaymentAddress(alice, agent.agentId, binding.id);
+		expect((await rotate(agent.agentId, '#key-1')).newKeyId).toBe(`${did}#key-3`);
+		expect(await engine.getTokenStatus(uri, 0)).toEqual({ status: 1, verified: true });
 	});
 
 	it('names a payer without funds as the reason', async () => {
@@ -256,6 +272,52 @@ describe('a rotation whose lists cannot be signed', () => {
 		runtime.failPublish = undefined;
 		await engine.updateDid(document, alice);
 		expect(await engine.getTokenStatus(uri, 0)).toEqual({ status: 0, verified: true });
+	});
+});
+
+describe('a node that is behind after a DID update', () => {
+	/** Every read of the ledger after the next update answers with the version before it. */
+	const fallBehind = (did: string) => {
+		runtime.beforeUpdate = async () => {
+			runtime.beforeUpdate = undefined;
+			runtime.behind = Array(500).fill(runtime.versions.get(did)!.at(-1));
+		};
+	};
+
+	it('is not waited for when no list needs a new signature', async () => {
+		const { agent, did } = await agentWithList();
+		fallBehind(did);
+		await rotate(agent.agentId, '#key-2'); // key-1 signed the list
+		expect(pauses).toBe(0);
+		runtime.behind = [];
+
+		const document = runtime.document(did);
+		document.authentication = document.assertionMethod = [`${did}#key-1`];
+		await engine.updateDid(document, alice);
+		fallBehind(did);
+		expect(await agents.addKey(alice, agent.agentId, { type: 'Ed25519' })).toMatchObject({ status: 'active' });
+		expect(pauses).toBe(0);
+	});
+
+	it('is waited for once, however many lists there are', async () => {
+		const { agent, did } = await agentWithList();
+		for (const name of ['b', 'c', 'd', 'e']) {
+			const uri = (await engine.createTokenStatusList(did, { name, size: 64 }, alice)).uri;
+			await agentStore.createStatusList({ customerId: 'alice', issuerDid: did, uri, name, size: 64 });
+		}
+		fallBehind(did);
+		await expect(rotate(agent.agentId, '#key-1')).rejects.toMatchObject({
+			code: 'status_lists_not_signed',
+			lists: expect.arrayContaining(['b', 'c', 'd', 'e']),
+		});
+		expect(pauses).toBe(9);
+	});
+
+	it('is not asked about the keys by an update that leaves them alone', async () => {
+		const { did } = await agentWithList();
+		runtime.didReads = [];
+		await engine.changeDid(did, (current) => ({ ...current, alsoKnownAs: ['https://a.example'] }), alice);
+		expect(runtime.didReads).toEqual([did]); // the document the change is made to
 	});
 });
 

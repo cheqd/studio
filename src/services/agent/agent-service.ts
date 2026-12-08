@@ -1041,22 +1041,29 @@ export class AgentService {
 				: wanted.includes('#')
 					? wanted
 					: `${agent.did}#${wanted}`;
-			const keys = viewKeys(resolved.document, false, await this.keyHistory(customer, agentId), agent.createdAt);
+			const history = await this.keyHistory(customer, agentId);
+			const keys = viewKeys(resolved.document, false, history, agent.createdAt);
 			const key = keys.find((candidate) => candidate.keyId === keyId);
 			if (!key) throw notFound('Key');
 			const current = keys.find((candidate) => candidate.type === key.type && candidate.status === 'active');
-			const recordRotation = async (newKeyId: string) => {
+			const recordRotation = async (newKeyId: string, unfinished: unknown) => {
 				const detail = { oldKeyId: keyId, newKeyId };
-				await this.record(customer, agentId, 'key-rotated', ctx, { ...detail, keyType: key.type });
+				await this.record(customer, agentId, 'key-rotated', ctx, {
+					...detail,
+					keyType: key.type,
+					...(unfinished ? { statusListsUnfinished: true } : {}),
+				});
 				await this.audit(customer, ctx, 'agent.key.rotated', { agentId, ...detail });
 			};
 			if (key.status === 'rotated' && current) {
 				const earlier = await this.finishKeyChange(engine, customer, agent.did);
 				const unrecorded = earlier.recoveredKeys.includes(current.keyId);
-				if (unrecorded) await recordRotation(current.keyId);
+				if (unrecorded) await recordRotation(current.keyId, earlier.unfinished);
 				if (earlier.unfinished) throw earlier.unfinished;
-				if (unrecorded || earlier.signedLists > 0) {
-					return { oldKeyId: keyId, newKeyId: current.keyId, didUpdate: { txHash: null } };
+				// Asked to send the request again, so it gets its answer, whoever signed the lists in the meantime
+				const promised = history.unfinished.get(keyId);
+				if (promised || unrecorded || earlier.signedLists > 0) {
+					return { oldKeyId: keyId, newKeyId: promised ?? current.keyId, didUpdate: { txHash: null } };
 				}
 			}
 			if (key.status !== 'active') throw conflict(`The key is ${key.status}, only an active key can be rotated`);
@@ -1080,7 +1087,7 @@ export class AgentService {
 				}
 			);
 			const newKeyId = `${agent.did}#${fragment}`;
-			await recordRotation(newKeyId);
+			await recordRotation(newKeyId, unfinished);
 			if (unfinished) throw unfinished;
 			return { oldKeyId: keyId, newKeyId, didUpdate: { txHash } };
 		});
@@ -1106,18 +1113,22 @@ export class AgentService {
 			const history = await this.keyHistory(customer, agentId);
 			const existing = viewKeys(resolved.document, false, history, agent.createdAt);
 			const present = existing.find((key) => key.type === 'Ed25519' && key.status === 'active');
-			const recordAddition = async (keyId: string) => {
-				await this.record(customer, agentId, 'key-added', ctx, { keyId, keyType: 'Ed25519' });
+			const recordAddition = async (keyId: string, unfinished: unknown) => {
+				await this.record(customer, agentId, 'key-added', ctx, {
+					keyId,
+					keyType: 'Ed25519',
+					...(unfinished ? { statusListsUnfinished: true } : {}),
+				});
 				await this.audit(customer, ctx, 'agent.key.added', { agentId, keyId, keyType: 'Ed25519' });
 			};
 			if (present) {
 				// As for a rotation: the same request again finishes what an earlier one left
 				const earlier = await this.finishKeyChange(engine, customer, agent.did);
 				const unrecorded = earlier.recoveredKeys.includes(present.keyId);
-				if (unrecorded) await recordAddition(present.keyId);
+				if (unrecorded) await recordAddition(present.keyId, earlier.unfinished);
 				if (earlier.unfinished) throw earlier.unfinished;
 				if (unrecorded) return { ...present, createdAt: this.now() };
-				if (earlier.signedLists > 0) return present;
+				if (history.unfinished.has(present.keyId) || earlier.signedLists > 0) return present;
 				throw conflict('The agent already has an Ed25519 key');
 			}
 			const created = await engine.createKey('Ed25519', customer, `agent-${agent.name}-ed25519-added`);
@@ -1135,7 +1146,7 @@ export class AgentService {
 			);
 			const keyId = `${agent.did}#${fragment}`;
 			const addedAt = this.now();
-			await recordAddition(keyId);
+			await recordAddition(keyId, unfinished);
 			if (unfinished) throw unfinished;
 			const added = viewKeys(
 				document,
@@ -1444,16 +1455,31 @@ export class AgentService {
 		}
 	}
 
-	private async keyHistory(customer: CustomerEntity, agentId: string): Promise<KeyHistory> {
+	/** `unfinished`: the new key of each change that was answered with a request to send it again, by the key it was for. */
+	private async keyHistory(
+		customer: CustomerEntity,
+		agentId: string
+	): Promise<KeyHistory & { unfinished: Map<string, string> }> {
 		const { items } = await this.store.listEvents(customer.customerId, agentId, {
 			limit: 500,
 			offset: 0,
 			types: ['key-added', 'key-rotated'],
 		});
-		const history: KeyHistory = { createdAt: new Map(), rotatedAt: new Map() };
+		const history = {
+			createdAt: new Map<string, Date>(),
+			rotatedAt: new Map<string, Date>(),
+			unfinished: new Map<string, string>(),
+		};
 		// Newest first: keep the earliest creation and the latest rotation of each key.
 		for (const event of items) {
-			const detail = event.detail as { keyId?: string; oldKeyId?: string; newKeyId?: string };
+			const detail = event.detail as {
+				keyId?: string;
+				oldKeyId?: string;
+				newKeyId?: string;
+				statusListsUnfinished?: boolean;
+			};
+			const [subject, made] = [detail.keyId ?? detail.oldKeyId, detail.keyId ?? detail.newKeyId];
+			if (detail.statusListsUnfinished && subject && made) history.unfinished.set(subject, made);
 			if (event.type === 'key-added' && detail.keyId) history.createdAt.set(detail.keyId, event.createdAt);
 			if (event.type === 'key-rotated') {
 				if (detail.newKeyId) history.createdAt.set(detail.newKeyId, event.createdAt);

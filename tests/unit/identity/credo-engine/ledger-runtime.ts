@@ -44,8 +44,8 @@ export class LedgerRuntime extends FakeRuntime {
 	published: { did: string; id: string; name: string; type: string; text: string }[] = [];
 	/** Documents that the next reads of the ledger answer with, as a node that is behind would. */
 	behind: DidVersion[] = [];
-	/** How many times a DID document was read from the ledger. */
-	didReads = 0;
+	/** The DIDs whose document was read from the ledger, in order. */
+	didReads: string[] = [];
 	/** Awaited before a DID update is broadcast, so a test can hold one while another request runs. */
 	beforeUpdate: (() => Promise<void>) | undefined;
 	/** Set to have the next DID update reach the ledger and then fail before the tenant's record is saved. */
@@ -181,7 +181,7 @@ export class LedgerRuntime extends FakeRuntime {
 	}
 
 	async resolveDid(did: string) {
-		this.didReads++;
+		this.didReads.push(did);
 		const found = this.behind.shift() ?? this.versions.get(did)?.at(-1);
 		const { didDocument = null, ...didDocumentMetadata } = clone(found) ?? {};
 		return { didDocument, didDocumentMetadata, didResolutionMetadata: {} };
