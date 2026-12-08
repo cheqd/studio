@@ -176,8 +176,12 @@ interface TenantAgentLike {
 	w3cCredentials: any;
 }
 
-function toResult(state: { state: string; reason?: string; didDocument?: DidDocument }): DidOperationResult {
+function toResult(
+	state: { state: string; reason?: string; didDocument?: DidDocument },
+	metadata?: { nothingWritten?: unknown }
+): DidOperationResult {
 	return {
+		...(metadata?.nothingWritten === true ? { nothingWritten: true } : {}),
 		state: state.state,
 		reason: state.reason,
 		didDocument: state.didDocument?.toJSON() as EngineDidDocument | undefined,
@@ -203,7 +207,7 @@ function session(tenantAgent: TenantAgentLike): CredoTenantSession {
 				didDocument: toCredoDocument(didDocument),
 				options: { network, keys },
 			});
-			return toResult(result.didState);
+			return toResult(result.didState, result.didRegistrationMetadata);
 		},
 		async updateDid({ did, didDocument, keys, version }) {
 			const result = await tenantAgent.dids.update({
@@ -218,7 +222,10 @@ function session(tenantAgent: TenantAgentLike): CredoTenantSession {
 				);
 			}
 			const txHash = (result.didRegistrationMetadata as { txHash?: unknown } | undefined)?.txHash;
-			return { ...toResult(result.didState), ...(typeof txHash === 'string' ? { txHash } : {}) };
+			return {
+				...toResult(result.didState, result.didRegistrationMetadata),
+				...(typeof txHash === 'string' ? { txHash } : {}),
+			};
 		},
 		async deactivateDid(did, deactivateOptions) {
 			// The registrar passes `feeOptions` to the ledger service, which builds the fee from it (patches/@credo-ts+cheqd)

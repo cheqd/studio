@@ -59,7 +59,7 @@ import { CredoSigner } from './signing.js';
 import { safeFetch as defaultSafeFetch, type SafeFetch } from '../../../../helpers/safe-fetch.js';
 import { CredoStatusLists, type StatusListOwnership, type StatusListVersions } from './status-lists.js';
 import { LedgerUnavailableError } from '../../ledger-lock.js';
-import { DidChangedError, StatusListsNotSignedError } from '../errors.js';
+import { DidChangedError, DidWriteFailedError, StatusListsNotSignedError } from '../errors.js';
 import { CredoDidRecords, sameContent, type LedgerDid } from './did-record.js';
 import { LedgerWait } from './ledger-wait.js';
 import { deactivationGasLimit } from '../deactivation-gas.js';
@@ -406,8 +406,7 @@ export class CredoEngine implements IdentityEngine {
 				),
 			{ customerId, network }
 		);
-		if (result.state !== 'finished')
-			throw new Error(`Failed to create ${document.id}: ${result.reason ?? result.state}`);
+		if (result.state !== 'finished') throw new DidWriteFailedError(`Failed to create ${document.id}`, result);
 
 		const saved = await this.store.saveIdentifier(customerId, {
 			did: document.id,
@@ -519,7 +518,7 @@ export class CredoEngine implements IdentityEngine {
 			},
 			{ customerId, network }
 		);
-		if (result.state !== 'finished') throw new Error(`Failed to update ${did}: ${result.reason ?? result.state}`);
+		if (result.state !== 'finished') throw new DidWriteFailedError(`Failed to update ${did}`, result);
 
 		const current = await this.store.getIdentifier(customerId, did);
 		const saved = await this.store.saveIdentifier(customerId, {

@@ -8,6 +8,10 @@ const INSUFFICIENT_FUNDS = /insufficient funds/i;
 const FUNDING_HINT =
 	'On testnet, request tokens with POST /account/faucet or in cheqd Studio under Account > Balances & Faucet; on mainnet, send CHEQ to the account.';
 
+/** The payer account has never received tokens. CosmJS finds that out before it signs, so nothing was broadcast. */
+export const payerNotOnChain = (error: unknown): boolean =>
+	ACCOUNT_NOT_ON_CHAIN.test((error as Error)?.message || String(error));
+
 /**
  * Recognises a ledger write that failed because the payer account has no CHEQ, or too little to pay the fee, and
  * turns it into a 402 that tells the caller what to do, with the stable code `insufficient_funds`. Returns undefined for any other error, so the caller keeps

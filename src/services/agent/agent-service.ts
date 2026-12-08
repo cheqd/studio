@@ -1,7 +1,6 @@
-import { unfundedPayerFailure } from '../../helpers/ledger-errors.js';
+import { payerNotOnChain } from '../../helpers/ledger-errors.js';
 import { LedgerUnavailableError } from '../identity/ledger-lock.js';
 import { StatusListsNotSignedError } from '../identity/engine/errors.js';
-import { isTimeoutError } from '../idempotency/idempotency.js';
 import { sanitiseEventDetail } from './agent-event-detail.js';
 import { v4 as uuidv4 } from 'uuid';
 import { fromString } from 'uint8arrays';
@@ -324,15 +323,7 @@ export class AgentService {
 		try {
 			identifier = await engine.createDid(input.network, document, customer);
 		} catch (error) {
-			// The DID write failed: the two new keys belong to nothing. Remove them if the write cannot have landed.
-			if (
-				await this.writeCannotHaveLanded(error, async () => {
-					const resolution = await engine.resolveDid(document.id);
-					return !resolution.didDocument;
-				})
-			) {
-				await this.discardKeys(engine, customer, [p256.kid, ed25519.kid]);
-			}
+			if (this.nothingWritten(error)) await this.discardKeys(engine, customer, [p256.kid, ed25519.kid]);
 			throw error;
 		}
 
@@ -1302,19 +1293,13 @@ export class AgentService {
 	}
 
 	/**
-	 * True when a failed ledger write is known not to have been included: a payer with no funds, a busy payer lock,
-	 * or (for any other error) when `provedAbsent` shows the change is not on the ledger. A timeout is never safe:
-	 * the transaction may land later. Anything that cannot be checked counts as "may have landed".
+	 * Whether a failed ledger write certainly changed nothing, so that the keys made for it can go. Only what the error
+	 * itself proves counts: the ledger not showing the change proves nothing, because the node that answers can be behind
+	 * and the transaction can land later. A key kept for nothing is harmless; a deleted key that is in use is lost.
 	 */
-	private async writeCannotHaveLanded(error: unknown, provedAbsent: () => Promise<boolean>): Promise<boolean> {
-		if (unfundedPayerFailure(error)) return true;
+	private nothingWritten(error: unknown): boolean {
 		if (error instanceof LedgerUnavailableError) return !error.idempotencyKey;
-		if (isTimeoutError(error)) return false;
-		try {
-			return await provedAbsent();
-		} catch {
-			return false;
-		}
+		return payerNotOnChain(error) || (error as { nothingWritten?: unknown } | null)?.nothingWritten === true;
 	}
 
 	/**
@@ -1367,28 +1352,10 @@ export class AgentService {
 			if (error instanceof StatusListsNotSignedError) {
 				return { ...written(), txHash: error.txHash ?? null, unfinished: error };
 			}
-			if (changed) await this.discardNewKeyAfterFailedUpdate(engine, customer, did, changed.fragment, kid, error);
-			// Never got as far as a document with the key in it
-			else await this.discardKeys(engine, customer, [kid]);
+			// With no `changed` it never got as far as a document with the key in it
+			if (!changed || this.nothingWritten(error)) await this.discardKeys(engine, customer, [kid]);
 			throw error;
 		}
-	}
-
-	/** After a failed DID update: the new key is unused unless the update landed (checked on the ledger). */
-	private async discardNewKeyAfterFailedUpdate(
-		engine: IdentityEngine,
-		customer: CustomerEntity,
-		did: string,
-		fragment: string,
-		kid: string,
-		error: unknown
-	): Promise<void> {
-		const cannotHaveLanded = await this.writeCannotHaveLanded(error, async () => {
-			const resolution = await engine.resolveDid(did);
-			const methods = (resolution.didDocument?.verificationMethod ?? []) as Array<{ id?: string }>;
-			return Boolean(resolution.didDocument) && !methods.some((method) => method.id === `${did}#${fragment}`);
-		});
-		if (cannotHaveLanded) await this.discardKeys(engine, customer, [kid]);
 	}
 
 	/** One key change at a time per agent in this process: the second gets a 409 instead of racing the first. */

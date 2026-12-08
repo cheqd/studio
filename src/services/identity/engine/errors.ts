@@ -88,6 +88,17 @@ export class DidChangedError extends Error {
 	}
 }
 
+/** A DID could not be created or updated. The write can still have reached the ledger unless `nothingWritten` is true. */
+export class DidWriteFailedError extends Error {
+	readonly nothingWritten: boolean;
+
+	constructor(what: string, result: { state: string; reason?: string; nothingWritten?: boolean }) {
+		super(`${what}: ${result.reason ?? result.state}`);
+		this.name = 'DidWriteFailed';
+		this.nothingWritten = result.nothingWritten === true;
+	}
+}
+
 /** True for a Postgres "undefined table" or "undefined column": the engine bookkeeping has not been migrated yet. */
 export function isMissingSchemaError(error: unknown): boolean {
 	const code = (error as { code?: unknown; driverError?: { code?: unknown } } | null)?.code;

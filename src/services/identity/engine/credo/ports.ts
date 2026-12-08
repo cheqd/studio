@@ -91,6 +91,8 @@ export interface DidOperationResult {
 	state: string;
 	reason?: string;
 	didDocument?: EngineDidDocument;
+	/** The operation failed, and certainly changed nothing on the ledger (creating and updating a DID) */
+	nothingWritten?: boolean;
 	/** The ledger transaction, when the operation reports it (DID updates) */
 	txHash?: string;
 }
