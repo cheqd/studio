@@ -28,6 +28,7 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => {
 	await engines?.stop();
+	expect(refusedFetches).toEqual([]); // nothing needed the network
 });
 
 const KEY: KeySpec = { type: 'Ed25519VerificationKey2020' };
@@ -148,17 +149,23 @@ describe.each(makers)('list and credential made by %s, status read by the other 
 			expectStatus(other(maker), kind, await read(credential.proof.jwt), true);
 		});
 
-		// Veramo's StatusList2021 JSON-LD credentials are recorded below
-		if (maker === 'Credo' || kind.listType === 'BitstringStatusList') {
-			it('JSON-LD: the credential verifies, and is reported once its entry is set', async () => {
-				const did = await createList(maker, kind);
-				const credential = await issueOn(did, maker, kind, 'jsonld');
-				const read = () => on(other(maker)).verify(credential, { verifyStatus: true });
-				expectStatus(other(maker), kind, await read(), false);
-				await changeStatus(did, maker, kind, credential);
-				expectStatus(other(maker), kind, await read(), true);
-			});
-		}
+		it('JSON-LD: the credential verifies, and is reported once its entry is set', async () => {
+			const did = await createList(maker, kind);
+			const credential = await issueOn(did, maker, kind, 'jsonld');
+			if (maker === 'Veramo' && kind.listType === 'StatusList2021') {
+				// An address that does not exist: each engine reads it from Studio's copy (ld-status-contexts.ts)
+				expect(credential['@context']).toContain(DEAD_CONTEXT);
+			}
+			const read = (input: Json = credential) => on(other(maker)).verify(input, { verifyStatus: true });
+			expectStatus(other(maker), kind, await read(), false);
+			// The copy defines the entry's terms, so the signature covers them
+			const moved = structuredClone(credential);
+			moved.credentialStatus.statusListIndex = `${INDEX + 1}`;
+			expect((await read(moved)).verified).toBe(false);
+
+			await changeStatus(did, maker, kind, credential);
+			expectStatus(other(maker), kind, await read(), true);
+		});
 	});
 });
 
@@ -293,26 +300,6 @@ describe('copies of lists on mainnet', () => {
 });
 
 describe('where the engines disagree on status today', () => {
-	it.each([KINDS[0], KINDS[1]].map((kind) => [kind.label, kind] as const))(
-		'a JSON-LD credential Veramo issued on a list (%s) is refused by Credo, with or without the status check',
-		async (_label, kind) => {
-			// The plugin names a context address that does not exist. Studio's Veramo engine has a copy under that name
-			// (ld-status-contexts.ts) and its Credo engine does not.
-			const did = await createList('Veramo', kind);
-			const credential = await issueOn(did, 'Veramo', kind, 'jsonld');
-			expect(credential['@context']).toContain(DEAD_CONTEXT);
-			expectStatus('Veramo', kind, await engines.veramo.verify(credential, { verifyStatus: true }), false);
-
-			refusedFetches.length = 0;
-			for (const verifyStatus of [true, false]) {
-				const inCredo = await engines.credo.verify(credential, { verifyStatus });
-				expect(inCredo.verified).toBe(false);
-				expect(inCredo.error.message).toContain(DEAD_CONTEXT);
-			}
-			expect([...new Set(refusedFetches)]).toEqual([DEAD_CONTEXT]);
-		}
-	);
-
 	it('entry 0 of a StatusList2021 list: Credo reads it, Veramo takes 0 for a missing index', async () => {
 		const { did } = await createList('Credo', KINDS[0]);
 		const options = { statusListName: NAME, statusListIndex: 0, statusPurpose: 'revocation' };

@@ -1,5 +1,5 @@
 /**
- * JSON-LD context documents for credential status entries, for the Veramo engine's JSON-LD issuer and verifier.
+ * JSON-LD context documents for credential status entries, for the JSON-LD issuer and verifier of both engines.
  *
  * Veramo only reads contexts from its own bundled map (remote fetching is off), and that map has no status-list
  * context. The cheqd plugin adds one to every JSON-LD credential it issues with a status list, so issuing a JSON-LD
@@ -8,7 +8,7 @@
  * The plugin names the StatusList2021 context `https://w3id.org/vc-status-list-2021/v1`, an address that does not
  * resolve (404); the published document is at `https://w3id.org/vc/status-list/2021/v1`. Both map to the same
  * document here, so Studio can sign and verify these credentials. A verifier outside Studio needs the same mapping
- * for credentials issued this way; the Credo engine uses the published address.
+ * for credentials issued this way; the Credo engine issues with the published address and reads both.
  *
  * Copied from the W3C documents (fetched 30 November 2026); they are fixed, versioned contexts.
  */
