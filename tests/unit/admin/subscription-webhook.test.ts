@@ -147,8 +147,8 @@ describe('cancelling one of two subscriptions', () => {
 describe('the cancellation of a subscription Studio has no record of', () => {
 	const missing = 'Subscription with id sub_1 not found';
 	/** The event as Stripe delivers it, and the status Studio answers. */
-	const deliver = async (type: string) => {
-		const event = { type, data: { object: subscription('build', 'canceled') } };
+	const deliver = async (type: string, object = subscription('build', 'canceled')) => {
+		const event = { type, data: { object } };
 		const response = {
 			locals: { stripe: { ...stripe, webhooks: { constructEvent: () => event } } },
 			status: jest.fn().mockReturnThis(),
@@ -176,6 +176,27 @@ describe('the cancellation of a subscription Studio has no record of', () => {
 		}
 	);
 
+	it('a late customer.subscription.created after that brings back neither the account nor the plan', async () => {
+		const find = jest.fn(async () => []);
+		CustomerService.instance.customerRepository = { find, findOne: async () => null } as never;
+		const createCustomer = jest.spyOn(CustomerService.instance, 'create');
+		const createSubscription = jest.spyOn(SubscriptionService.instance, 'create');
+		const created = subscription('build', 'active');
+
+		// Stripe could not be asked, so the event is refused and will be sent again
+		jest.mocked(stripe.subscriptions.retrieve).mockRejectedValueOnce(new Error('unavailable') as never);
+		expect(await deliver('customer.subscription.created', created)).toBe(500);
+
+		deleted = ['cus_1'];
+		expect(await deliver('customer.subscription.deleted')).toBe(200);
+		expect(await deliver('customer.subscription.created', created)).toBe(200);
+		expect(notices()).toContain('it is already canceled');
+		expect(find).not.toHaveBeenCalled();
+		expect(createCustomer).not.toHaveBeenCalled();
+		expect(createSubscription).not.toHaveBeenCalled();
+		expect(roles).toBe('basic');
+	});
+
 	it('fails, so that Stripe sends it again, when the records may only be late', async () => {
 		deleted = ['cus_2'];
 		expect(await deliver('customer.subscription.deleted')).toBe(500);
@@ -194,5 +215,20 @@ describe('the cancellation of a subscription Studio has no record of', () => {
 		jest.mocked(SubscriptionService.instance.update).mockResolvedValue({} as never);
 		expect(await deliver('customer.subscription.deleted')).toBe(200);
 		expect(roles).toBeNull();
+	});
+});
+
+describe('a new subscription', () => {
+	it('is stored as Stripe has it now, not as it was in the event', async () => {
+		const create = jest.spyOn(SubscriptionService.instance, 'create').mockResolvedValue({} as never);
+		inStripe = subscription('build', 'active');
+		const withCustomers = { ...stripe, customers: { retrieve: async () => ({ id: 'cus_1' }) } };
+		await WebhookController.instance.handleSubscriptionCreate(
+			withCustomers as never,
+			subscription('basic', 'trialing'),
+			linked as never
+		);
+		expect(create.mock.calls[0].slice(0, 3)).toEqual(['sub_1', linked, 'active']);
+		expect(roles).toBe('build');
 	});
 });

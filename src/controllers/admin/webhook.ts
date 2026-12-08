@@ -109,7 +109,18 @@ export class WebhookController {
 		stripeSubscription: Stripe.Subscription,
 		customer?: CustomerEntity
 	): Promise<void> {
-		return this.oneAtATime(stripeSubscription, () => this.createSubscription(stripe, stripeSubscription, customer));
+		return this.oneAtATime(stripeSubscription, async () => {
+			// As for an update, only Stripe knows how it is now. A late event must not bring back a plan that has ended
+			const current = await stripe.subscriptions.retrieve(stripeSubscription.id);
+			if (current.status !== 'canceled') return this.createSubscription(stripe, current, customer);
+			await eventTracker.notify({
+				message: EventTracker.compileBasicNotification(
+					`Subscription with id: ${current.id} was not created: it is already canceled.`,
+					OperationNameEnum.SUBSCRIPTION_CREATE
+				),
+				severity: 'info',
+			});
+		});
 	}
 
 	private async createSubscription(
