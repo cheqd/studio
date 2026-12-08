@@ -1,15 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
-import { LdDefaultContexts } from '@veramo/credential-ld';
 import {
 	type Did,
 	type Engines,
-	fixture,
 	type KeySpec,
 	payload,
 	reasonOf,
 	refusedFetches,
 	replaceKey,
-	SCHEMA_ORG,
 	startEngines,
 	V1,
 	V2,
@@ -17,7 +14,7 @@ import {
 
 /**
  * Gate T3 (interop vectors): JSON-LD credentials from did:cheqd DIDs, made by one engine and verified by the other, with
- * contexts served from bundled copies. Studio makes JWT presentations only, so there is no JSON-LD presentation here.
+ * contexts served from bundled copies. The versions of schema.org are in schema-org.test.ts. Studio makes JWT presentations only, so there is no JSON-LD presentation here.
  */
 
 let engines: Engines;
@@ -109,40 +106,4 @@ describe('JSON-LD with a P-256 key', () => {
 			/No suitable signing key found/
 		);
 	});
-});
-
-describe('where the engines disagree on JSON-LD today', () => {
-	/**
-	 * Veramo reads `https://schema.org` from a copy in its package. Credo fetches it, and the published document has since
-	 * dropped the types of dates and links. The fixture is an excerpt of the one published on 8 December 2026. A signature
-	 * covers the types, so a credential with such an attribute verifies only in the engine that made it.
-	 */
-	it('the two copies of schema.org differ in the type of birthDate, and not in name', () => {
-		const bundled = (LdDefaultContexts.get(SCHEMA_ORG) as { '@context': Record<string, unknown> })['@context'];
-		const published = fixture('schema-org-live-excerpt.json')['@context'];
-		expect(bundled.birthDate).toEqual({ '@id': 'schema:birthDate', '@type': 'Date' });
-		expect(published.birthDate).toEqual({ '@id': 'schema:birthDate' });
-		expect(bundled.name).toEqual(published.name);
-	});
-
-	it.each(['Veramo', 'Credo'] as const)(
-		'a credential %s made with a schema.org date is refused by the other engine',
-		async (from) => {
-			const key: KeySpec = { type: 'Ed25519VerificationKey2020' };
-			const [maker, checker] =
-				from === 'Veramo' ? [engines.veramo, engines.credo] : [engines.credo, engines.veramo];
-			const { did } = from === 'Veramo' ? await engines.veramoDid([key]) : await engines.credoDid([key]);
-			const content = payload(did, did);
-			content.credentialSubject.birthDate = '1990-01-01';
-
-			const credential = await maker.issue(content, 'jsonld');
-			expect(await maker.verify(credential)).toMatchObject({ verified: true });
-			const refused = await checker.verify(credential);
-			expect(refused.verified).toBe(false);
-			expect(reasonOf(refused)).toContain('Invalid signature');
-
-			// A JWT does not depend on the contexts
-			expect(await checker.verify(await maker.issue(content))).toMatchObject({ verified: true });
-		}
-	);
 });

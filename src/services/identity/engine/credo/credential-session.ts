@@ -1,4 +1,5 @@
 import {
+	type AgentContext,
 	ClaimFormat,
 	type DidDocument,
 	JsonLdModuleConfig,
@@ -14,10 +15,19 @@ import {
 	W3cJwtVerifiablePresentation,
 	vcLibraries,
 } from '@credo-ts/core';
+import { everyClaimIsCovered } from '../../../../helpers/schema-org/coverage.js';
+import {
+	type DocumentLoader,
+	type LibraryAnswer,
+	PUBLISHED_NOT_READ,
+	SCHEMA_ORG,
+	verifyWithCopies,
+} from '../../../../helpers/schema-org/copies.js';
 import type { JsonObject } from '../types.js';
 import type { CredentialSession, CredoVerification, CredoVerificationCheck } from './credential-ports.js';
 import { CredoUndefinedTermsError } from './errors.js';
 import { hasNoIssuerKey, IssuerKeyFinder, MAX_CREDENTIALS_LOOKED_AT, withStandIns } from './jwt-issuer-key.js';
+import { withDocumentLoader } from './safe-document-loader.js';
 
 /**
  * The Credo side of credentials, presentations and signing: the one place these operations touch Credo's API. It is
@@ -28,8 +38,6 @@ import { hasNoIssuerKey, IssuerKeyFinder, MAX_CREDENTIALS_LOOKED_AT, withStandIn
  */
 // biome-ignore lint/suspicious/noExplicitAny: the Credo API objects are generic over the module set
 type TenantAgent = { kms: any; w3cCredentials: any; modules: any; context?: any };
-
-type DocumentLoader = (url: string) => Promise<unknown>;
 
 /**
  * When JSON-LD signing failed because the document has a term no `@context` defines, returns `{ term }` with the
@@ -87,6 +95,34 @@ function documentLoaderOf(agent: TenantAgent): DocumentLoader | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+type CredoResult = Parameters<typeof toVerification>[0];
+
+/** Verifies a JSON-LD document with each copy of schema.org that could make it valid (see `schema-org/copies.ts`). */
+async function verifyJsonLd(
+	agent: TenantAgent,
+	document: JsonObject,
+	verify: (service: W3cCredentialService, context: AgentContext) => Promise<CredoResult>
+): Promise<CredoVerification> {
+	const context: AgentContext = agent.context;
+	const load = context.resolve(JsonLdModuleConfig).documentLoader(context) as DocumentLoader;
+	const result = await verifyWithCopies<CredoResult>({
+		document,
+		load,
+		loadPublished: async () => (await load(SCHEMA_ORG)).document,
+		ownCopy: 'published',
+		verify: (loader) => verify(context.resolve(W3cCredentialService), withDocumentLoader(context, loader)),
+		isValid: ({ isValid }) => isValid,
+		answerOf: ({ validations, error }) => (validations as { vcJs?: LibraryAnswer })?.vcJs ?? { error },
+		withoutPublished: (refused) => ({
+			...refused,
+			validations: {},
+			error: new Error(`${message(refused.error)} ${PUBLISHED_NOT_READ}`),
+		}),
+		isCovered: (loader) => everyClaimIsCovered(document, loader),
+	});
+	return toVerification(result);
 }
 
 /** The error's message, with the messages of the errors it wraps (vc.js reports its failures in `errors`). */
@@ -190,8 +226,8 @@ export function credentialSession(agent: TenantAgent): CredentialSession {
 		async verifyCredential({ credential, allowUndefinedTerms }) {
 			try {
 				if (typeof credential !== 'string') {
-					return toVerification(
-						await agent.w3cCredentials.verifyCredential({
+					return await verifyJsonLd(agent, credential, (service, context) =>
+						service.verifyCredential(context, {
 							credential: JsonTransformer.fromJSON(credential, W3cJsonLdVerifiableCredential),
 							verifyCredentialStatus: false,
 							allowUndefinedTerms,
@@ -220,14 +256,14 @@ export function credentialSession(agent: TenantAgent): CredentialSession {
 		async verifyPresentation({ presentation, challenge, domain, allowUndefinedTerms }) {
 			try {
 				if (typeof presentation !== 'string') {
-					return toVerification(
-						await agent.w3cCredentials.verifyPresentation({
+					return await verifyJsonLd(agent, presentation, (service, context) =>
+						service.verifyPresentation(context, {
 							presentation: JsonTransformer.fromJSON(presentation, W3cJsonLdVerifiablePresentation),
 							challenge,
 							domain,
 							verifyCredentialStatus: false,
 							allowUndefinedTerms,
-						})
+						} as never)
 					);
 				}
 				const options = { challenge, domain, verifyCredentialStatus: false };
