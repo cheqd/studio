@@ -34,7 +34,10 @@ jest.unstable_mockModule('../../../src/services/identity/index.js', () => ({
 jest.unstable_mockModule('../../../src/services/track/tracker.js', () => ({ eventTracker: { emit: () => true } }));
 
 jest.unstable_mockModule('../../../src/database/connection/connection.js', () => ({
-	Connection: { instance: { dbConnection: { getRepository: () => ({ find: async () => [] }) } } },
+	// `query` finds which engine holds a status list, which is asked only where ENABLE_EXTERNAL_DB is true
+	Connection: {
+		instance: { dbConnection: { getRepository: () => ({ find: async () => [] }), query: async () => [] } },
+	},
 }));
 
 const { CredentialController } = await import('../../../src/controllers/api/credential.js');
