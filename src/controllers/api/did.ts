@@ -417,7 +417,7 @@ export class DIDController {
 	 *   post:
 	 *     tags: [ Decentralized Identifiers (DIDs) ]
 	 *     summary: Update a DID Document.
-	 *     description: This endpoint updates a DID Document. As an input, it can take JUST the sections/parameters that need to be updated in the DID Document (in this scenario, it fetches the current DID Document and applies the updated section). Alternatively, it take the fully-assembled DID Document with updated sections as well as unchanged sections.
+	 *     description: This endpoint updates a DID Document. As an input, it can take JUST the sections/parameters that need to be updated in the DID Document (in this scenario, it fetches the current DID Document and applies the updated section). Alternatively, it take the fully-assembled DID Document with updated sections as well as unchanged sections. A fully-assembled document replaces everything in the current one, so base it on the latest version. For a DID that was created before Studio moved to Credo, the current document comes from the DID resolver, which can be a few seconds behind the ledger. Wait for one update to show in `GET /did/search/{did}` before sending the next, or the next can undo it.
 	 *     requestBody:
 	 *       content:
 	 *         application/x-www-form-urlencoded:
