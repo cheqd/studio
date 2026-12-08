@@ -111,6 +111,7 @@ import type {
 import type { TPublicKeyEd25519 } from '@cheqd/did-provider-cheqd';
 import { SupportedKeyTypes } from '@veramo/utils';
 import { CheqdW3CVerifiableCredential } from '../../../w3c-credential.js';
+import { credentialContentError, presentationContentError } from '../../../../helpers/signed-content.js';
 import { CheqdNetwork, type DidFeeOptions } from '@cheqd/sdk';
 import { countDidVersions, deactivationGasLimit } from '../../engine/deactivation-gas.js';
 
@@ -450,6 +451,8 @@ export class Veramo {
 		credential: string | VerifiableCredential,
 		verificationOptions: VerificationOptions = {}
 	): Promise<IVerifyResult> {
+		const mismatch = credentialContentError(credential);
+		if (mismatch) return { verified: false, error: mismatch };
 		let result: IVerifyResult = null as unknown as IVerifyResult;
 		if (verificationOptions.verifyStatus) {
 			const cred =
@@ -532,6 +535,8 @@ export class Veramo {
 		presentation: VerifiablePresentation | string,
 		verificationOptions: VerificationOptions = {}
 	): Promise<IVerifyResult> {
+		const mismatch = presentationContentError(presentation);
+		if (mismatch) return { verified: false, error: mismatch };
 		let result: IVerifyResult;
 		// Decode presentation if it is a string
 		if (typeof presentation === 'string') {

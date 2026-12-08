@@ -31,7 +31,11 @@ function respond() {
 	return response;
 }
 
-const presentation = { type: ['VerifiablePresentation'], holder: 'did:cheqd:testnet:abc', proof: { jwt: 'a.b.c' } };
+const holder = 'did:cheqd:testnet:abc';
+const claims = Buffer.from(JSON.stringify({ iss: holder, vp: { type: ['VerifiablePresentation'] } })).toString(
+	'base64url'
+);
+const presentation = { type: ['VerifiablePresentation'], holder, proof: { jwt: `e30.${claims}.c2ln` } };
 const verify = async (body: Record<string, unknown>) => {
 	const response = respond();
 	await new PresentationController().verifyPresentation(
