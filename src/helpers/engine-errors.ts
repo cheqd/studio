@@ -1,6 +1,6 @@
 import type { Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
-import { UnusableStatusListError } from './issuance-status.js';
+import { StatusListIndexError, UnusableStatusListError } from './issuance-status.js';
 import { LedgerUnavailableError } from '../services/identity/ledger-lock.js';
 import { EngineNotImplementedError } from '../services/identity/engine/credo-engine.js';
 import {
@@ -55,6 +55,7 @@ export interface MappedEngineError {
  *   CredoExtraSignersNotSupported                 -> 400 (publicKeyHexs on a Credo DID)
  *   CredoUndefinedTerms                           -> 400 (JSON-LD attributes no @context defines)
  *   UnusableStatusList                            -> 400 (a list that cannot be issued against)
+ *   StatusListIndex                               -> 400 (a position other than the next one)
  *   JSON-LD context that cannot be loaded         -> 400, naming it when the library does
  *   CredoConfigurationError                       -> 503, without the variable names (they are logged)
  *   CredoTenantMissing                            -> 500, as before
@@ -100,7 +101,7 @@ export function mapEngineError(error: unknown, options: { log?: boolean } = {}):
 	if (error instanceof CredoUndefinedTermsError) {
 		return { status: StatusCodes.BAD_REQUEST, code: error.code, error: error.message };
 	}
-	if (error instanceof UnusableStatusListError) {
+	if (error instanceof UnusableStatusListError || error instanceof StatusListIndexError) {
 		return { status: StatusCodes.BAD_REQUEST, code: error.code, error: error.message };
 	}
 	const context = unloadableContext(error);

@@ -106,7 +106,10 @@ export class OrganisationController {
 			if (cachedAccounts?.length == 2) {
 				paymentAccounts = cachedAccounts;
 			} else {
-				paymentAccounts = await PaymentAccountService.instance.find({ customer: response.locals.customer });
+				// By id: the rest of `locals.customer` is from before the update, and would match nothing
+				paymentAccounts = await PaymentAccountService.instance.find({
+					customer: { customerId: response.locals.customer.customerId },
+				});
 			}
 
 			if (!customer) {
