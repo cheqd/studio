@@ -107,6 +107,7 @@ const { KeyManagementSystem, SecretBox } = await import('@veramo/kms-local');
 const { LdDefaultContexts } = await import('@veramo/credential-ld');
 const { DataSource } = await import('typeorm');
 const { LdStatusContexts } = await import('../../../../src/helpers/ld-status-contexts.js');
+const { fetchOnce } = await import('../../../../src/services/identity/providers/studio/resolve-once.js');
 const { Veramo } = await import('../../../../src/services/identity/providers/studio/agent.js');
 const { createCredoRuntime } = await import('../../../../src/services/identity/engine/credo/credo-runtime.js');
 const { CredoEngine } = await import('../../../../src/services/identity/engine/credo/credo-engine.js');
@@ -199,7 +200,7 @@ export class Ledger {
 export const ledger = new Ledger();
 
 /** The public resolver, for the Veramo engine. */
-setOutboundFetch(async (url: string | URL) => {
+const resolver = async (url: string | URL) => {
 	const target = String(url);
 	if (!target.startsWith(RESOLVER)) {
 		refusedFetches.push(target);
@@ -225,7 +226,8 @@ setOutboundFetch(async (url: string | URL) => {
 	const query = new URL(`${RESOLVER}${didUrl}`).searchParams;
 	const name = query.get('resourceName') as string;
 	return Response.json(ledger.content(did, name, query.get('resourceType') as string));
-});
+};
+setOutboundFetch(fetchOnce(resolver));
 
 /** The chain, for the Credo engine: only the calls that leave the process are replaced. */
 Object.assign(CheqdLedgerService.prototype, {
