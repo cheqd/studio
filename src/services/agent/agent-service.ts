@@ -51,6 +51,8 @@ import {
 	bindingAlreadyRevoked,
 	conflict,
 	grantAlreadyRevoked,
+	agentKeyReplaced,
+	agentKeyRequired,
 	issuerKeyUnsupported,
 	issuerNotOnAgentEngine,
 	credentialNotStored,
@@ -65,6 +67,16 @@ import type { AgentPatch, AgentStore } from './agent-store.js';
 import { validateOpenMandateRequest } from './ap2-mandate.js';
 import { parseCaip10 } from './caip10.js';
 import { issueDelegationJwt } from './kya-os-delegation.js';
+import {
+	CHALLENGE_LIFETIME_MS,
+	KEY_PROOF_TYPE,
+	OWN_KEY_PURPOSES,
+	OWN_KEY_TYPES,
+	keyProofRefused,
+	verifyKeyProof,
+} from './agent-own-keys.js';
+import type { KeyProofClaims, OwnKeyPurpose, OwnKeyType } from './agent-own-keys.js';
+import type { OwnKeyRecord } from './agent-own-key-store.js';
 import { buildSettlementView, summariseMandate } from './settlement.js';
 import type { SettlementView } from './settlement.js';
 import { issueSdJwtVc } from './sd-jwt.js';
@@ -128,6 +140,8 @@ export interface AgentServiceOptions {
 	issuerEngine?: (did: string) => Promise<unknown>;
 	/** KYA-OS delegations are off unless this is true (env `ENABLE_KYA_OS_DELEGATIONS`). */
 	kyaOsDelegationsEnabled?: () => boolean;
+	/** Studio's address, which a key proof names as its audience. Defaults to `APPLICATION_BASE_URL`. */
+	studioAddress?: () => string;
 	/**
 	 * Runs `work` while no other instance runs work under the same key. Ledger writes run inside it, so it must not hold a
 	 * connection of the main pool. Defaults to a queue in this process.
@@ -293,6 +307,7 @@ export class AgentService {
 	private readonly engineFor: AgentEngineProvider;
 	private readonly issuerEngine?: (did: string) => Promise<unknown>;
 	private readonly kyaOsEnabled: () => boolean;
+	private readonly studioAddress: () => string;
 	private readonly withLock: NonNullable<AgentServiceOptions['withLock']>;
 	private readonly now: () => Date;
 	private readonly newId: () => string;
@@ -310,6 +325,8 @@ export class AgentService {
 		this.engineFor = options.engineFor;
 		this.issuerEngine = options.issuerEngine;
 		this.kyaOsEnabled = options.kyaOsDelegationsEnabled ?? (() => process.env.ENABLE_KYA_OS_DELEGATIONS === 'true');
+		this.studioAddress =
+			options.studioAddress ?? (() => process.env.APPLICATION_BASE_URL || 'http://localhost:3000');
 		this.withLock = options.withLock ?? ((key, work) => withPayerLock(IN_PROCESS, key, work));
 		this.now = options.now ?? (() => new Date());
 		this.newId = options.newId ?? uuidv4;
@@ -864,7 +881,9 @@ export class AgentService {
 
 		// The claims first, so a bad request costs nothing: no key is used and no list index is taken.
 		const agentDid = await resolveDidKeys(engine, agent.did);
-		const agentKey = agentDid.keys.find((key) => key.alg === 'ES256');
+		// The agent's own P-256 key when it has one, so it can present the mandate without a key Studio holds
+		const ownP256 = input.grantType === 'mandate' ? await this.ownKey(customer, agentId, 'P-256') : undefined;
+		const agentKey = ownP256 ?? agentDid.keys.find((key) => key.alg === 'ES256');
 		const { vct, specific } = this.claimsFor(input, agentKey?.jwk);
 		// Already validated by claimsFor. Kept so the settlement view needs no copy of the signed mandate.
 		const mandate = input.grantType === 'mandate' ? validateOpenMandateRequest(input.mandate) : undefined;
@@ -986,6 +1005,13 @@ export class AgentService {
 		}
 
 		if (grant.grantType === 'mandate') stored = { ...stored, mandateId: this.mandateId(stored, grant) };
+		let delegationSubject: { didKey: string; agentDid: string } | undefined;
+		if (grant.grantType === 'delegation') {
+			// The replacement names the key the delegation names. One the agent has since replaced is not extended
+			const own = await this.ownKey(customer, agentId, 'Ed25519');
+			if (typeof stored.subjectDid !== 'string' || stored.subjectDid !== own?.didKey) throw agentKeyReplaced();
+			delegationSubject = { didKey: stored.subjectDid, agentDid: agent.did };
+		}
 		const previousExpiry = grant.expiresAt ?? null;
 		const lock = `grant:${grantId}`;
 		if (this.inFlight.has(lock)) throw conflict('A change to this grant is already in progress');
@@ -997,7 +1023,7 @@ export class AgentService {
 					? await this.signDelegation(
 							customer,
 							engine,
-							agent.did,
+							delegationSubject as { didKey: string; agentDid: string },
 							grant.issuerDid,
 							stored.scopes as string[],
 							now,
@@ -1023,7 +1049,7 @@ export class AgentService {
 			const replaced = await this.store.replaceGrantCredential(customer.customerId, agentId, grantId, {
 				replaces: grant,
 				issuerDid: grant.issuerDid,
-				subjectDid: agent.did,
+				subjectDid: delegationSubject?.didKey ?? agent.did,
 				expiresAt,
 				...(grant.grantType === 'mandate' ? { claims: stored } : {}),
 				...replacement,
@@ -1230,6 +1256,102 @@ export class AgentService {
 			if (!added) throw upstreamFailure('The new key is not in the updated DID document');
 			return added;
 		});
+	}
+
+	// --- Keys the agent holds itself -------------------------------------------------------------------------
+
+	/**
+	 * A single-use challenge for the agent to sign with a key it holds, to register (`register`) or replace (`replace`) its
+	 * key of that type. The answer gives the exact claims to sign; the proof is a compact JWS with `typ`
+	 * `studio-agent-key-proof+jwt` and the public key in its header. Valid for 5 minutes.
+	 */
+	async ownKeyChallenge(
+		customerIn: CustomerEntity | undefined,
+		agentId: string,
+		input: { type?: unknown; purpose?: unknown }
+	) {
+		const customer = requireCustomer(customerIn);
+		await this.owned(customer, agentId);
+		if (!OWN_KEY_TYPES.includes(input.type as OwnKeyType)) throw badRequest('type must be Ed25519 or P-256');
+		if (!OWN_KEY_PURPOSES.includes(input.purpose as OwnKeyPurpose))
+			throw badRequest('purpose must be register or replace');
+		const now = this.now();
+		const challenge = await this.store.ownKeys.createChallenge(customer.customerId, agentId, {
+			keyType: input.type as OwnKeyType,
+			purpose: input.purpose as OwnKeyPurpose,
+			expiresAt: new Date(now.getTime() + CHALLENGE_LIFETIME_MS),
+			now,
+		});
+		const claims: KeyProofClaims = {
+			aud: this.studioAddress(),
+			acct: customer.customerId,
+			sub: agentId,
+			purpose: challenge.purpose,
+			nonce: challenge.id,
+			iat: Math.floor(now.getTime() / 1000),
+		};
+		return {
+			type: challenge.keyType,
+			typ: KEY_PROOF_TYPE,
+			alg: challenge.keyType === 'Ed25519' ? 'EdDSA' : 'ES256',
+			claims,
+			expiresAt: challenge.expiresAt,
+		};
+	}
+
+	/**
+	 * Registers the public key in a proof made for a challenge from `ownKeyChallenge`. Studio never receives the private
+	 * key. Replacing a key does not move what names the old one: KYA-OS delegations name it as their subject, so the owner
+	 * revokes them and grants again; mandates bound to it are revoked and granted again, or have their expiry changed.
+	 */
+	async registerOwnKey(
+		customerIn: CustomerEntity | undefined,
+		agentId: string,
+		input: { proof?: unknown },
+		ctx: CallContext = {}
+	): Promise<OwnKeyView> {
+		const customer = requireCustomer(customerIn);
+		await this.owned(customer, agentId);
+		const proved = verifyKeyProof(input.proof);
+		const { claims } = proved;
+		const now = this.now();
+		if (claims.aud !== this.studioAddress()) throw keyProofRefused('it was made for another service');
+		if (claims.acct !== customer.customerId || claims.sub !== agentId)
+			throw keyProofRefused('it was made for another account or agent');
+		if (Math.abs(claims.iat - now.getTime() / 1000) > CHALLENGE_LIFETIME_MS / 1000)
+			throw keyProofRefused('`iat` is not the time of the challenge');
+		const challenge = await this.store.ownKeys.useChallenge(customer.customerId, agentId, claims.nonce, now);
+		if (!challenge) throw keyProofRefused('its challenge is unknown, used or expired. Ask for a new one');
+		if (challenge.keyType !== proved.type || challenge.purpose !== claims.purpose)
+			throw keyProofRefused('it does not match its challenge');
+		const key = await this.store.ownKeys.addKey(
+			{
+				customerId: customer.customerId,
+				agentId,
+				type: proved.type,
+				jwk: proved.jwk,
+				thumbprint: proved.thumbprint,
+				didKey: proved.didKey,
+				provedAt: now,
+			},
+			claims.purpose
+		);
+		const detail = { keyId: key.didKey ?? key.id, keyType: key.type, heldBy: 'agent' };
+		await this.record(customer, agentId, 'key-added', ctx, detail);
+		await this.audit(customer, ctx, 'agent.own-key.registered', { agentId, ...detail, purpose: claims.purpose });
+		return ownKeyView(key);
+	}
+
+	/** The keys the agent holds itself and has proved, at most one of each type. */
+	async listOwnKeys(customerIn: CustomerEntity | undefined, agentId: string): Promise<OwnKeyView[]> {
+		const customer = requireCustomer(customerIn);
+		await this.owned(customer, agentId);
+		return (await this.store.ownKeys.currentKeys(customer.customerId, agentId)).map(ownKeyView);
+	}
+
+	/** The agent's own key of a type, if it has one. */
+	private async ownKey(customer: CustomerEntity, agentId: string, type: OwnKeyType) {
+		return (await this.store.ownKeys.currentKeys(customer.customerId, agentId)).find((key) => key.type === type);
 	}
 
 	// --- Activity -----------------------------------------------------------------------------------------
@@ -1690,8 +1812,14 @@ export class AgentService {
 			case 'tool-scope':
 				return { vct: VCT.toolScope, specific: { tools: stored.tools } };
 			case 'mandate': {
-				const resolved = await resolveDidKeys(engine, agent.did);
-				const key = resolved.keys.find((candidate) => candidate.alg === 'ES256');
+				// Bound to the agent's current P-256 key: its own, if it has one
+				const own = await this.ownKey(
+					{ customerId: agent.customerId } as CustomerEntity,
+					agent.agentId,
+					'P-256'
+				);
+				const resolved = own ? undefined : await resolveDidKeys(engine, agent.did);
+				const key = own ?? resolved?.keys.find((candidate) => candidate.alg === 'ES256');
 				if (!key) throw upstreamFailure('The agent DID has no P-256 key to bind the mandate to');
 				return {
 					vct: stored.mandateType === 'checkout' ? VCT.checkoutOpenMandate : VCT.paymentOpenMandate,
@@ -1970,7 +2098,7 @@ export class AgentService {
 	private async signDelegation(
 		customer: CustomerEntity,
 		engine: IdentityEngine,
-		agentDid: string,
+		subject: { didKey: string; agentDid: string },
 		issuerDid: string,
 		scopes: string[],
 		now: Date,
@@ -1999,7 +2127,8 @@ export class AgentService {
 		const value = await issueDelegationJwt(didSigner(engine, customer, issuerDid, key), {
 			id: this.newId(),
 			issuerDid,
-			agentDid,
+			subjectDid: subject.didKey,
+			agentDid: subject.agentDid,
 			scopes,
 			issuedAt: now,
 			expiresAt,
@@ -2044,19 +2173,39 @@ export class AgentService {
 		) {
 			throw badRequest('scopes must be a list of 1 to 50 scope names (1 to 128 characters each)');
 		}
-		// Anyone who holds a delegation may be able to use it, so it must not last for ever
 		if (!expiresAt) throw badRequest('expiresAt is required for a KYA-OS delegation');
-		const signed = await this.signDelegation(customer, engine, agent.did, issuerDid, scopes, this.now(), expiresAt);
+		// KYA-OS checks who presents a delegation only when its subject is an Ed25519 did:key: the agent's own key
+		const own = await this.ownKey(customer, agent.agentId, 'Ed25519');
+		if (!own?.didKey) throw agentKeyRequired();
+		const subject = { didKey: own.didKey, agentDid: agent.did };
+		const signed = await this.signDelegation(customer, engine, subject, issuerDid, scopes, this.now(), expiresAt);
 		const grant = await this.store.createGrant({
 			agentId: agent.agentId,
 			customerId: customer.customerId,
 			grantType: 'delegation',
 			issuerDid,
-			subjectDid: agent.did,
+			subjectDid: own.didKey,
 			expiresAt,
-			claims: { scopes },
+			claims: { scopes, subjectDid: own.didKey },
 			...signed,
 		});
 		return { grant: { ...grant, issuerDid }, credential: signed.credential, label: 'untested' };
 	}
 }
+
+export interface OwnKeyView {
+	type: OwnKeyType;
+	/** The did:key of the key. For an Ed25519 key, the subject of the agent's KYA-OS delegations. */
+	didKey?: string;
+	publicKeyJwk: Record<string, unknown>;
+	thumbprint: string;
+	provedAt: Date;
+}
+
+const ownKeyView = (key: OwnKeyRecord): OwnKeyView => ({
+	type: key.type,
+	...(key.didKey ? { didKey: key.didKey } : {}),
+	publicKeyJwk: key.jwk,
+	thumbprint: key.thumbprint,
+	provedAt: key.provedAt,
+});

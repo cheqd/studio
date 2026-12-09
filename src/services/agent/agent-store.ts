@@ -38,6 +38,8 @@ import type {
 } from '../../types/agent.js';
 import { actsForExists, conflict, notFound } from './agent-errors.js';
 import { bitstringStatusEntry } from './kya-os-delegation.js';
+import { TypeormAgentOwnKeyStore } from './agent-own-key-store.js';
+import type { AgentOwnKeyStore } from './agent-own-key-store.js';
 
 export interface NewAgent {
 	customerId: string;
@@ -277,6 +279,9 @@ export interface AgentStore {
 	createStatusList(list: NewStatusList): Promise<AgentStatusListRecord>;
 	/** Hands out the next index of a list atomically, or null when the list is full. */
 	reserveStatusIndex(customerId: string, registryId: string): Promise<number | null>;
+
+	/** Keys agents hold themselves, and the challenges that prove them. */
+	readonly ownKeys: AgentOwnKeyStore;
 }
 
 const TOKEN_STATUS_LIST: AgentStatusListFormat = 'TokenStatusList';
@@ -378,6 +383,7 @@ const toBinding = (
 /** The TypeORM implementation. Repositories are looked up per call so importing this file needs no database. */
 export class TypeormAgentStore implements AgentStore {
 	private cipherInstance?: ResponseCipher;
+	readonly ownKeys: AgentOwnKeyStore = new TypeormAgentOwnKeyStore();
 
 	/** `cipher` is injected by tests; production builds it from `EXTERNAL_DB_ENCRYPTION_KEY` on first use. */
 	constructor(private readonly cipher?: ResponseCipher) {}

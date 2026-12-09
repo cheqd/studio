@@ -1,0 +1,162 @@
+import { IsNull, type EntityManager } from 'typeorm';
+import { Connection } from '../../database/connection/connection.js';
+import { AgentKeyChallengeEntity } from '../../database/entities/agent-key-challenge.entity.js';
+import { AgentOwnKeyEntity } from '../../database/entities/agent-own-key.entity.js';
+import { keyInUse, noOwnKey, ownKeyExists } from './agent-errors.js';
+import type { PublicJwk } from './agent-keys.js';
+import type { OwnKeyPurpose, OwnKeyType } from './agent-own-keys.js';
+
+export interface OwnKeyRecord {
+	id: string;
+	agentId: string;
+	type: OwnKeyType;
+	jwk: PublicJwk;
+	thumbprint: string;
+	didKey?: string;
+	provedAt: Date;
+	replacedAt?: Date;
+}
+
+export interface NewOwnKey {
+	customerId: string;
+	agentId: string;
+	type: OwnKeyType;
+	jwk: PublicJwk;
+	thumbprint: string;
+	didKey?: string;
+	provedAt: Date;
+}
+
+export interface KeyChallengeRecord {
+	id: string;
+	keyType: OwnKeyType;
+	purpose: OwnKeyPurpose;
+	expiresAt: Date;
+}
+
+/** The keys agents hold themselves, and the challenges that prove them. Every call is scoped by customer and agent. */
+export interface AgentOwnKeyStore {
+	createChallenge(
+		customerId: string,
+		agentId: string,
+		challenge: { keyType: OwnKeyType; purpose: OwnKeyPurpose; expiresAt: Date; now: Date }
+	): Promise<KeyChallengeRecord>;
+	/** Marks the challenge used and returns it, or null when it is not this agent's, is used or has expired. */
+	useChallenge(customerId: string, agentId: string, id: string, now: Date): Promise<KeyChallengeRecord | null>;
+	/** The agent's keys in use, at most one of each type. */
+	currentKeys(customerId: string, agentId: string): Promise<OwnKeyRecord[]>;
+	/**
+	 * Registers a key, retiring the agent's key of the same type when `purpose` is `replace`. Refuses (409) a `register`
+	 * when the agent has such a key, a `replace` when it has none, and a key registered before, by any agent.
+	 */
+	addKey(key: NewOwnKey, purpose: OwnKeyPurpose): Promise<OwnKeyRecord>;
+}
+
+const UNIQUE_VIOLATION = '23505';
+const toRecord = (row: AgentOwnKeyEntity, agentId: string): OwnKeyRecord => ({
+	id: row.id,
+	agentId,
+	type: row.keyType as OwnKeyType,
+	jwk: row.publicKeyJwk as PublicJwk,
+	thumbprint: row.thumbprint,
+	...(row.didKey ? { didKey: row.didKey } : {}),
+	provedAt: row.provedAt,
+	...(row.replacedAt ? { replacedAt: row.replacedAt } : {}),
+});
+
+export class TypeormAgentOwnKeyStore implements AgentOwnKeyStore {
+	private get db() {
+		return Connection.instance.dbConnection;
+	}
+
+	async createChallenge(
+		customerId: string,
+		agentId: string,
+		challenge: { keyType: OwnKeyType; purpose: OwnKeyPurpose; expiresAt: Date; now: Date }
+	): Promise<KeyChallengeRecord> {
+		const repository = this.db.getRepository(AgentKeyChallengeEntity);
+		// Expired ones are of no use to anybody
+		await repository
+			.createQueryBuilder()
+			.delete()
+			.where('"agentId" = :agentId AND "customerId" = :customerId AND "expiresAt" < :now', {
+				agentId,
+				customerId,
+				now: challenge.now,
+			})
+			.execute();
+		const saved = await repository.save(
+			repository.create({
+				customer: { customerId },
+				agent: { agentId },
+				keyType: challenge.keyType,
+				purpose: challenge.purpose,
+				expiresAt: challenge.expiresAt,
+			})
+		);
+		return { id: saved.id, keyType: challenge.keyType, purpose: challenge.purpose, expiresAt: saved.expiresAt };
+	}
+
+	async useChallenge(customerId: string, agentId: string, id: string, now: Date): Promise<KeyChallengeRecord | null> {
+		if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+		// One statement, so two requests with the same challenge cannot both use it
+		const rows: { id: string; keyType: OwnKeyType; purpose: OwnKeyPurpose; expiresAt: Date }[] =
+			await this.db.query(
+				`UPDATE "agentKeyChallenge" SET "usedAt" = $4
+			 WHERE "id" = $1 AND "customerId" = $2 AND "agentId" = $3 AND "usedAt" IS NULL AND "expiresAt" > $4
+			 RETURNING "id", "keyType", "purpose", "expiresAt"`,
+				[id, customerId, agentId, now]
+			);
+		const [row] = Array.isArray(rows[0]) ? (rows[0] as typeof rows) : rows;
+		return row ?? null;
+	}
+
+	async currentKeys(customerId: string, agentId: string): Promise<OwnKeyRecord[]> {
+		const rows = await this.db.getRepository(AgentOwnKeyEntity).find({
+			where: { customer: { customerId }, agent: { agentId }, replacedAt: IsNull() },
+			order: { createdAt: 'ASC' },
+		});
+		return rows.map((row) => toRecord(row, agentId));
+	}
+
+	async addKey(key: NewOwnKey, purpose: OwnKeyPurpose): Promise<OwnKeyRecord> {
+		try {
+			return await this.db.transaction(async (manager: EntityManager) => {
+				// Serialises key changes for the agent with each other
+				await manager.query(`SELECT 1 FROM "agent" WHERE "agentId" = $1 AND "customerId" = $2 FOR UPDATE`, [
+					key.agentId,
+					key.customerId,
+				]);
+				const repository = manager.getRepository(AgentOwnKeyEntity);
+				const current = await repository.findOne({
+					where: {
+						customer: { customerId: key.customerId },
+						agent: { agentId: key.agentId },
+						keyType: key.type,
+						replacedAt: IsNull(),
+					},
+				});
+				if (purpose === 'register' && current) throw ownKeyExists(key.type);
+				if (purpose === 'replace' && !current) throw noOwnKey(key.type);
+				if (current) await repository.update({ id: current.id }, { replacedAt: key.provedAt });
+				const saved = await repository.save(
+					repository.create({
+						customer: { customerId: key.customerId },
+						agent: { agentId: key.agentId },
+						keyType: key.type,
+						publicKeyJwk: key.jwk,
+						thumbprint: key.thumbprint,
+						didKey: key.didKey,
+						provedAt: key.provedAt,
+					})
+				);
+				return toRecord(saved, key.agentId);
+			});
+		} catch (error) {
+			if ((error as { code?: string; driverError?: { code?: string } })?.driverError?.code === UNIQUE_VIOLATION)
+				throw keyInUse();
+			if ((error as { code?: string })?.code === UNIQUE_VIOLATION) throw keyInUse();
+			throw error;
+		}
+	}
+}

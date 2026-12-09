@@ -158,9 +158,15 @@ which Studio publishes under the organisation DID as a plain `BitstringStatusLis
 proof, and signs again on every revocation. These lists are separate from the ones `/credential-status` writes, and no
 other route can write to them (409 `status_list_managed`).
 
+The delegation's subject (`sub`, `credentialSubject.id`, `delegation.subjectDid`) is the agent's own Ed25519 key as a
+did:key, registered as below; without one the grant is a 409 `agent_key_required`. `delegation.metadata.agentDid` names
+the agent's did:cheqd, so a relying party can find its card; KYA-OS does not check it. Studio keeps the delegation with
+the agent it registered, so revoking the grant or deleting the agent revokes it. An expiry change names the same key;
+once the agent has replaced it, the change is a 409 `agent_key_replaced`: revoke the delegation and grant again.
+
 `expiresAt` is required, and no later than the maximum for every grant (365 days from now, or
-`AGENT_GRANT_MAX_LIFETIME_DAYS`). Give a delegation the shortest life that works, hours or days rather than months:
-see the check of who is calling, below.
+`AGENT_GRANT_MAX_LIFETIME_DAYS`). Give a delegation the shortest life that works: a server that does not enforce
+holder binding accepts it from anyone who has a copy.
 
 When the organisation changes its keys in Studio, its delegation lists are signed again like its other lists. The
 delegations are not: KYA-OS refuses one signed by a key that is no longer under `assertionMethod`, so grant again after
@@ -172,10 +178,9 @@ What a relying party using `@kya-os/mcp` (checked with 1.23.0) has to configure:
 - its did:cheqd resolver (`cheqdResolver` from `@kya-os/mcp/cheqd`) and the organisation DID in `trustedRootIssuers`;
 - a `statusListResolver` built from `createRevocationChecker` and `createStatusListProofVerifier`
   (`@kya-os/mcp/card`). The library's `CheqdStatusListResolver` reads StatusList2021 lists only and refuses these;
-- its own check of who is calling. `holderBinding` covers did:key subjects only, so for a did:cheqd agent the library
-  accepts the credential from anyone who holds it. `tests/unit/agent/kya-os-delegation.test.ts` shows the check.
-  It needs a proof signed with the agent's did:cheqd key. Studio keeps that key and has no route that signs a KYA-OS
-  request proof, so the owner would first have to export it (`/did/export/{did}`) and give it to the agent.
+- `holderBinding: 'enforce'`. The library's default is `off`, which accepts the delegation from anyone who has it. With
+  `enforce` each call needs a request proof (`_kyaos_proof`) signed by the key the delegation names, for that call and
+  that server; `tests/unit/agent/kya-os-delegation.test.ts` shows it.
 
 The toolkit's ledger-anchored check (`createLedgerAnchoredStatusListResolver`) does not read these lists: it expects the
 envelope `/credential-status` writes. At 1f59549 it also refuses any list that has been updated once, so it cannot stand
@@ -183,6 +188,31 @@ in for the proof-checked path.
 
 Studio never issues a re-delegation. Whether the agent may re-delegate is the relying party's decision
 (`maxChainLength`).
+
+## Keys the agent holds itself
+
+An agent can register public keys it holds itself: one Ed25519 key, which its KYA-OS delegations name, and one P-256
+key, which its AP2 mandates are bound to (`cnf`). Studio never holds or receives their private keys. There is no ledger
+write: the keys are not in the agent's DID.
+
+1. `POST /agents/{agentId}/own-keys/challenge` with `{ type: 'Ed25519' | 'P-256', purpose: 'register' | 'replace' }`
+   answers `{ type, typ, alg, claims, expiresAt }`. The challenge is single-use and lasts 5 minutes. `claims` names
+   Studio's address (`aud`), the account (`acct`), the agent (`sub`), the purpose and the challenge (`nonce`).
+2. The agent signs a compact JWS: header `{ alg, typ: 'studio-agent-key-proof+jwt', jwk }` with the public key only, and
+   `claims` as given. Ed25519 signs with EdDSA, P-256 with ES256.
+3. `POST /agents/{agentId}/own-keys` with `{ proof }` registers the key (201). `GET /agents/{agentId}/own-keys` lists the
+   keys in use, each with its did:key.
+
+Refused: a private key, a key that is not Ed25519 or P-256, a proof that is not signed by its key or names another
+service, account, agent, purpose or type, and a challenge that is unknown, used or expired (400 `key_proof_invalid`); a
+key registered before, by this agent or any other (409 `key_in_use`); `register` when the agent has a key of that type,
+or `replace` when it has none (409). Registering is recorded as `key-added` with `heldBy: 'agent'`, and in the audit
+log. The scopes are those of the agent's other keys: `read:agent` to list, `update:agent` to register, so an API key can
+replace an agent's key.
+
+Replacing a key moves nothing that names the old one. Revoke the delegations that name it and grant again. A mandate is
+bound to the agent's P-256 key when it is issued, and to the current one when its expiry changes; until the agent has a
+P-256 key of its own, mandates are bound to the P-256 key in its DID, as before.
 
 ## A missing Credo tenant
 
@@ -200,8 +230,10 @@ raised before anything is written, so an `Idempotency-Key` used for the failed r
 | `1791701700000` | `agent.capabilities` (jsonb, not null, default all false) and `agent.useCase` (varchar 64) |
 | `1791701800000` | `agentEvent` table and backfill |
 | `1791701900000` | `authorityGrant.claims` (jsonb, nullable) |
+| `1791702800000` | `agentOwnKey` and `agentKeyChallenge` tables (keys the agent holds itself) |
 
-All are expand-only with a `down` that reverses them (the second drops the table, and the backfill with it).
+All are expand-only with a `down` that reverses them (the second drops the table, and the backfill with it; the last
+drops both tables).
 
 ## Known limits
 

@@ -268,6 +268,34 @@
           }
         }
       },
+      "AgentOwnKey": {
+        "type": "object",
+        "description": "A public key the agent holds itself and proved. Studio never holds its private key.",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "Ed25519",
+              "P-256"
+            ]
+          },
+          "didKey": {
+            "type": "string",
+            "description": "The key as a did:key. An Ed25519 one is the subject of the agent's KYA-OS delegations."
+          },
+          "publicKeyJwk": {
+            "type": "object"
+          },
+          "thumbprint": {
+            "type": "string",
+            "description": "RFC 7638 SHA-256 thumbprint."
+          },
+          "provedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "AgentEvent": {
         "type": "object",
         "properties": {
@@ -6155,7 +6183,7 @@
           "Agents"
         ],
         "summary": "Grant authority to an agent.",
-        "description": "Issues an authority credential to the agent, signed by one of your DIDs, with an entry in a status list so it can be revoked (a Token Status List, or a Bitstring Status List for `delegation`). The credential is returned once, in this response.\n\n- `acts-for`: an SD-JWT VC saying the agent acts for the issuer. An agent has at most one active or suspended `acts-for` grant: a second is refused with 409 `acts_for_exists` until the first is revoked or has expired.\n- `tool-scope`: an SD-JWT VC listing the tools the agent may call (`tools`).\n- `mandate`: an AP2 open mandate as an SD-JWT VC, bound to the agent's P-256 key (`mandate`). **Single hop only**: re-delegation to sub-agents is not supported and any such field is refused.\n- `delegation`: a KYA-OS delegation (`scopes`, matched exactly) as a VC-JWT, signed with an Ed25519 key the issuer lists under `assertionMethod`. Switched off unless the server sets `ENABLE_KYA_OS_DELEGATIONS`, and labelled `untested`. The credential names the agent but does not prove who presents it: KYA-OS does not yet check that for did:cheqd agents, so treat it as a bearer credential and give it a short expiry (`expiresAt` is required). KYA-OS refuses it once the key that signed it is no longer under the issuer's `assertionMethod`.\n",
+        "description": "Issues an authority credential to the agent, signed by one of your DIDs, with an entry in a status list so it can be revoked (a Token Status List, or a Bitstring Status List for `delegation`). The credential is returned once, in this response.\n\n- `acts-for`: an SD-JWT VC saying the agent acts for the issuer. An agent has at most one active or suspended `acts-for` grant: a second is refused with 409 `acts_for_exists` until the first is revoked or has expired.\n- `tool-scope`: an SD-JWT VC listing the tools the agent may call (`tools`).\n- `mandate`: an AP2 open mandate as an SD-JWT VC, bound to the agent's P-256 key (`mandate`). **Single hop only**: re-delegation to sub-agents is not supported and any such field is refused.\n- `delegation`: a KYA-OS delegation (`scopes`, matched exactly) as a VC-JWT, signed with an Ed25519 key the issuer lists under `assertionMethod`. Switched off unless the server sets `ENABLE_KYA_OS_DELEGATIONS`, and labelled `untested`. It names the agent's own Ed25519 key (`POST /agents/{agentId}/own-keys`) as its subject, and the agent's DID in `delegation.metadata.agentDid`, so a KYA-OS server with `holderBinding: \"enforce\"` accepts it only from the holder of that key (409 `agent_key_required` without one). `expiresAt` is required. KYA-OS refuses it once the key that signed it is no longer under the issuer's `assertionMethod`; if the agent replaces its key, grant again.\n",
         "parameters": [
           {
             "name": "agentId",
@@ -6658,6 +6686,202 @@
           },
           "503": {
             "description": "The payer's write queue is busy. Retry after the time in Retry-After."
+          }
+        }
+      }
+    },
+    "/agents/{agentId}/own-keys": {
+      "get": {
+        "tags": [
+          "Agents"
+        ],
+        "summary": "List the keys the agent holds itself.",
+        "description": "Public keys the agent proved it holds, at most one Ed25519 and one P-256. Studio never holds their private keys. KYA-OS delegations name the Ed25519 key's `didKey` as their subject; mandates are bound to the P-256 key.",
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The keys.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "keys": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AgentOwnKey"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/schemas/UnauthorizedError"
+          },
+          "404": {
+            "$ref": "#/components/schemas/NotFoundError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Agents"
+        ],
+        "summary": "Register a key the agent holds itself.",
+        "description": "Registers the public key in a proof the agent signed for a challenge from `POST /agents/{agentId}/own-keys/challenge`. The proof is a compact JWS: header `{ \"alg\", \"typ\": \"studio-agent-key-proof+jwt\", \"jwk\" }` with the public key only, payload the challenge's `claims` exactly, signed with the key. Ed25519 signs with EdDSA, P-256 with ES256. No ledger write.\n\nReplacing a key does not move what names the old one. A KYA-OS delegation names the old Ed25519 key, so revoke it and grant again; its expiry cannot be changed (409 `agent_key_replaced`). A mandate bound to the old P-256 key is revoked and granted again, or has its expiry changed, which binds the replacement to the new key.\n",
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "proof"
+                ],
+                "properties": {
+                  "proof": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The key is registered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOwnKey"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`key_proof_invalid`: the proof is malformed, not signed by its key, made for another service, account or agent, or its challenge is unknown, used or expired. Also a private key, or a key that is not Ed25519 or P-256."
+          },
+          "401": {
+            "$ref": "#/components/schemas/UnauthorizedError"
+          },
+          "404": {
+            "$ref": "#/components/schemas/NotFoundError"
+          },
+          "409": {
+            "description": "`key_in_use`: the key was registered before, for this agent or another. `conflict`: a `register` when the agent has a key of that type, or a `replace` when it has none."
+          }
+        }
+      }
+    },
+    "/agents/{agentId}/own-keys/challenge": {
+      "post": {
+        "tags": [
+          "Agents"
+        ],
+        "summary": "Get a challenge for the agent to prove it holds a key.",
+        "description": "A single-use challenge, valid for 5 minutes, bound to Studio's address, your account, the agent, the key type and the purpose (`register` a first key of the type, or `replace` the current one). The agent signs `claims` as given.",
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "type",
+                  "purpose"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "Ed25519",
+                      "P-256"
+                    ]
+                  },
+                  "purpose": {
+                    "type": "string",
+                    "enum": [
+                      "register",
+                      "replace"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The challenge.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "typ": {
+                      "type": "string"
+                    },
+                    "alg": {
+                      "type": "string"
+                    },
+                    "claims": {
+                      "type": "object",
+                      "description": "`aud` (Studio's address), `acct`, `sub` (the agent id), `purpose`, `nonce` and `iat`."
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/schemas/AgentInvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/schemas/UnauthorizedError"
+          },
+          "404": {
+            "$ref": "#/components/schemas/NotFoundError"
           }
         }
       }
