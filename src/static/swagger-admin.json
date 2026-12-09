@@ -629,8 +629,13 @@
         "properties": {
           "apiKey": {
             "type": "string",
-            "description": "The API key",
-            "example": "abcdefghijklmnopqrstuvwxyz"
+            "description": "The full API key in the create response only, which is the one time it is shown. Every other response masks it, keeping the prefix and the first and last four characters of the secret part.",
+            "example": "caas_1a2b...9y8z"
+          },
+          "apiKeyId": {
+            "type": "string",
+            "description": "A stable identifier for the key that is not a secret and cannot be used to authenticate. Use it to get, update or revoke the key.",
+            "example": "3f1d0c5e8a6b4f2e9d7c1b0a5e4f3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e"
           },
           "createdAt": {
             "type": "string",
@@ -702,12 +707,17 @@
         }
       },
       "APIKeyUpdateRequestBody": {
-        "description": "The request body for updating an API key",
+        "description": "The request body for updating an API key. Name the key by `apiKeyId` (preferred) or by the full `apiKey`; when both are given, `apiKeyId` is used.",
         "type": "object",
         "properties": {
+          "apiKeyId": {
+            "type": "string",
+            "description": "The key's identifier, from the create or list response",
+            "example": "3f1d0c5e8a6b4f2e9d7c1b0a5e4f3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e"
+          },
           "apiKey": {
             "type": "string",
-            "description": "The API key",
+            "description": "The full API key. Still accepted for older clients; prefer `apiKeyId`.",
             "example": "abcdefghijklmnopqrstuvwxyz"
           },
           "name": {
@@ -727,10 +737,7 @@
             "example": false,
             "default": false
           }
-        },
-        "required": [
-          "apiKey"
-        ]
+        }
       },
       "APIKeyUpdateResponseBody": {
         "allOf": [
@@ -753,18 +760,20 @@
         }
       },
       "APIKeyRevokeRequestBody": {
-        "description": "The request body for revoking an API key",
+        "description": "The request body for revoking an API key. Name the key by `apiKeyId` (preferred) or by the full `apiKey`; when both are given, `apiKeyId` is used.",
         "type": "object",
         "properties": {
+          "apiKeyId": {
+            "type": "string",
+            "description": "The key's identifier, from the create or list response",
+            "example": "3f1d0c5e8a6b4f2e9d7c1b0a5e4f3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e"
+          },
           "apiKey": {
             "type": "string",
-            "description": "The API key",
+            "description": "The full API key. Still accepted for older clients; prefer `apiKeyId`.",
             "example": "abcdefghijklmnopqrstuvwxyz"
           }
-        },
-        "required": [
-          "apiKey"
-        ]
+        }
       },
       "APIKeyRevokeResponseBody": {
         "description": "The response body for revoking an API key",
@@ -772,8 +781,13 @@
         "properties": {
           "apiKey": {
             "type": "string",
-            "description": "The API key",
-            "example": "abcdefghijklmnopqrstuvwxyz"
+            "description": "The API key, masked",
+            "example": "caas_1a2b...9y8z"
+          },
+          "apiKeyId": {
+            "type": "string",
+            "description": "The key's identifier",
+            "example": "3f1d0c5e8a6b4f2e9d7c1b0a5e4f3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e"
           },
           "revoked": {
             "type": "boolean",
@@ -1618,7 +1632,7 @@
     "/admin/api-key/create": {
       "post": {
         "summary": "Create a new API key",
-        "description": "Create a new API key. Needs a signed-in user; an API key cannot create API keys.",
+        "description": "Create a new API key. Needs a signed-in user; an API key cannot create API keys. The response is the only one that carries the full key; store it now, as later responses show it masked.",
         "tags": [
           "API Key"
         ],
@@ -1663,7 +1677,7 @@
     "/admin/api-key/update": {
       "post": {
         "summary": "Update an existing API key",
-        "description": "Update an existing API key. Needs a signed-in user; an API key cannot update API keys, itself included.",
+        "description": "Update an existing API key, named by `apiKeyId` or by the full key. Needs a signed-in user; an API key cannot update API keys, itself included. The response shows the key masked.",
         "tags": [
           "API Key"
         ],
@@ -1705,7 +1719,7 @@
     "/admin/api-key/revoke": {
       "delete": {
         "summary": "Revoke an existing API key",
-        "description": "Revoke an existing API key. A caller that authenticates with an API key can revoke only that key.",
+        "description": "Revoke an existing API key, named by `apiKeyId` or by the full key. A caller that authenticates with an API key can revoke only that key. The response shows the key masked.",
         "tags": [
           "API Key"
         ],
@@ -1747,7 +1761,7 @@
     "/admin/api-key/list": {
       "get": {
         "summary": "List all API keys",
-        "description": "List all API keys. Needs a signed-in user; an API key cannot list API keys.",
+        "description": "List all API keys, each masked and with its `apiKeyId`. Needs a signed-in user; an API key cannot list API keys.",
         "tags": [
           "API Key"
         ],
@@ -1783,15 +1797,24 @@
     "/admin/api-key/get": {
       "get": {
         "summary": "Get an API key",
-        "description": "Get an API key. If the API key is not provided, the latest not revoked API key is returned. A caller that authenticates with an API key can get only that key.",
+        "description": "Get an API key, masked, named by `apiKeyId` or by the full key. If neither is given, the latest not revoked API key is returned. A caller that authenticates with an API key can get only that key.",
         "tags": [
           "API Key"
         ],
         "parameters": [
           {
+            "name": "apiKeyId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "apiKey",
             "in": "query",
             "required": false,
+            "description": "The full key. Still accepted for older clients; prefer `apiKeyId`.",
             "schema": {
               "type": "string"
             }
