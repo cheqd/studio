@@ -48,6 +48,8 @@ interface LedgerResource {
 /** Remote documents by URL: what a fetch of the address returns. Anything else fails as an unreachable host does. */
 const REMOTE_CONTEXTS = new Map<string, unknown>();
 const SCHEMA_ORG_DOCUMENT = 'https://schema.org/docs/jsonldcontext.jsonld';
+/** What https://schema.org publishes: the saved copy unless a test sets another, or null for a site that is down. */
+export const schemaOrgSite: { publishes: object | null; reads: number } = { publishes: null, reads: 0 };
 /** Every URL an engine tried to fetch that is not answered here. */
 export const refusedFetches: string[] = [];
 
@@ -55,12 +57,14 @@ const actualSafeFetch = await import('../../../../src/helpers/safe-fetch.js');
 jest.unstable_mockModule('../../../../src/helpers/safe-fetch.js', () => ({
 	...actualSafeFetch,
 	safeFetch: async (url: string) => {
+		if (url === SCHEMA_ORG_DOCUMENT) schemaOrgSite.reads++;
+		if (url.startsWith(SCHEMA_ORG) && !schemaOrgSite.publishes) throw new Error('unreachable');
 		if (url === SCHEMA_ORG) {
 			// The site answers with a web page that links to the context
 			const link = '</docs/jsonldcontext.jsonld>; rel="alternate"; type="application/ld+json"';
 			return { status: 200, headers: { 'content-type': 'text/html', link }, body: new Uint8Array(), url };
 		}
-		const document = REMOTE_CONTEXTS.get(url);
+		const document = url === SCHEMA_ORG_DOCUMENT ? schemaOrgSite.publishes : REMOTE_CONTEXTS.get(url);
 		if (!document) {
 			refusedFetches.push(url);
 			throw new Error('The remote resource could not be fetched');
@@ -100,13 +104,16 @@ jest.unstable_mockModule('../../../../src/services/identity/engine/credo/askar-n
 }));
 
 const { DIDModule } = await import('@cheqd/sdk');
-const { setOutboundFetch } = await import('@cheqd/did-provider-cheqd');
+const { CheqdDIDProvider, setOutboundFetch } = await import('@cheqd/did-provider-cheqd');
 const { CheqdLedgerService } = await import('@credo-ts/cheqd');
 const { Entities, PrivateKeyStore } = await import('@veramo/data-store');
 const { KeyManagementSystem, SecretBox } = await import('@veramo/kms-local');
 const { LdDefaultContexts } = await import('@veramo/credential-ld');
 const { DataSource } = await import('typeorm');
+const { savedSchemaOrg } = await import('../../../../src/helpers/schema-org/copies.js');
+schemaOrgSite.publishes = savedSchemaOrg;
 const { LdStatusContexts } = await import('../../../../src/helpers/ld-status-contexts.js');
+const { fetchOnce } = await import('../../../../src/services/identity/providers/studio/resolve-once.js');
 const { Veramo } = await import('../../../../src/services/identity/providers/studio/agent.js');
 const { createCredoRuntime } = await import('../../../../src/services/identity/engine/credo/credo-runtime.js');
 const { CredoEngine } = await import('../../../../src/services/identity/engine/credo/credo-engine.js');
@@ -141,6 +148,11 @@ export class Ledger {
 			service: protobufService ?? [],
 			alsoKnownAs: list(document.alsoKnownAs),
 		});
+	}
+
+	/** The services of a DID in the form the chain stores. */
+	services(did: string): Json[] {
+		return structuredClone(this.documents.get(did)?.service ?? []);
 	}
 
 	async document(did: string): Promise<Json> {
@@ -199,7 +211,7 @@ export class Ledger {
 export const ledger = new Ledger();
 
 /** The public resolver, for the Veramo engine. */
-setOutboundFetch(async (url: string | URL) => {
+const resolver = async (url: string | URL) => {
 	const target = String(url);
 	if (!target.startsWith(RESOLVER)) {
 		refusedFetches.push(target);
@@ -225,11 +237,16 @@ setOutboundFetch(async (url: string | URL) => {
 	const query = new URL(`${RESOLVER}${didUrl}`).searchParams;
 	const name = query.get('resourceName') as string;
 	return Response.json(ledger.content(did, name, query.get('resourceType') as string));
-});
+};
+setOutboundFetch(fetchOnce(resolver));
 
 /** The chain, for the Credo engine: only the calls that leave the process are replaced. */
 Object.assign(CheqdLedgerService.prototype, {
 	async create(_context: unknown, document: Json) {
+		await ledger.putDocument(document);
+		return { code: 0, transactionHash: 'in-memory' };
+	},
+	async update(_context: unknown, document: Json) {
 		await ledger.putDocument(document);
 		return { code: 0, transactionHash: 'in-memory' };
 	},
@@ -270,7 +287,6 @@ export async function startEngines() {
 		// The address Studio's Veramo plugin uses for StatusList2021 does not exist on the web (ld-status-contexts.ts)
 		if (url !== 'https://w3id.org/vc-status-list-2021/v1') REMOTE_CONTEXTS.set(url, document);
 	}
-	REMOTE_CONTEXTS.set(SCHEMA_ORG_DOCUMENT, fixture('schema-org-live-excerpt.json'));
 
 	const db = await new DataSource({ type: 'sqljs', synchronize: true, entities: Entities }).initialize();
 	const privateKeyStore = new PrivateKeyStore(db, new SecretBox('0'.repeat(64)));
@@ -278,16 +294,23 @@ export async function startEngines() {
 	const store = new FakeStore();
 	for (const network of ['testnet', 'mainnet']) store.addPayer('alice', network);
 
-	// What the cheqd plugin asks of a provider when it writes a list. Only the broadcast is replaced.
-	const provider = (network: 'testnet' | 'mainnet') => ({
-		network,
-		dkgOptions: { chain: 'cosmos', network: 'datil-test' },
-		getWalletAccounts: async () => [{ address: 'cheqd1rnr5jrt4exl0samwj0yegv99jeskl0hsxmcz96' }],
-		createResource: async ({ options }: Json) => {
-			ledger.putResource(`did:cheqd:${network}:${options.payload.collectionId}`, options.payload);
-			return true;
-		},
-	});
+	// The cheqd plugin's own provider. Only the broadcast is replaced.
+	const writeDocument = async (_signatures: unknown, document: Json) => {
+		await ledger.putDocument(document);
+		return { code: 0 };
+	};
+	const provider = (network: 'testnet' | 'mainnet') =>
+		Object.assign(Object.create(CheqdDIDProvider.prototype), {
+			network,
+			defaultKms: 'postgres',
+			dkgOptions: { chain: 'cosmos', network: 'datil-test' },
+			getWalletAccounts: async () => [{ address: 'cheqd1rnr5jrt4exl0samwj0yegv99jeskl0hsxmcz96' }],
+			getCheqdSDK: async () => ({ createDidDocTx: writeDocument, updateDidDocTx: writeDocument }),
+			createResource: async ({ options }: Json) => {
+				ledger.putResource(`did:cheqd:${network}:${options.payload.collectionId}`, options.payload);
+				return true;
+			},
+		});
 	const providers = { testnet: provider('testnet'), mainnet: provider('mainnet') };
 	const agent = Veramo.instance.createVeramoAgent({
 		dbConnection: db,
@@ -316,7 +339,7 @@ export async function startEngines() {
 		runtime,
 		withPayerLock: (_address, work) => work(),
 		resolverUrl: RESOLVER,
-		statusListSleep: async () => undefined,
+		ledgerSleep: async () => undefined,
 	});
 
 	/** A document in the layout Studio writes: every key for authentication and assertion. */

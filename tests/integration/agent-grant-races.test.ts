@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { CustomerEntity } from '../../src/database/entities/customer.entity.js';
 import { FakeEngine, World, seedOrganisationDid } from '../unit/agent/fakes.js';
-import { bindDuringSuspension, inDays, overlap, statusOf, suspendDuringBinding } from '../unit/agent/grant-races.js';
+import {
+	bindDuringSuspension,
+	inDays,
+	overlap,
+	statusOf,
+	suspendDuringActivation,
+	suspendDuringBinding,
+} from '../unit/agent/grant-races.js';
 import type { RaceSetup } from '../unit/agent/grant-races.js';
 import { createTestDatabase, type TestDatabase } from './helpers/credo-database.js';
 
@@ -21,6 +28,8 @@ const skip = adminUrl ? false : 'set CREDO_TEST_DATABASE_URL to run (see the com
 describe('overlapping changes to one grant (Postgres)', { skip }, () => {
 	let db: TestDatabase;
 	let setup: RaceSetup;
+	/** Whether ledger writes take the payer lock. Off where a test finishes one operation while another is at its write. */
+	let payerLock = false;
 	const customer = { customerId: randomUUID() } as CustomerEntity;
 
 	before(async () => {
@@ -31,6 +40,17 @@ describe('overlapping changes to one grant (Postgres)', { skip }, () => {
 		await db.query(
 			`INSERT INTO "credentialProvider" ("providerId", "name", "providerType", "metadata", "createdAt") VALUES ('studio', 'Studio', 'studio', '{}', now())`
 		);
+		const { createPayerLockSource } = await import('../../src/services/identity/payer-lock-pool.js');
+		const { withPayerLock } = await import('../../src/services/identity/ledger-lock.js');
+		// A second copy of the module has a queue of its own, as a second instance does: only Postgres orders the two
+		const other = '../../src/services/identity/ledger-lock.js?instance=2';
+		const otherLock: typeof withPayerLock = (await import(other)).withPayerLock;
+		assert.notEqual(withPayerLock, otherLock);
+		const locks = createPayerLockSource(
+			db.studio.Connection.instance.dbConnection,
+			// The smallest lock pool there can be, so a status change that needs more than two connections fails
+			{ max: 2, idleTimeoutMillis: 1000, connectionTimeoutMillis: 1000 }
+		);
 		const world = new World();
 		const saveDid = (did: string) =>
 			db.query(
@@ -38,19 +58,32 @@ describe('overlapping changes to one grant (Postgres)', { skip }, () => {
 				[did, customer.customerId]
 			);
 		class Engine extends FakeEngine {
+			constructor(
+				world: World,
+				private readonly customer: string,
+				private readonly lock: typeof withPayerLock
+			) {
+				super(world, customer);
+			}
+			async setTokenStatus(...args: Parameters<FakeEngine['setTokenStatus']>) {
+				if (!payerLock) return super.setTokenStatus(...args);
+				const holder = { customerId: this.customer, network: 'testnet' };
+				return this.lock(locks, 'cheqd1payer', () => super.setTokenStatus(...args), { holder });
+			}
 			async createDid(...args: Parameters<FakeEngine['createDid']>) {
 				const created = await super.createDid(...args);
 				await saveDid(created.did);
 				return created;
 			}
 		}
-		const service = () =>
+		const service = (lock: typeof withPayerLock) =>
 			new AgentService({
 				store: new TypeormAgentStore(),
-				engineFor: async () => new Engine(world, customer.customerId) as never,
+				engineFor: async () => new Engine(world, customer.customerId, lock) as never,
+				withLock: (key, work, holder) => lock(locks, key, work, { holder }),
 				removalWaitMs: () => 10_000,
 			});
-		const services: RaceSetup['services'] = [service(), service()];
+		const services: RaceSetup['services'] = [service(withPayerLock), service(otherLock)];
 		setup = {
 			world,
 			customer,
@@ -172,6 +205,13 @@ describe('overlapping changes to one grant (Postgres)', { skip }, () => {
 		assert.deepEqual([agent.status, statuses], ['suspended', [2, 2]]);
 	});
 
+	it('a suspension during a reactivation', async () => {
+		payerLock = true;
+		const { answers, status, onLedger } = await suspendDuringActivation(setup);
+		payerLock = false;
+		assert.deepEqual([answers, status, onLedger], [['active', 'suspended'], 'suspended', 2]);
+	});
+
 	it('remembers the last version of a status list beside the other metadata of its row', async () => {
 		const { TypeOrmStatusListVersions } =
 			await import('../../src/services/identity/engine/credo/status-list-ownership.js');
@@ -192,6 +232,11 @@ describe('overlapping changes to one grant (Postgres)', { skip }, () => {
 			assert.deepEqual(await versions.last(...list), written);
 		}
 		assert.equal(await versions.last(issuerId, registryName, 'StatusList2021Revocation'), undefined);
+		assert.equal(await versions.unsettled(...list), false);
+		await versions.sending(...list);
+		assert.deepEqual([await versions.unsettled(...list), (await versions.last(...list))?.resourceId], [true, 'b']);
+		await versions.record(...list, { resourceId: 'c', version: new Date().toISOString() });
+		assert.equal(await versions.unsettled(...list), false);
 		const [row] = await db.query<{ metadata: { kept: boolean } }>(
 			`SELECT "metadata" FROM "statusRegistry" WHERE "registryName" = $1`,
 			[registryName]

@@ -99,7 +99,8 @@ export class FakeStore implements CredoEngineStore {
 			provider: record.provider,
 			controllerKeyId: record.controllerKeyId,
 			keys: record.keyIds.map((kid) => this.keys.find((k) => k.kid === kid) as StoredKey),
-			services: record.services as never,
+			// The columns of the `service` table
+			services: record.services.map(({ id, type, serviceEndpoint }) => ({ id, type, serviceEndpoint })) as never,
 		};
 	}
 	async saveIdentifier(customerId: string, record: IdentifierRecord) {

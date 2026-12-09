@@ -10,6 +10,8 @@ import type {
 import type { ListResourceOptions, ListResourceResponse } from '../../../types/resource.js';
 import type { IIdentityService } from '../index.js';
 import type { IdentityEngine } from './identity-engine.js';
+import { RESOLUTION_WITH_METADATA } from '../../../helpers/did-deactivation.js';
+import { DidChangedError } from './errors.js';
 import { walkAccreditationChain } from './accreditation-chain.js';
 import { veramoAccreditationPorts } from './veramo-accreditation.js';
 import { networkOfCredential, networkOfDid } from './veramo-payer-lock.js';
@@ -42,7 +44,7 @@ import type {
  * Today's engine: a thin wrapper that delegates every call, unchanged, to the existing Veramo-backed
  * `IIdentityService` (Postgres or local provider). No logic lives here. The `as any` casts mark the single
  * place where Veramo's own types meet the engine-neutral ones; the values passed through are identical, so
- * REST responses do not change.
+ * REST responses do not change. The exception is `changeDid`, which Veramo has no equivalent of.
  *
  * Everything Veramo-specific that is not part of the interface (`agent`, `initAgent`, `createAgent`) stays on
  * the wrapped service.
@@ -93,6 +95,18 @@ export class VeramoEngine implements IdentityEngine {
 		return this.locked(customer, networkOfDid(didDocument?.id), () =>
 			this.service.updateDid(didDocument as any, customer, publicKeyHexs)
 		) as Promise<any>;
+	}
+	changeDid(
+		did: string,
+		change: (current: EngineDidDocument) => EngineDidDocument,
+		customer: CustomerEntity,
+		publicKeyHexs?: string[]
+	): Promise<EngineIdentifier> {
+		return this.locked(customer, networkOfDid(did), async () => {
+			const { didDocument, didDocumentMetadata } = await this.resolveDid(did, RESOLUTION_WITH_METADATA);
+			if (!didDocument || didDocumentMetadata?.deactivated) throw new DidChangedError(did);
+			return this.service.updateDid(change(didDocument) as any, customer, publicKeyHexs) as any;
+		});
 	}
 	deactivateDid(did: string, customer: CustomerEntity, publicKeyHexs?: string[]): Promise<boolean> {
 		return this.locked(customer, networkOfDid(did), () => this.service.deactivateDid(did, customer, publicKeyHexs));

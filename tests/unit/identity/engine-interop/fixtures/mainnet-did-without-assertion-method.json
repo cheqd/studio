@@ -1,0 +1,14 @@
+{
+	"@context": ["https://www.w3.org/ns/did/v1", "https://w3id.org/security/suites/ed25519-2018/v1"],
+	"id": "did:cheqd:mainnet:a6ef1d50-a040-4db3-b833-6bb3a0ff1eb6",
+	"controller": ["did:cheqd:mainnet:a6ef1d50-a040-4db3-b833-6bb3a0ff1eb6"],
+	"verificationMethod": [
+		{
+			"id": "did:cheqd:mainnet:a6ef1d50-a040-4db3-b833-6bb3a0ff1eb6#key-1",
+			"type": "Ed25519VerificationKey2018",
+			"controller": "did:cheqd:mainnet:a6ef1d50-a040-4db3-b833-6bb3a0ff1eb6",
+			"publicKeyBase58": "D4CArNCWMYKATNE2ekUqcqsNKdgpJKVL9nJDbab74bWb"
+		}
+	],
+	"authentication": ["did:cheqd:mainnet:a6ef1d50-a040-4db3-b833-6bb3a0ff1eb6#key-1"]
+}

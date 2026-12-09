@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { AgentService } from '../../../src/services/agent/agent-service.js';
+import { LedgerUnavailableError } from '../../../src/services/identity/ledger-lock.js';
 import { customerA, newWorld, seedOrganisationDid } from './fakes.js';
 import type { FakeStore } from './fakes.js';
 import {
@@ -8,6 +9,7 @@ import {
 	inDays,
 	overlap,
 	statusOf,
+	suspendDuringActivation,
 	suspendDuringBinding,
 } from './grant-races.js';
 import type { RaceSetup } from './grant-races.js';
@@ -162,5 +164,54 @@ describe('a payment address bound while the agent is suspended is not left valid
 		const { agent, statuses } = await bindDuringSuspension(setup);
 		expect(agent.status).toBe('suspended');
 		expect(statuses).toEqual([2, 2]);
+	});
+});
+
+describe('a suspension that was answered holds', () => {
+	it('when an earlier reactivation was still being written', async () => {
+		const { status, onLedger } = await suspendDuringActivation(setup);
+		expect([status, onLedger]).toEqual(['suspended', 2]);
+	});
+
+	it('when an earlier reactivation stopped after its ledger write', async () => {
+		const { agentId } = await setup.newAgent();
+		const account = 'eip155:8453:0x1111111111111111111111111111111111111111';
+		const { credential } = await one.bindPaymentAddress(customerA, agentId, { account });
+		await one.update(customerA, agentId, { status: 'suspended' });
+		jest.spyOn(store, 'updateAgentStatus').mockImplementationOnce(async () => {
+			jest.spyOn(store, 'getAgent').mockRejectedValueOnce(new Error('still gone'));
+			throw new Error('database gone');
+		});
+		await expect(one.update(customerA, agentId, { status: 'active' })).rejects.toMatchObject({
+			code: 'status_unknown',
+		});
+		expect(statusOf(setup.world, credential.value)).toBe(0);
+		expect((await two.update(customerA, agentId, { status: 'suspended' })).status).toBe('suspended');
+		expect(statusOf(setup.world, credential.value)).toBe(2);
+	});
+
+	it('and one that could not start says that nothing was changed', async () => {
+		const { agentId } = await setup.newAgent();
+		const busy = new AgentService({
+			store,
+			engineFor: async () => ({}) as never,
+			withLock: async () => Promise.reject(new LedgerUnavailableError('payer x is busy', 7)),
+		});
+		await expect(busy.update(customerA, agentId, { status: 'suspended' })).rejects.toMatchObject({
+			code: 'LedgerUnavailable',
+			retryAfterSeconds: 7,
+			message: expect.stringContaining('Nothing was changed'),
+		});
+	});
+
+	it('writes each status list once, however many payment addresses are on it', async () => {
+		const { agentId } = await setup.newAgent();
+		for (const digit of ['1', '2', '3']) {
+			await one.bindPaymentAddress(customerA, agentId, { account: `eip155:8453:0x${digit.repeat(40)}` });
+		}
+		let writes = 0;
+		setup.world.beforeTokenStatus = async () => void writes++;
+		await one.update(customerA, agentId, { status: 'suspended' });
+		expect(writes).toBe(1);
 	});
 });

@@ -64,6 +64,22 @@ export async function bindDuringSuspension({ world, customer, services, newAgent
 	const agent = await suspension;
 	return { agent, statuses: [first, second].map(({ credential }) => statusOf(world, credential.value)) };
 }
+/** Reactivates a suspended agent, and suspends it again on the other instance while that is at its ledger write. */
+export async function suspendDuringActivation({ world, customer, services, newAgent }: RaceSetup) {
+	const { agentId } = await newAgent();
+	const { credential } = await services[0].bindPaymentAddress(customer, agentId, { account: account('a') });
+	await services[0].update(customer, agentId, { status: 'suspended' });
+	const held = holdNextStatusWrite(world);
+	const activation = services[0].update(customer, agentId, { status: 'active' });
+	await held.reached;
+	const suspension = services[1].update(customer, agentId, { status: 'suspended' });
+	// Time for a suspension that does not wait to be answered
+	await Promise.race([suspension, new Promise((resolve) => setTimeout(resolve, 50))]);
+	held.release();
+	const answers = [(await activation).status, (await suspension).status];
+	const { status } = await services[0].get(customer, agentId);
+	return { answers, status, onLedger: statusOf(world, credential.value) };
+}
 const account = (digit: string) => `eip155:8453:0x${digit.repeat(40)}`;
 
 type Outcome = { value?: any; error?: { status?: number; code?: string; message?: string } };

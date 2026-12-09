@@ -174,6 +174,13 @@ export class FakeEngine {
 		};
 	}
 
+	/** Like the engines: the change is made to the document as it is when it is written. */
+	async changeDid(did: string, change: (current: EngineDidDocument) => EngineDidDocument, customer: CustomerEntity) {
+		const entry = this.world.dids.get(did);
+		if (!entry) throw new Error(`${did} not found in wallet`);
+		return this.updateDid(change(structuredClone(entry.doc)), customer);
+	}
+
 	async resolveDid(did: string, options?: { resourceMetadata?: boolean }) {
 		const entry = this.world.dids.get(did);
 		if (!entry) return { didDocument: null, didDocumentMetadata: {}, didResolutionMetadata: { error: 'notFound' } };
