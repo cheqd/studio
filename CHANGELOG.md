@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.21.4](https://github.com/cheqd/studio/compare/3.21.3...3.21.4) (2026-12-09)
+
+### Bug Fixes
+
+* mask API keys after creation and accept an apiKeyId ([ae944b6](https://github.com/cheqd/studio/commit/ae944b64586157f97c069c3332b8c41b26104f09))
+* mask API keys after creation and accept an apiKeyId ([#970](https://github.com/cheqd/studio/issues/970)) ([3bcaaa5](https://github.com/cheqd/studio/commit/3bcaaa5b9f80e50465138c643e00710e45bf0207))
+
 ## [3.21.3](https://github.com/cheqd/studio/compare/3.21.2...3.21.3) (2026-12-09)
 
 ### Bug Fixes
