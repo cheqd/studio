@@ -29,6 +29,7 @@ describe('agentOwnKey migration', () => {
 		expect(up).not.toMatch(/ALTER TABLE "(?!agentOwnKey"|agentKeyChallenge")/);
 		expect(up).not.toMatch(/"(privateKey|privateKeyJwk|secret|d)"/);
 		expect(up).toMatch(/CREATE UNIQUE INDEX "UQ_agentOwnKey_thumbprint" ON "agentOwnKey" \("thumbprint"\)/);
+		expect(up).toMatch(/CREATE UNIQUE INDEX "UQ_agentOwnKey_didKey" ON "agentOwnKey" \("didKey"\)/);
 		expect(up).toMatch(/"UQ_agentOwnKey_agentId_keyType_current"[^\n]*WHERE "replacedAt" IS NULL/);
 		expect(down).toMatch(/DROP TABLE "agentKeyChallenge"[\s\S]*DROP TABLE "agentOwnKey"/);
 	});

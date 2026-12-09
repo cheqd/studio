@@ -49,11 +49,26 @@ export interface VerifiedKeyProof {
 export const keyProofRefused = (message: string) =>
 	new AgentServiceError(400, 'key_proof_invalid', `The key proof was refused: ${message}. Nothing was registered`);
 
+/**
+ * Strict base64url: the alphabet only, no padding, and the one canonical encoding of the bytes (no stray bits in the last
+ * character). Throws on anything else, so one key cannot be sent, stored or hashed in two spellings.
+ */
+function strictBase64url(value: unknown, length?: number): Uint8Array {
+	if (typeof value !== 'string' || !/^[A-Za-z0-9_-]*$/.test(value) || value.length % 4 === 1)
+		throw new Error('not base64url');
+	const bytes = new Uint8Array(Buffer.from(value, 'base64url'));
+	if (Buffer.from(bytes).toString('base64url') !== value) throw new Error('not canonical base64url');
+	if (length !== undefined && bytes.length !== length) throw new Error(`not ${length} bytes`);
+	return bytes;
+}
+
 const b64urlJson = (part: string): Record<string, unknown> => {
-	const value = JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
+	const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(strictBase64url(part)));
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('not an object');
 	return value;
 };
+
+const b64url = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64url');
 
 /** RFC 7638 thumbprint (SHA-256, base64url) of the required public members, which identifies the key. */
 export function jwkThumbprint(jwk: PublicJwk): string {
@@ -66,17 +81,63 @@ export function jwkThumbprint(jwk: PublicJwk): string {
 
 /** The did:key of an Ed25519 public key (multicodec 0xed01, base58btc), as KYA-OS reads it. */
 export function ed25519DidKey(jwk: PublicJwk): string {
-	const raw = fromString(String(jwk.x), 'base64url');
+	const raw = strictBase64url(jwk.x, 32);
 	return `did:key:${base58btc.encode(concat([Uint8Array.of(0xed, 0x01), raw]))}`;
 }
 
 /** The did:key of a P-256 public key (multicodec 0x1200, compressed point). */
 export function p256DidKey(jwk: PublicJwk): string {
-	const x = fromString(String(jwk.x), 'base64url');
-	const y = fromString(String(jwk.y), 'base64url');
+	const x = strictBase64url(jwk.x, 32);
+	const y = strictBase64url(jwk.y, 32);
 	const prefix = ((y[31] as number) & 1) === 1 ? 0x03 : 0x02;
 	return `did:key:${base58btc.encode(concat([Uint8Array.of(0x80, 0x24, prefix), x]))}`;
 }
+
+// --- Ed25519 points --------------------------------------------------------------------------------------------------
+
+const ED_P = 2n ** 255n - 19n;
+const mod = (a: bigint) => ((a % ED_P) + ED_P) % ED_P;
+const power = (base: bigint, exponent: bigint) => {
+	let result = 1n;
+	let b = mod(base);
+	for (let e = exponent; e > 0n; e >>= 1n) {
+		if (e & 1n) result = mod(result * b);
+		b = mod(b * b);
+	}
+	return result;
+};
+const inverse = (a: bigint) => power(a, ED_P - 2n);
+const ED_D = mod(-121665n * inverse(121666n));
+const SQRT_M1 = power(2n, (ED_P - 1n) / 4n);
+
+/**
+ * Whether 32 bytes are the canonical encoding of an Ed25519 point of large order. A small-order point (the identity
+ * among them) lets a forged signature verify for any message; a non-canonical encoding is a second spelling of a key.
+ */
+export function isStrongEd25519Point(bytes: Uint8Array): boolean {
+	if (bytes.length !== 32) return false;
+	const sign = (bytes[31] as number) >> 7;
+	let y = 0n;
+	for (let i = 31; i >= 0; i--) y = (y << 8n) | BigInt(i === 31 ? (bytes[i] as number) & 0x7f : (bytes[i] as number));
+	if (y >= ED_P) return false;
+	const y2 = mod(y * y);
+	const x2 = mod((y2 - 1n) * inverse(ED_D * y2 + 1n));
+	let x = power(x2, (ED_P + 3n) / 8n);
+	if (mod(x * x) !== x2) x = mod(x * SQRT_M1);
+	if (mod(x * x) !== x2) return false;
+	if (x === 0n && sign === 1) return false;
+	if (Number(x & 1n) !== sign) x = mod(-x);
+	// Twisted Edwards (a = -1) doubling, three times: the point has small order exactly when 8P is the identity
+	let [px, py] = [x, y];
+	for (let i = 0; i < 3; i++) {
+		const t = mod(ED_D * px * px * py * py);
+		[px, py] = [mod(2n * px * py * inverse(1n + t)), mod((py * py + px * px) * inverse(1n - t))];
+	}
+	return !(px === 0n && py === 1n);
+}
+
+const P256_P = 2n ** 256n - 2n ** 224n + 2n ** 192n + 2n ** 96n - 1n;
+const toBigInt = (bytes: Uint8Array) => BigInt(`0x${Buffer.from(bytes).toString('hex') || '0'}`);
 
 /** The public key in a proof's header, only if it is a public key of a type Studio binds, and nothing more. */
 function publicKeyOf(header: Record<string, unknown>): { type: OwnKeyType; jwk: PublicJwk } {
@@ -87,21 +148,37 @@ function publicKeyOf(header: Record<string, unknown>): { type: OwnKeyType; jwk: 
 	let type: OwnKeyType;
 	let publicJwk: PublicJwk;
 	if (jwk.kty === 'OKP' && jwk.crv === 'Ed25519' && typeof jwk.x === 'string') {
+		let x: Uint8Array;
+		try {
+			x = strictBase64url(jwk.x, 32);
+		} catch {
+			throw badRequest('The Ed25519 key must be 32 bytes in unpadded base64url');
+		}
+		if (!isStrongEd25519Point(x)) throw keyProofRefused('the public key is a weak or non-canonical point');
 		type = 'Ed25519';
-		publicJwk = { kty: 'OKP', crv: 'Ed25519', x: jwk.x };
+		publicJwk = { kty: 'OKP', crv: 'Ed25519', x: b64url(x) };
 	} else if (jwk.kty === 'EC' && jwk.crv === 'P-256' && typeof jwk.x === 'string' && typeof jwk.y === 'string') {
+		let x: Uint8Array;
+		let y: Uint8Array;
+		try {
+			x = strictBase64url(jwk.x, 32);
+			y = strictBase64url(jwk.y, 32);
+		} catch {
+			throw badRequest('The P-256 key must have x and y of 32 bytes each in unpadded base64url');
+		}
+		if (toBigInt(x) >= P256_P || toBigInt(y) >= P256_P)
+			throw keyProofRefused('the public key is not a valid point');
 		type = 'P-256';
-		publicJwk = { kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y };
+		publicJwk = { kty: 'EC', crv: 'P-256', x: b64url(x), y: b64url(y) };
 	} else {
 		throw badRequest('The key must be Ed25519 (for KYA-OS) or P-256 (for AP2 mandates)');
 	}
 	try {
+		// Node refuses a P-256 point off the curve, and the point at infinity
 		createPublicKey({ key: publicJwk as never, format: 'jwk' });
 	} catch {
 		throw keyProofRefused('the public key is not a valid point');
 	}
-	if (type === 'Ed25519' && fromString(String(publicJwk.x), 'base64url').length !== 32)
-		throw keyProofRefused('the public key is not a valid point');
 	return { type, jwk: publicJwk };
 }
 
@@ -130,11 +207,16 @@ export function verifyKeyProof(proof: unknown): VerifiedKeyProof {
 
 	const key = createPublicKey({ key: jwk as never, format: 'jwk' });
 	const data = fromString(`${parts[0]}.${parts[1]}`);
-	const signature = fromString(parts[2] as string, 'base64url');
+	let signature: Uint8Array;
+	try {
+		signature = strictBase64url(parts[2], 64);
+	} catch {
+		throw keyProofRefused('its signature is not 64 bytes in unpadded base64url');
+	}
 	const valid =
 		type === 'Ed25519'
 			? cryptoVerify(null, data, key, signature)
-			: signature.length === 64 && cryptoVerify('sha256', data, { key, dsaEncoding: 'ieee-p1363' }, signature);
+			: cryptoVerify('sha256', data, { key, dsaEncoding: 'ieee-p1363' }, signature);
 	if (!valid) throw keyProofRefused('the signature does not verify with the key in its header');
 
 	const { aud, acct, sub, purpose, nonce, iat } = payload;

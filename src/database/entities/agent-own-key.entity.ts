@@ -11,6 +11,7 @@ import { CustomerEntity } from './customer.entity.js';
 @Index('IDX_agentOwnKey_agentId', ['agent'])
 @Index('IDX_agentOwnKey_customerId', ['customer'])
 @Index('UQ_agentOwnKey_thumbprint', ['thumbprint'], { unique: true })
+@Index('UQ_agentOwnKey_didKey', ['didKey'], { unique: true })
 @Index('UQ_agentOwnKey_agentId_keyType_current', ['agent', 'keyType'], { unique: true, where: '"replacedAt" IS NULL' })
 export class AgentOwnKeyEntity {
 	@PrimaryGeneratedColumn('uuid')
@@ -36,7 +37,7 @@ export class AgentOwnKeyEntity {
 	@Column({ type: 'varchar', length: 64, nullable: false })
 	thumbprint!: string;
 
-	/** The did:key of an Ed25519 key, which a KYA-OS delegation names as its subject. */
+	/** The key as a did:key. An Ed25519 one is the subject of the agent's KYA-OS delegations. */
 	@Column({ type: 'text', nullable: true })
 	didKey?: string;
 

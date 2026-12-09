@@ -17,6 +17,7 @@ export class StudioMigrations1791702800000 implements MigrationInterface {
 		await queryRunner.query(`CREATE INDEX "IDX_agentOwnKey_agentId" ON "agentOwnKey" ("agentId")`);
 		await queryRunner.query(`CREATE INDEX "IDX_agentOwnKey_customerId" ON "agentOwnKey" ("customerId")`);
 		await queryRunner.query(`CREATE UNIQUE INDEX "UQ_agentOwnKey_thumbprint" ON "agentOwnKey" ("thumbprint")`);
+		await queryRunner.query(`CREATE UNIQUE INDEX "UQ_agentOwnKey_didKey" ON "agentOwnKey" ("didKey")`);
 		await queryRunner.query(
 			`CREATE UNIQUE INDEX "UQ_agentOwnKey_agentId_keyType_current" ON "agentOwnKey" ("agentId", "keyType") WHERE "replacedAt" IS NULL`
 		);
