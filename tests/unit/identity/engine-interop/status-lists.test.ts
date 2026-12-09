@@ -331,10 +331,8 @@ describe('where the engines disagree on status today', () => {
 					// Reported beside `verified: true`
 					expect(inVeramo).toMatchObject({ verified: true, [field]: isSet });
 				} else {
-					// The plugin drops the JWT before it verifies the credential again, so it refuses every one, valid or not.
-					// This is why the API verifies a presentation on Credo when the issuer DID is on Credo.
-					expect(inVeramo.verified).toBe(false);
-					expect(inVeramo.error.errors[0].message).toContain('No matching proofs found');
+					// Reported beside `verified: true`, as for a single Bitstring credential on this engine
+					expect(inVeramo).toMatchObject({ verified: true, valid: !isSet });
 				}
 			}
 		});
