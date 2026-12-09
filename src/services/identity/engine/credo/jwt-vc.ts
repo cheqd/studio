@@ -60,7 +60,8 @@ export function normaliseCredentialPayload(credential: JsonObject, now = new Dat
 	return {
 		...credential,
 		'@context': context.includes(CREDENTIALS_V1) ? context : [CREDENTIALS_V1, ...context],
-		type: type.includes('VerifiableCredential') ? type : ['VerifiableCredential', ...type],
+		// "VerifiableCredential" first and no duplicates, as Veramo writes it: integrations read the types by position
+		type: [...new Set<JsonValue>(['VerifiableCredential', ...type])],
 		issuer: isObject(issuer) ? issuer : { id: issuerId(issuer) as string },
 		issuanceDate: typeof credential.issuanceDate === 'string' ? credential.issuanceDate : now.toISOString(),
 	};
@@ -182,6 +183,7 @@ export function jwtToPresentation(compact: string): JsonObject | null {
 	const expirationDate = iso(payload.exp);
 	if (expirationDate) presentation.expirationDate = expirationDate;
 	if (typeof payload.jti === 'string') presentation.id = payload.jti;
+	if (payload.aud !== undefined) presentation.verifier = asArray(payload.aud);
 	presentation.proof = { type: JWT_PROOF_TYPE, jwt: compact };
 	return presentation;
 }

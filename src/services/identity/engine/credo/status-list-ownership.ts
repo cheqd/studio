@@ -25,7 +25,7 @@ export class TypeOrmStatusListOwnership implements StatusListOwnership {
 	}
 }
 
-/** Kept in the `metadata` of the list's `statusRegistry` row, as `lastWritten`. Written under the payer lock. */
+/** Kept in the `metadata` of the list's `statusRegistry` row, as `lastWritten` and `unsettled`. Written under the payer lock. */
 export class TypeOrmStatusListVersions implements StatusListVersions {
 	constructor(private readonly dataSource: DataSource) {}
 
@@ -38,11 +38,28 @@ export class TypeOrmStatusListVersions implements StatusListVersions {
 		return rows[0]?.lastWritten ?? undefined;
 	}
 
-	async record(did: string, name: string, type: string, written: StatusListVersion): Promise<void> {
+	record(did: string, name: string, type: string, written: StatusListVersion): Promise<void> {
+		return this.merge(did, name, type, { lastWritten: written, unsettled: false });
+	}
+
+	sending(did: string, name: string, type: string): Promise<void> {
+		return this.merge(did, name, type, { unsettled: true });
+	}
+
+	async unsettled(did: string, name: string, type: string): Promise<boolean> {
+		const rows: { unsettled: boolean | null }[] = await this.dataSource.query(
+			`SELECT "metadata"->'unsettled' AS "unsettled" FROM "statusRegistry"
+			 WHERE "issuerId" = $1 AND "registryName" = $2 AND "registryType" = $3`,
+			[did, name, type]
+		);
+		return rows[0]?.unsettled === true;
+	}
+
+	private async merge(did: string, name: string, type: string, change: Record<string, unknown>): Promise<void> {
 		await this.dataSource.query(
 			`UPDATE "statusRegistry" SET "metadata" = (COALESCE("metadata"::jsonb, '{}') || $4::jsonb)::json
 			 WHERE "issuerId" = $1 AND "registryName" = $2 AND "registryType" = $3`,
-			[did, name, type, JSON.stringify({ lastWritten: written })]
+			[did, name, type, JSON.stringify(change)]
 		);
 	}
 }

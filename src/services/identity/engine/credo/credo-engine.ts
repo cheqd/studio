@@ -14,6 +14,7 @@ import type {
 	EngineCredential,
 	EngineCredentialPayload,
 	EngineDidDocument,
+	EngineDidUpdateRemainder,
 	EngineDidResolution,
 	EngineDidResolutionOptions,
 	EngineFeePaymentOptions,
@@ -58,7 +59,10 @@ import type { CredoEngineStore, CredoRuntime, DidKeyLink, StoredKey } from './po
 import { CredoSigner } from './signing.js';
 import { safeFetch as defaultSafeFetch, type SafeFetch } from '../../../../helpers/safe-fetch.js';
 import { CredoStatusLists, type StatusListOwnership, type StatusListVersions } from './status-lists.js';
-import { StatusListsNotSignedError } from '../errors.js';
+import { LedgerUnavailableError } from '../../ledger-lock.js';
+import { DidChangedError, DidWriteFailedError, StatusListsNotSignedError } from '../errors.js';
+import { CredoDidRecords, sameContent, toLedgerDid, versionRead, type LedgerDid } from './did-record.js';
+import { LedgerWait } from './ledger-wait.js';
 import { deactivationGasLimit } from '../deactivation-gas.js';
 import type { EngineAccreditationOutcome, EngineAccreditationVerifyRequest } from '../types.js';
 import type {
@@ -69,6 +73,8 @@ import type {
 } from '../types.js';
 
 const ENGINE = 'credo';
+/** The `provider` in the answer to a DID update. Create and import answer `did:cheqd:<network>`; import takes both. */
+const UPDATED_DID_PROVIDER = 'cheqd';
 const NETWORKS = ['mainnet', 'testnet'];
 const DEFAULT_RESOLVER_URL = 'https://resolver.cheqd.net/1.0/identifiers/';
 
@@ -83,8 +89,8 @@ export interface CredoEngineDependencies {
 	safeFetch?: SafeFetch;
 	statusListOwnership?: StatusListOwnership;
 	statusListVersions?: StatusListVersions;
-	/** Injected by tests. */
-	statusListSleep?: (ms: number) => Promise<void>;
+	/** Pause between reads while a ledger node is behind. Injected by tests. */
+	ledgerSleep?: (ms: number) => Promise<void>;
 }
 
 function didNetwork(did: string): string {
@@ -119,20 +125,21 @@ function importableKey(type: EngineKeyType | string, privateKeyHex: string): Gen
 	return keyMaterialFromPrivateKeyHex(type as EngineKeyType, privateKeyHex);
 }
 
-/** `#fragment` for a verification method id given absolute (`did#fragment`) or relative. */
-function relativeMethodId(did: string, id: string): string {
-	return id.startsWith(did) ? id.slice(did.length) : id;
-}
-
 /**
  * The create and update answers as documented for `POST /did/create` and `POST /did/update`: each key with its
- * controller, plus the keys that signed (`controllerKeyRefs`, `controllerKeys`). Public key information only.
+ * controller, plus the keys that signed (`controllerKeyRefs`, `controllerKeys`). Public key information only. The
+ * services are the document's: the `service` table has no columns for `accept`, `priority`, `recipientKeys` and so on.
  */
-function withControllerKeys(identifier: EngineIdentifier, links: DidKeyLink[]): EngineIdentifier {
+function withControllerKeys(
+	identifier: EngineIdentifier,
+	links: DidKeyLink[],
+	document: EngineDidDocument
+): EngineIdentifier {
 	const keys = (identifier.keys ?? []).map((key) => ({ ...key, controller: identifier.did }));
 	const controllerKeyRefs = links.map((link) => link.kmsKeyId);
 	return {
 		...identifier,
+		services: (document.service as EngineIdentifier['services']) ?? [],
 		keys,
 		controllerKeyRefs,
 		controllerKeys: keys.filter((key) => controllerKeyRefs.includes(key.kid)),
@@ -162,6 +169,8 @@ export class CredoEngine implements IdentityEngine {
 	private readonly resolverUrl: string;
 	private readonly fetchImpl: typeof fetch;
 	private readonly signer: CredoSigner;
+	private readonly didRecords: CredoDidRecords;
+	private readonly sleep?: (ms: number) => Promise<void>;
 	private readonly credentials: CredoCredentials;
 	private readonly statusLists: CredoStatusLists;
 	private readonly accreditations: CredoAccreditations;
@@ -172,6 +181,8 @@ export class CredoEngine implements IdentityEngine {
 		this.withPayerLock = dependencies.withPayerLock;
 		this.resolverUrl = (dependencies.resolverUrl || DEFAULT_RESOLVER_URL).replace(/\/?$/, '/');
 		this.fetchImpl = dependencies.fetch ?? fetch;
+		this.didRecords = new CredoDidRecords(this.store, this.runtime);
+		this.sleep = dependencies.ledgerSleep;
 		this.signer = new CredoSigner(this.store, this.runtime, (customerId) => this.ensureTenant(customerId));
 		this.credentials = new CredoCredentials({
 			store: this.store,
@@ -190,7 +201,7 @@ export class CredoEngine implements IdentityEngine {
 			runtime: this.runtime,
 			ownership: dependencies.statusListOwnership,
 			versions: dependencies.statusListVersions,
-			sleep: dependencies.statusListSleep,
+			sleep: dependencies.ledgerSleep,
 			withPayerLock: dependencies.withPayerLock,
 			ensureTenant: (customerId) => this.ensureTenant(customerId),
 			safeFetch: dependencies.safeFetch ?? defaultSafeFetch,
@@ -308,22 +319,6 @@ export class CredoEngine implements IdentityEngine {
 		if (publicKeyHexs.some((hex) => !own.has(hex.toLowerCase()))) throw new CredoExtraSignersNotSupportedError();
 	}
 
-	/** Maps each `authentication` entry of the document to a key this customer owns, or refuses. */
-	private async linkSigningKeys(customerId: string, didDocument: EngineDidDocument): Promise<DidKeyLink[]> {
-		const methods = authenticationMethods(didDocument);
-		if (methods.length === 0)
-			throw new Error('The DID document has no authentication verification method to sign with');
-
-		const links: DidKeyLink[] = [];
-		for (const method of methods) {
-			if (!method.publicKeyHex) throw new Error(`Verification method ${method.id} has no usable public key`);
-			const key = await this.store.findOwnedKey(customerId, { publicKeyHex: method.publicKeyHex });
-			if (!key) throw new CredoOwnershipError(`Key ${method.publicKeyHex}`);
-			links.push({ didDocumentRelativeKeyId: method.relativeId, kmsKeyId: key.kid });
-		}
-		return links;
-	}
-
 	/** The keys the tenant's own record of a DID signs with must all be this customer's. */
 	private async assertRecordedKeysOwned(customerId: string, tenantId: string, did: string): Promise<void> {
 		const recorded = await this.runtime.withTenant(tenantId, (session) => session.recordedKeyIds(did));
@@ -362,7 +357,7 @@ export class CredoEngine implements IdentityEngine {
 		const hasMethods = Array.isArray(didDocument.verificationMethod) && didDocument.verificationMethod.length > 0;
 		if (hasMethods) {
 			if (!didDocument.id) throw new Error('The DID document has no id');
-			links = await this.linkSigningKeys(customerId, didDocument);
+			links = await this.didRecords.linkSigningKeys(customerId, didDocument);
 		} else {
 			// Default identifier: P-256 `JsonWebKey` plus Ed25519 `Multikey`, both new keys of this customer
 			const did = didDocument.id || `did:cheqd:${network}:${randomUUID()}`;
@@ -399,8 +394,7 @@ export class CredoEngine implements IdentityEngine {
 				),
 			{ customerId, network }
 		);
-		if (result.state !== 'finished')
-			throw new Error(`Failed to create ${document.id}: ${result.reason ?? result.state}`);
+		if (result.state !== 'finished') throw new DidWriteFailedError(`Failed to create ${document.id}`, result);
 
 		const saved = await this.store.saveIdentifier(customerId, {
 			did: document.id,
@@ -409,7 +403,7 @@ export class CredoEngine implements IdentityEngine {
 			keyIds: links.map((link) => link.kmsKeyId),
 			services: (document.service as Record<string, unknown>[]) ?? [],
 		});
-		return withControllerKeys(saved, links);
+		return withControllerKeys(saved, links, document);
 	}
 
 	async updateDid(
@@ -417,8 +411,55 @@ export class CredoEngine implements IdentityEngine {
 		customer: CustomerEntity,
 		publicKeyHexs?: string[]
 	): Promise<EngineIdentifier> {
-		const customerId = requireCustomer(customer);
 		const did = didDocument.id;
+		const prepared = await this.prepareUpdate(did, customer, publicKeyHexs);
+		await this.didRecords.linkSigningKeys(prepared.customerId, didDocument);
+		// A caller that sends a whole document has always been free to replace what is there, and does not say which version
+		// it started from. What it cannot have meant to replace is a version written after it called. The version Studio
+		// last wrote counts as there already, because the node that answers can be behind it.
+		const [arrived, recorded] = await Promise.all([
+			this.didRecords.ledger(did),
+			this.didRecords.recorded(prepared.tenantId, did),
+		]);
+		const known = [arrived.versionId, recorded?.written?.versionId].filter((id) => id !== undefined);
+		return this.writeDid(
+			did,
+			({ document, versionId }) => {
+				const unseen = known.length > 0 && versionId !== undefined && !known.includes(versionId);
+				// The same request sent twice undoes nothing
+				if (unseen && document && !sameContent(document, didDocument)) throw new DidChangedError(did);
+				return didDocument;
+			},
+			customer,
+			prepared,
+			publicKeyHexs
+		);
+	}
+
+	async changeDid(
+		did: string,
+		change: (current: EngineDidDocument) => EngineDidDocument,
+		customer: CustomerEntity,
+		publicKeyHexs?: string[]
+	): Promise<EngineIdentifier> {
+		const prepared = await this.prepareUpdate(did, customer, publicKeyHexs);
+		return this.writeDid(
+			did,
+			({ document, deactivated }) => {
+				if (deactivated) throw new DidChangedError(did);
+				if (!document)
+					throw new LedgerUnavailableError(`${did} could not be read from the ledger. Nothing was changed`);
+				return change(structuredClone(document));
+			},
+			customer,
+			prepared,
+			publicKeyHexs
+		);
+	}
+
+	/** The checks every DID update starts with, and what it is written with. */
+	private async prepareUpdate(did: string, customer: CustomerEntity, publicKeyHexs?: string[]) {
+		const customerId = requireCustomer(customer);
 		const network = didNetwork(did);
 		if (!(await this.store.isDidOwned(customerId, did))) throw new CredoOwnershipError(did);
 		await this.assertPublicKeysOwned(customerId, publicKeyHexs);
@@ -427,26 +468,45 @@ export class CredoEngine implements IdentityEngine {
 		await this.assertRecordedKeysOwned(customerId, tenantId, did);
 		const payerAddress = await this.payerFor(customerId, network);
 
-		const links = await this.linkSigningKeys(customerId, didDocument);
-		// Keys that sign for authentication entries the update removes: linked when this customer holds them
-		const previous = await this.runtime.resolveDid(did);
-		if (previous.didDocument && !previous.didDocumentMetadata?.deactivated) {
-			for (const method of authenticationMethods(previous.didDocument)) {
-				if (!method.publicKeyHex || links.some((l) => l.didDocumentRelativeKeyId === method.relativeId))
-					continue;
-				const key = await this.store.findOwnedKey(customerId, { publicKeyHex: method.publicKeyHex });
-				if (key) links.push({ didDocumentRelativeKeyId: method.relativeId, kmsKeyId: key.kid });
-			}
-		}
+		return { customerId, network, tenantId, payerAddress };
+	}
 
-		this.assertNoExtraSigners(publicKeyHexs, didDocument, previous.didDocument);
-
-		const result = await this.withPayerLock(
+	/**
+	 * Writes the document that `next` makes of the current one. Reading, deciding and writing are one step under the payer
+	 * lock, which every DID update by any instance takes, so an update never replaces a document it has not seen.
+	 */
+	private async writeDid(
+		did: string,
+		next: (current: LedgerDid) => EngineDidDocument,
+		customer: CustomerEntity,
+		{ customerId, network, tenantId, payerAddress }: Awaited<ReturnType<CredoEngine['prepareUpdate']>>,
+		publicKeyHexs?: string[]
+	): Promise<EngineIdentifier> {
+		const { result, links, didDocument } = await this.withPayerLock(
 			payerAddress,
-			() => this.runtime.withTenant(tenantId, (session) => session.updateDid({ did, didDocument, keys: links })),
+			async () => {
+				const current = await this.didRecords.current(tenantId, did, new LedgerWait(this.sleep));
+				const didDocument = next(current);
+				const links = await this.didRecords.linkSigningKeys(customerId, didDocument);
+				// Keys that sign for authentication entries the update removes: linked when this customer holds them
+				for (const method of current.document && !current.deactivated
+					? authenticationMethods(current.document)
+					: []) {
+					if (!method.publicKeyHex || links.some((l) => l.didDocumentRelativeKeyId === method.relativeId))
+						continue;
+					const key = await this.store.findOwnedKey(customerId, { publicKeyHex: method.publicKeyHex });
+					if (key) links.push({ didDocumentRelativeKeyId: method.relativeId, kmsKeyId: key.kid });
+				}
+				this.assertNoExtraSigners(publicKeyHexs, didDocument, current.document);
+				const version = { versionId: randomUUID(), builtOn: current.recordedAt };
+				const result = await this.runtime.withTenant(tenantId, (session) =>
+					session.updateDid({ did, didDocument, keys: links, version })
+				);
+				return { result, links, didDocument };
+			},
 			{ customerId, network }
 		);
-		if (result.state !== 'finished') throw new Error(`Failed to update ${did}: ${result.reason ?? result.state}`);
+		if (result.state !== 'finished') throw new DidWriteFailedError(`Failed to update ${did}`, result);
 
 		const current = await this.store.getIdentifier(customerId, did);
 		const saved = await this.store.saveIdentifier(customerId, {
@@ -467,7 +527,8 @@ export class CredoEngine implements IdentityEngine {
 			});
 		});
 		// The ledger transaction of this update, for callers that report it (agent key rotation, U-86)
-		const identifier = withControllerKeys(saved, links);
+		// Veramo answers an update, and only an update, with this provider name. The row keeps the method and network.
+		const identifier = { ...withControllerKeys(saved, links, didDocument), provider: UPDATED_DID_PROVIDER };
 		return result.txHash ? { ...identifier, txHash: result.txHash } : identifier;
 	}
 
@@ -494,7 +555,10 @@ export class CredoEngine implements IdentityEngine {
 		const payerAddress = await this.payerFor(customerId, network);
 		const result = await this.withPayerLock(
 			payerAddress,
-			() => this.runtime.withTenant(tenantId, (session) => session.deactivateDid(did, { gasLimit })),
+			() =>
+				this.didRecords.signedWrite(customerId, tenantId, did, () =>
+					this.runtime.withTenant(tenantId, (session) => session.deactivateDid(did, { gasLimit }))
+				),
 			{ customerId, network }
 		);
 		if (result.state !== 'finished')
@@ -549,18 +613,22 @@ export class CredoEngine implements IdentityEngine {
 		if (publicKeyHexs?.length)
 			this.assertNoExtraSigners(publicKeyHexs, (await this.runtime.resolveDid(did)).didDocument);
 
+		// One id, so that the ledger refuses a second copy
+		const id = payload.id ?? randomUUID();
 		const result = await this.withPayerLock(
 			payerAddress,
 			() =>
-				this.runtime.withTenant(tenantId, (session) =>
-					session.createResource(did, {
-						id: payload.id ?? randomUUID(),
-						name: payload.name,
-						resourceType: payload.resourceType,
-						version: payload.version,
-						alsoKnownAs: payload.alsoKnownAs as { uri: string; description: string }[] | undefined,
-						data: payload.data as Uint8Array | string,
-					})
+				this.didRecords.signedWrite(customerId, tenantId, did, () =>
+					this.runtime.withTenant(tenantId, (session) =>
+						session.createResource(did, {
+							id,
+							name: payload.name,
+							resourceType: payload.resourceType,
+							version: payload.version,
+							alsoKnownAs: payload.alsoKnownAs as { uri: string; description: string }[] | undefined,
+							data: payload.data as Uint8Array | string,
+						})
+					)
 				),
 			{ customerId, network }
 		);
@@ -641,7 +709,7 @@ export class CredoEngine implements IdentityEngine {
 		if (!did.startsWith('did:cheqd:'))
 			throw new CredoNotSupportedError('importing DIDs of methods other than cheqd');
 		const network = didNetwork(did);
-		if (provider && provider !== `did:cheqd:${network}`) {
+		if (provider && provider !== UPDATED_DID_PROVIDER && provider !== `did:cheqd:${network}`) {
 			throw new Error(`Provider '${provider}' does not match ${did}`);
 		}
 
@@ -651,11 +719,10 @@ export class CredoEngine implements IdentityEngine {
 		if (resolved.didDocumentMetadata?.deactivated) throw new Error(`${did} is deactivated and cannot be imported`);
 
 		// Every supplied key must be the key of one of the document's verification methods
-		const methods = ((didDocument.verificationMethod as Record<string, unknown>[] | undefined) ?? []).map((vm) => ({
-			relativeId: relativeMethodId(did, String(vm.id)),
-			publicKeyHex: publicKeyHexFromVerificationMethod(vm),
-		}));
-		const documentKeys = new Set(methods.map((m) => m.publicKeyHex).filter((hex): hex is string => !!hex));
+		const methods = (didDocument.verificationMethod as Record<string, unknown>[] | undefined) ?? [];
+		const documentKeys = new Set(
+			methods.map(publicKeyHexFromVerificationMethod).filter((hex): hex is string => !!hex)
+		);
 		const supplied = new Map<string, GeneratedKey>();
 		(keys ?? []).forEach((input, index) => {
 			const key = importableKey(input.type || 'Ed25519', input.privateKeyHex);
@@ -683,15 +750,11 @@ export class CredoEngine implements IdentityEngine {
 		const tenantId = await this.ensureTenant(customerId);
 		for (const key of supplied.values()) await this.storeImportedKey(customerId, tenantId, key);
 
-		// The authentication methods, then every other method whose key this customer holds (issuing signs with those)
-		const links = await this.linkSigningKeys(customerId, didDocument);
-		for (const method of methods) {
-			if (!method.publicKeyHex || links.some((l) => l.didDocumentRelativeKeyId === method.relativeId)) continue;
-			const key = await this.store.findOwnedKey(customerId, { publicKeyHex: method.publicKeyHex });
-			if (key) links.push({ didDocumentRelativeKeyId: method.relativeId, kmsKeyId: key.kid });
-		}
-
-		await this.runtime.withTenant(tenantId, (session) => session.importDid({ did, didDocument, keys: links }));
+		const links = await this.didRecords.linkAllKeys(customerId, didDocument);
+		const version = versionRead(toLedgerDid(resolved));
+		await this.runtime.withTenant(tenantId, (session) =>
+			session.importDid({ did, didDocument, keys: links, version })
+		);
 
 		const linkedKids = links.map((link) => link.kmsKeyId);
 		return this.store.saveIdentifier(customerId, {
@@ -919,8 +982,8 @@ export class CredoEngine implements IdentityEngine {
 	): Promise<void> {
 		return this.statusLists.setTokenStatus(did, listUri, updates, customer);
 	}
-	signStatusLists(did: string, customer: CustomerEntity): Promise<number> {
-		return this.statusLists.signLists(did, customer);
+	finishDidUpdate(did: string, customer: CustomerEntity): Promise<EngineDidUpdateRemainder> {
+		return this.statusLists.finishDidUpdate(did, customer);
 	}
 	getTokenStatus(listUri: string, index: number): Promise<EngineTokenStatusReading> {
 		return this.statusLists.getTokenStatus(listUri, index);

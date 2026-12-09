@@ -1223,8 +1223,10 @@ describe('POST /agents and key writes remove the keys of a write that failed', (
 			...extra,
 		});
 
-	it('removes both new keys when the DID write fails, and answers with the original error', async () => {
-		world.failNextCreateDid = new Error('the ledger said no');
+	const refused = (message: string) => Object.assign(new Error(message), { nothingWritten: true });
+
+	it('removes both new keys when the DID was certainly not written, and answers with the original error', async () => {
+		world.failNextCreateDid = refused('the ledger said no');
 		const result = await register();
 		expect(result.status).toBe(500);
 		expect(result.body).toEqual({ error: 'Internal error' });
@@ -1246,6 +1248,7 @@ describe('POST /agents and key writes remove the keys of a write that failed', (
 		world.failNextCreateDid = Object.assign(new Error('original failure'), {
 			status: 502,
 			code: 'upstream_failure',
+			nothingWritten: true,
 		});
 		world.failDeleteKey = new Error('key store down');
 		await expect(agents.register(customerA, { name: 'bot', network: 'testnet' })).rejects.toThrow(
@@ -1254,8 +1257,13 @@ describe('POST /agents and key writes remove the keys of a write that failed', (
 		expect(console.error).toHaveBeenCalledWith(expect.stringContaining('key store down'));
 	});
 
-	it('keeps the keys when the outcome is unknown (a timeout)', async () => {
-		world.failNextCreateDid = Object.assign(new Error('not included in a block'), { name: 'TimeoutError' });
+	it.each([
+		['a timeout', Object.assign(new Error('not included in a block'), { name: 'TimeoutError' })],
+		['a record that could not be saved', new Error('database gone')],
+		// Can be the answer to a transaction sent a second time, after the first landed
+		['a fee that could not be paid', new Error('unknownError: insufficient funds')],
+	])('keeps the keys when the outcome is unknown (%s), though the DID is not on the ledger', async (_why, error) => {
+		world.failNextCreateDid = error;
 		await register();
 		expect(world.keys.size).toBe(2);
 		expect(world.deletedKeys).toHaveLength(0);
@@ -1269,10 +1277,10 @@ describe('POST /agents and key writes remove the keys of a write that failed', (
 		expect(world.deletedKeys).toHaveLength(0);
 	});
 
-	it('removes only the new key when a rotation fails, and keeps the old ones', async () => {
+	it('removes only the new key when a rotation was certainly not written, and keeps the old ones', async () => {
 		const { agent } = await newAgent();
 		const before = world.keys.size;
-		world.failNextDidUpdate = new Error('boom');
+		world.failNextDidUpdate = refused('boom');
 		await expect(agents.rotateKey(customerA, agent.agentId, { keyId: 'key-1', confirm: true })).rejects.toThrow(
 			'boom'
 		);
@@ -1280,17 +1288,20 @@ describe('POST /agents and key writes remove the keys of a write that failed', (
 		expect(world.deletedKeys).toHaveLength(1);
 	});
 
-	it('keeps the new key when a rotation times out', async () => {
+	it.each([
+		['times out', Object.assign(new Error('timeout'), { name: 'TimeoutError' })],
+		['fails for an unknown reason, and the node that answers does not show it', new Error('database gone')],
+	])('keeps the new key when a rotation %s', async (_how, error) => {
 		const { agent } = await newAgent();
 		const before = world.keys.size;
-		world.failNextDidUpdate = Object.assign(new Error('timeout'), { name: 'TimeoutError' });
+		world.failNextDidUpdate = error;
 		await expect(agents.rotateKey(customerA, agent.agentId, { keyId: 'key-1', confirm: true })).rejects.toThrow(
-			'timeout'
+			error
 		);
 		expect(world.keys.size).toBe(before + 1);
 	});
 
-	it('removes the new key when adding a key fails', async () => {
+	it('removes the new key when adding a key was certainly not written', async () => {
 		const { agent } = await newAgent();
 		const entry = world.dids.get(agent.did)!;
 		const keep = `${agent.did}#key-1`;
@@ -1301,7 +1312,7 @@ describe('POST /agents and key writes remove the keys of a write that failed', (
 			assertionMethod: [keep],
 		};
 		const before = world.keys.size;
-		world.failNextDidUpdate = new Error('boom');
+		world.failNextDidUpdate = refused('boom');
 		await expect(agents.addKey(customerA, agent.agentId, { type: 'Ed25519' })).rejects.toThrow('boom');
 		expect(world.keys.size).toBe(before);
 	});

@@ -56,3 +56,22 @@ describe('isService. Negative.', () => {
 		expect(res.error).toContain('service.id entries are not unique');
 	});
 });
+
+describe('serviceEndpoint of a DIDComm service', () => {
+	const validate = (serviceEndpoint: unknown) =>
+		serviceValidator.validate([{ ...VALID_SERVICE, type: 'DIDCommMessaging', serviceEndpoint }] as any);
+
+	it.each([['https://example.com'], [['https://example.com']], [['https://example.com', 'wss://example.com']]])(
+		'accepts %j',
+		(serviceEndpoint) => {
+			expect(validate(serviceEndpoint).valid).toBe(true);
+		}
+	);
+
+	it.each([[{ uri: 'https://example.com' }], [[{ uri: 'https://example.com' }]], [['https://example.com', {}]]])(
+		'refuses %j, which the ledger cannot hold',
+		(serviceEndpoint) => {
+			expect(validate(serviceEndpoint).valid).toBe(false);
+		}
+	);
+});

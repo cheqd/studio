@@ -691,6 +691,7 @@ describe('methods another agent will build', () => {
 			'getKey',
 			'createDid',
 			'updateDid',
+			'changeDid',
 			'deactivateDid',
 			'listDids',
 			'getDid',
@@ -730,7 +731,7 @@ describe('methods another agent will build', () => {
 			'reinstateCredentials',
 			'createTokenStatusList',
 			'setTokenStatus',
-			'signStatusLists',
+			'finishDidUpdate',
 			'getTokenStatus',
 		];
 		const proto = Object.getOwnPropertyNames(Object.getPrototypeOf(engine)).filter(
@@ -744,6 +745,8 @@ describe('methods another agent will build', () => {
 					'linkSigningKeys',
 					'assertRecordedKeysOwned',
 					'storeImportedKey',
+					'prepareUpdate',
+					'writeDid',
 				].includes(name)
 		);
 		expect(proto.sort()).toEqual([...built, ...methods].sort());

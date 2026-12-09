@@ -1,4 +1,5 @@
 import type { CustomerEntity } from '../../database/entities/customer.entity.js';
+import { withPayerLock } from '../identity/ledger-lock.js';
 import type { AgentEngineProvider } from './agent-engine.js';
 import { AgentService } from './agent-service.js';
 
@@ -38,9 +39,15 @@ let services: AgentServices | undefined;
 export async function agentServices(): Promise<AgentServices> {
 	if (!services) {
 		const { TypeormAgentStore } = await import('./agent-store.js');
+		const { sharedPayerLockSource } = await import('../identity/payer-lock-pool.js');
 		const store = new TypeormAgentStore();
 		services = {
-			agents: new AgentService({ store, engineFor: routedEngine, issuerEngine: recordedDidEngine }),
+			agents: new AgentService({
+				store,
+				engineFor: routedEngine,
+				issuerEngine: recordedDidEngine,
+				withLock: (key, work, holder) => withPayerLock(sharedPayerLockSource(), key, work, { holder }),
+			}),
 		};
 	}
 	return services;

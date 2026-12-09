@@ -1,5 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it, jest } from '@jest/globals';
 import { DataSource } from 'typeorm';
+import type { CustomerEntity } from '../../../../src/database/entities/customer.entity.js';
+import { loadLockPoolSettings, loadLockShareSettings } from '../../../../src/database/config/pool-config.js';
+import { AgentService } from '../../../../src/services/agent/agent-service.js';
+import { FakeEngine, newWorld } from '../../agent/fakes.js';
 import { withPayerLock } from '../../../../src/services/identity/ledger-lock.js';
 import { createPayerLockSource } from '../../../../src/services/identity/payer-lock-pool.js';
 
@@ -223,6 +227,67 @@ suite('withPayerLock on a real Postgres with small pools', () => {
 			await Promise.all(many);
 			expect(peak).toBe(2);
 		} finally {
+			await shared.destroy();
+		}
+	});
+
+	it('leaves lock connections for everyone else while many testnet status changes are stalled', async () => {
+		const shared = createPayerLockSource(main, loadLockPoolSettings({}), loadLockShareSettings({}));
+		let resume!: () => void;
+		const stalled = new Promise<void>((resolve) => (resume = resolve));
+		try {
+			const { world, store } = newWorld();
+			const customers = Array.from({ length: 8 }, (_, i) => ({ customerId: `status-${i}` }) as CustomerEntity);
+			class LockingEngine extends FakeEngine {
+				async setTokenStatus(...args: Parameters<FakeEngine['setTokenStatus']>) {
+					const { customerId } = args[3];
+					const network = args[0].split(':')[2];
+					const write = () => super.setTokenStatus(...args);
+					return withPayerLock(shared, `cheqd1${customerId}`, write, { holder: { customerId, network } });
+				}
+			}
+			const agents = new AgentService({
+				store,
+				engineFor: async (customer) => new LockingEngine(world, customer.customerId) as never,
+				withLock: (key, work, holder) => withPayerLock(shared, key, work, { holder, lockTimeoutMs: 30_000 }),
+			});
+			const ids: string[] = [];
+			for (const [i, customer] of customers.entries()) {
+				const { agentId } = await agents.register(customer, { name: 'a', network: 'testnet' });
+				const account = `eip155:8453:0x${String(i).repeat(40)}`;
+				await agents.bindPaymentAddress(customer, agentId, { account });
+				ids.push(agentId);
+			}
+			world.beforeTokenStatus = () => stalled;
+			const changes = customers.map((customer, i) => agents.update(customer, ids[i], { status: 'suspended' }));
+			await sleep(1000);
+
+			const quick = { lockTimeoutMs: 1500 };
+			const mainnet = { customerId: 'paying', network: 'mainnet' };
+			const prompt = await Promise.allSettled([
+				withPayerLock(shared, 'stripe-customer:cus_2', async () => 'stripe', quick),
+				withPayerLock(shared, 'credo-tenant:new', async () => 'tenant', quick),
+				withPayerLock(shared, 'cheqd1paying2', async () => 'mainnet', { ...quick, holder: mainnet }),
+				withPayerLock(shared, 'agent-status:paying:mainnet', async () => 'mainnet status', {
+					...quick,
+					holder: { ...mainnet, aroundWrites: true },
+				}),
+				withPayerLock(shared, 'cheqd1othertestnet', async () => 'testnet', {
+					...quick,
+					holder: { customerId: 'other', network: 'testnet' },
+				}),
+			]);
+			expect(prompt.map((outcome) => (outcome.status === 'fulfilled' ? outcome.value : 'stuck'))).toEqual([
+				'stripe',
+				'tenant',
+				'mainnet',
+				'mainnet status',
+				'testnet',
+			]);
+			resume();
+			expect((await Promise.all(changes)).map((agent) => agent.status)).toEqual(Array(8).fill('suspended'));
+		} finally {
+			resume();
 			await shared.destroy();
 		}
 	});

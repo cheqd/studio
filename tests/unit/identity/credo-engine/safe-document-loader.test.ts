@@ -2,6 +2,7 @@ import { createServer, type Server } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it, jest } from '@jest/globals';
 import type { AgentContext } from '@credo-ts/core';
+import { LdStatusContexts } from '../../../../src/helpers/ld-status-contexts.js';
 import { createSafeFetch, safeFetch, type TransportRequest } from '../../../../src/helpers/safe-fetch.js';
 import { createSafeDocumentLoader } from '../../../../src/services/identity/engine/credo/safe-document-loader.js';
 
@@ -87,6 +88,8 @@ describe('Credo JSON-LD document loader', () => {
 		const loader = createSafeDocumentLoader(fetcher as never)(agentContext);
 		const loaded = await loader('https://www.w3.org/2018/credentials/v1');
 		expect(loaded.document).toBeTruthy();
+		// The status-list contexts are the Veramo engine's copies
+		for (const [url, document] of LdStatusContexts) expect((await loader(url)).document).toBe(document);
 		expect(fetcher).not.toHaveBeenCalled();
 	});
 });
