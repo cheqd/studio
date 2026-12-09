@@ -120,6 +120,7 @@ async function verifyJsonLd(
 		ownCopy: 'published',
 		verify: (loader) => verify(context.resolve(W3cCredentialService), withDocumentLoader(context, loader)),
 		isValid: ({ isValid }) => isValid,
+		refuse: (refusal) => ({ isValid: false, validations: {}, error: new Error(refusal) }),
 		answerOf: ({ validations, error }) => (validations as { vcJs?: LibraryAnswer })?.vcJs ?? { error },
 		withoutPublished: (refused) => ({
 			...refused,

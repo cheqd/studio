@@ -99,6 +99,7 @@ export function withGuardedDocumentLoader(
 				return verify(attempt);
 			},
 			isValid: ({ verified }) => verified,
+			refuse: (message) => ({ verified: false, error: { message, errorCode: 'invalid_credential' } }),
 			answerOf: (answer) => answer,
 			withoutPublished: (refused) => {
 				const { error } = refused;

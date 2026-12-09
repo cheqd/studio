@@ -1,5 +1,6 @@
 import { LdDefaultContexts } from '@veramo/credential-ld';
 import savedContext from './context-2026-12-08.json' with { type: 'json' };
+import { fieldReadElsewhere, readElsewhereMessage } from './read-fields.js';
 
 /**
  * Verifying JSON-LD documents that use https://schema.org.
@@ -52,6 +53,8 @@ export interface VerifyWithCopies<Result> {
 	answerOf: (result: Result) => LibraryAnswer | undefined;
 	/** Says in a refusal that the published context could not be read, so that it was not tried. */
 	withoutPublished: (result: Result) => Result;
+	/** A refusal with this message, as the engine answers a credential that is not valid. */
+	refuse: (message: string) => Result;
 	/** Whether every value of the document is part of what is signed when it is read with this loader. */
 	isCovered: (load: DocumentLoader) => Promise<boolean>;
 }
@@ -72,11 +75,36 @@ class ImportsContexts extends Error {}
  * copy gave.
  */
 export async function verifyWithCopies<Result>(options: VerifyWithCopies<Result>): Promise<Result> {
-	const { load, verify, isValid, ownCopy } = options;
+	const { verify, isValid } = options;
+	const load = once(options.load);
+
+	// Before anything is read from it, with the loader verifying uses, each address loaded once. Every copy of schema.org
+	// gives the fields here the same IRIs, so the saved one is used where verifying tries the copies.
+	const imports = hasImport(options.document);
+	let readsElsewhere: string | null = null;
+	let unread = false;
+	try {
+		readsElsewhere = await fieldReadElsewhere(options.document as object, (url) =>
+			ADDRESSES.includes(url) && !imports
+				? Promise.resolve({ contextUrl: null, documentUrl: url, document: savedSchemaOrg })
+				: load(url)
+		);
+	} catch {
+		// A document that cannot be expanded is not verified either; one that is gets no answer from here
+		unread = true;
+	}
+	if (readsElsewhere) return options.refuse(readElsewhereMessage(readsElsewhere));
+	const checked = (result: Result) =>
+		unread && isValid(result) ? options.refuse(readElsewhereMessage('fields it cannot be read for')) : result;
+
 	// The JSON-LD libraries keep processed contexts between calls, by their content. One that takes in schema.org through
 	// `@import` would be kept with whichever copy came first, so such a document is verified as it was before
-	if (hasImport(options.document)) return verify(load);
+	if (imports) return checked(await verify(load));
+	return checked(await attempts(options, load));
+}
 
+async function attempts<Result>(options: VerifyWithCopies<Result>, load: DocumentLoader): Promise<Result> {
+	const { verify, isValid, ownCopy } = options;
 	const loadOnce = once(async (url) => {
 		const loaded = await load(url);
 		if (!isDid(url) && hasImport(loaded?.document)) throw new ImportsContexts();
