@@ -68,7 +68,9 @@ describe('API key listing', () => {
 			createdAt: new Date(NOW.getTime() - DAY),
 			expiresAt,
 			revoked,
+			fingerprint: `fp-${name}`,
 		});
+		jest.spyOn(APIKeyService.instance, 'decryptAPIKey').mockImplementation(async (stored) => stored);
 		jest.spyOn(APIKeyService.instance, 'find').mockResolvedValue([
 			entity('live', new Date(NOW.getTime() + DAY)),
 			entity('past', new Date(NOW.getTime() - 1)),
@@ -89,7 +91,7 @@ describe('API key listing', () => {
 			['revoked', false, true],
 		]);
 		expect(Object.keys(body?.apiKeys[0] ?? {}).sort()).toEqual(
-			['apiKey', 'createdAt', 'expired', 'expiresAt', 'name', 'revoked'].sort()
+			['apiKey', 'apiKeyId', 'createdAt', 'expired', 'expiresAt', 'name', 'revoked'].sort()
 		);
 		expect(body?.apiKeys[1].expiresAt).toBe(new Date(NOW.getTime() - 1).toISOString());
 	});

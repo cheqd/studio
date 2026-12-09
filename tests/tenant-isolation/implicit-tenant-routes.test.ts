@@ -5,6 +5,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 import { startHarness, type Harness, type RequestOptions, type Tenant } from './harness/app.js';
 import { expectNoLeak } from './helpers.js';
+import { createHash } from 'node:crypto';
+
+/** API key routes answer with the key's identifier (its SHA-256 fingerprint), never the key after creation. */
+const apiKeyIdOf = (apiKey: string) => createHash('sha256').update(apiKey).digest('hex');
 
 let h: Harness;
 beforeAll(async () => {
@@ -35,9 +39,14 @@ const selfScoped: SelfScoped[] = [
 	{ route: 'GET /account/analytics', path: '/account/analytics' },
 	{ route: 'GET /account/balances', path: '/account/balances' },
 	{ route: 'GET /admin/organisation/get', path: '/admin/organisation/get', own: (t) => `Tenant ${t.name}` },
-	{ route: 'GET /admin/api-key/list', path: '/admin/api-key/list', mode: 'portal', own: (t) => t.apiKey },
-	{ route: 'GET /admin/api-key/get', path: '/admin/api-key/get', mode: 'portal', own: (t) => t.spareApiKey },
-	{ route: 'GET /admin/api-key/get', path: '/admin/api-key/get', own: (t) => t.apiKey },
+	{ route: 'GET /admin/api-key/list', path: '/admin/api-key/list', mode: 'portal', own: (t) => apiKeyIdOf(t.apiKey) },
+	{
+		route: 'GET /admin/api-key/get',
+		path: '/admin/api-key/get',
+		mode: 'portal',
+		own: (t) => apiKeyIdOf(t.spareApiKey),
+	},
+	{ route: 'GET /admin/api-key/get', path: '/admin/api-key/get', own: (t) => apiKeyIdOf(t.apiKey) },
 	{ route: 'GET /providers/activated', path: '/providers/activated', own: (t) => t.providerTenantId },
 	{ route: 'GET /credentials/offers', path: '/credentials/offers', own: (t) => t.offerId },
 	{ route: 'GET /credentials/received', path: '/credentials/received' },

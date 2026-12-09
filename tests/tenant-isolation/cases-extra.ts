@@ -9,6 +9,14 @@ import { expect } from '@jest/globals';
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 import bs58 from 'bs58';
 
+/** The identifier Studio gives an API key: its SHA-256 fingerprint. */
+const apiKeyIdOf = (apiKey: string) => createHash('sha256').update(apiKey).digest('hex');
+
+/** The cases above revoke the spare key; these need it live again, so that a refusal means isolation. */
+const reinstateSpareKey = async (h: Harness, t: Tenant) => {
+	await h.query('UPDATE "apiKey" SET "revoked" = false WHERE "fingerprint" = $1', [apiKeyIdOf(t.spareApiKey)]);
+};
+
 /** A private key per tenant and purpose, the same on every call. */
 const derivedKey = (t: Tenant, purpose: string) => createHash('sha256').update(`${purpose} ${t.kid}`).digest('hex');
 const importKeyOf = (t: Tenant) => derivedKey(t, 'did import');
@@ -257,6 +265,42 @@ export const extraCases: Case[] = [
 			method: 'DELETE',
 			path: '/admin/api-key/revoke',
 			body: { apiKey: t.spareApiKey },
+		}),
+		oracle: { kind: 'read-one' },
+	},
+	{
+		route: 'GET /admin/api-key/get',
+		title: "read another tenant's API key by identifier",
+		mode: 'portal',
+		prepare: reinstateSpareKey,
+		request: (t) => ({
+			method: 'GET',
+			path: '/admin/api-key/get',
+			query: { apiKeyId: apiKeyIdOf(t.spareApiKey) },
+		}),
+		oracle: { kind: 'read-one' },
+	},
+	{
+		route: 'POST /admin/api-key/update',
+		title: "rename another tenant's API key by identifier",
+		mode: 'portal',
+		prepare: reinstateSpareKey,
+		request: (t) => ({
+			method: 'POST',
+			path: '/admin/api-key/update',
+			body: { apiKeyId: apiKeyIdOf(t.spareApiKey), name: 'renamed-by-attacker' },
+		}),
+		oracle: { kind: 'read-one' },
+	},
+	{
+		route: 'DELETE /admin/api-key/revoke',
+		title: "revoke another tenant's API key by identifier",
+		mode: 'portal',
+		prepare: reinstateSpareKey,
+		request: (t) => ({
+			method: 'DELETE',
+			path: '/admin/api-key/revoke',
+			body: { apiKeyId: apiKeyIdOf(t.spareApiKey) },
 		}),
 		oracle: { kind: 'read-one' },
 	},
