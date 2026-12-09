@@ -1,10 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
-import {
-	DELEGATION_CREDENTIAL_CONTEXT,
-	generateRequestProof,
-	wrapDelegationAsVC,
-} from '@kya-os/mcp';
+import { DELEGATION_CREDENTIAL_CONTEXT, generateRequestProof, wrapDelegationAsVC } from '@kya-os/mcp';
 import { NodeCryptoProvider } from '@kya-os/mcp/providers';
 import { AgentService } from '../../../src/services/agent/agent-service.js';
 import { didSigner, resolveDidKeys } from '../../../src/services/agent/agent-engine.js';
