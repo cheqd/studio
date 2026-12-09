@@ -1,5 +1,5 @@
 import { ECDH, createPublicKey, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
-import { keyInUse, noOwnKey, ownKeyExists } from '../../../src/services/agent/agent-errors.js';
+import { agentKeyReplaced, keyInUse, noOwnKey, ownKeyExists } from '../../../src/services/agent/agent-errors.js';
 import type {
 	AgentOwnKeyStore,
 	KeyChallengeRecord,
@@ -409,6 +409,9 @@ export async function seedOrganisationDid(world: World, customer: CustomerEntity
 
 /** The in-memory twin of `TypeormAgentOwnKeyStore`. */
 export class FakeOwnKeyStore implements AgentOwnKeyStore {
+	/** The agent's grants, for the list of what names a replaced key. Set by `FakeStore`. */
+	grants: () => AuthorityGrantWithStatus[] = () => [];
+
 	challenges = new Map<string, KeyChallengeRecord & { customerId: string; agentId: string; usedAt?: Date }>();
 	keys: (OwnKeyRecord & { customerId: string })[] = [];
 
@@ -444,15 +447,37 @@ export class FakeOwnKeyStore implements AgentOwnKeyStore {
 		if (purpose === 'register' && current) throw ownKeyExists(key.type);
 		if (purpose === 'replace' && !current) throw noOwnKey(key.type);
 		if (this.keys.some((k) => k.thumbprint === key.thumbprint)) throw keyInUse();
-		if (current) current.replacedAt = key.provedAt;
 		const record = { ...key, id: uuidv4() };
+		if (!current) {
+			this.keys.push(record);
+			return { key: record };
+		}
+		current.replacedAt = key.provedAt;
 		this.keys.push(record);
-		return record;
+		const old = current.didKey as string;
+		const liveGrants = this.grants()
+			.filter(
+				(grant) =>
+					grant.agentId === key.agentId &&
+					!grant.revokedAt &&
+					(!grant.expiresAt || grant.expiresAt > key.provedAt) &&
+					((grant.claims as Record<string, unknown> | null)?.subjectDid === old ||
+						(grant.claims as Record<string, unknown> | null)?.holderKey === old)
+			)
+			.map((grant) => ({ grantId: grant.id, grantType: grant.grantType as 'delegation' | 'mandate' }));
+		return { key: record, replaced: { didKey: old, liveGrants } };
 	}
 }
 
 export class FakeStore implements AgentStore {
 	readonly ownKeys = new FakeOwnKeyStore();
+	/** As the TypeORM store: the key a credential names must still be the agent's when the row is written. */
+	private async assertHolderKey(customerId: string, agentId: string, holderKey?: { type: string; didKey: string }) {
+		if (!holderKey) return;
+		const current = await this.ownKeys.currentKeys(customerId, agentId);
+		if (!current.some((key) => key.type === holderKey.type && key.didKey === holderKey.didKey))
+			throw agentKeyReplaced();
+	}
 	agents = new Map<string, AgentRecord>();
 	cards: AgentCardRecord[] = [];
 	grants = new Map<string, AuthorityGrantWithStatus>();
@@ -477,7 +502,9 @@ export class FakeStore implements AgentStore {
 	/** Every customerId a tenant-scoped method was called with, to prove nothing runs unscoped. */
 	calls: Array<{ method: string; customerId: string | undefined }> = [];
 
-	constructor(private readonly world: World) {}
+	constructor(private readonly world: World) {
+		this.ownKeys.grants = () => [...this.grants.values()];
+	}
 
 	private note(method: string, customerId: string | undefined) {
 		this.calls.push({ method, customerId });
@@ -650,6 +677,7 @@ export class FakeStore implements AgentStore {
 	async createGrant(input: NewGrant): Promise<AuthorityGrantRecord> {
 		this.note('createGrant', input.customerId);
 		if (!this.ownAgent(input.customerId, input.agentId)) throw notFound();
+		await this.assertHolderKey(input.customerId, input.agentId, input.holderKey);
 		// Same rule as the TypeORM store, which enforces it under a row lock: one live acts-for grant per agent.
 		if (
 			input.grantType === 'acts-for' &&
@@ -693,6 +721,7 @@ export class FakeStore implements AgentStore {
 	}
 	async replaceGrantCredential(customerId: string, agentId: string, grantId: string, replacement: GrantReplacement) {
 		this.note('replaceGrantCredential', customerId);
+		await this.assertHolderKey(customerId, agentId, replacement.holderKey);
 		const grant = this.grantAt(customerId, agentId, grantId, replacement.replaces);
 		if (!grant) return null;
 		grant.issuedCredentialId = uuidv4();

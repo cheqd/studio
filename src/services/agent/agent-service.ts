@@ -76,7 +76,7 @@ import {
 	verifyKeyProof,
 } from './agent-own-keys.js';
 import type { KeyProofClaims, OwnKeyPurpose, OwnKeyType } from './agent-own-keys.js';
-import type { OwnKeyRecord } from './agent-own-key-store.js';
+import type { OwnKeyRecord, ReplacedOwnKey } from './agent-own-key-store.js';
 import { buildSettlementView, summariseMandate } from './settlement.js';
 import type { SettlementView } from './settlement.js';
 import { issueSdJwtVc } from './sd-jwt.js';
@@ -888,11 +888,10 @@ export class AgentService {
 		// Already validated by claimsFor. Kept so the settlement view needs no copy of the signed mandate.
 		const mandate = input.grantType === 'mandate' ? validateOpenMandateRequest(input.mandate) : undefined;
 		const policySummary = mandate?.ok ? (summariseMandate(mandate.mandate) ?? undefined) : undefined;
-		const claimsToKeep = this.claimsToKeep(
-			input.grantType,
-			specific,
-			mandate?.ok ? mandate.mandate.type : undefined
-		);
+		const kept = this.claimsToKeep(input.grantType, specific, mandate?.ok ? mandate.mandate.type : undefined);
+		// Which of the agent's own keys the mandate names, so that replacing the key lists it
+		const claimsToKeep = ownP256 ? { ...kept, holderKey: ownP256.didKey } : kept;
+		const holderKey = ownP256?.didKey ? { type: 'P-256', didKey: ownP256.didKey } : undefined;
 		const issuer = await resolveDidKeys(engine, issuerDid);
 		if (issuer.deactivated) throw conflict('The issuer DID is deactivated');
 		const issuerKey = assertionKeys(issuer)[0];
@@ -924,6 +923,7 @@ export class AgentService {
 			expiresAt,
 			policySummary,
 			claims: claimsToKeep,
+			holderKey,
 			credential: { format: 'sd-jwt-vc', value: compact },
 		});
 		await this.record(customer, agentId, 'authority-granted', ctx, {
@@ -1040,6 +1040,13 @@ export class AgentService {
 							expiresAt
 						);
 
+			// The key may have been replaced while the replacement was signed: then the old credential is left as it is. The
+			// store checks again when it writes, under the lock a key change takes
+			if (
+				delegationSubject &&
+				(await this.ownKey(customer, agentId, 'Ed25519'))?.didKey !== delegationSubject.didKey
+			)
+				throw agentKeyReplaced();
 			await this.revokeEntries(
 				engine,
 				customer,
@@ -1051,7 +1058,9 @@ export class AgentService {
 				issuerDid: grant.issuerDid,
 				subjectDid: delegationSubject?.didKey ?? agent.did,
 				expiresAt,
-				...(grant.grantType === 'mandate' ? { claims: stored } : {}),
+				...(grant.grantType === 'mandate'
+					? { claims: { ...stored, holderKey: replacement.holderKey?.didKey ?? undefined } }
+					: {}),
 				...replacement,
 			});
 			if (!replaced) {
@@ -1309,7 +1318,7 @@ export class AgentService {
 		agentId: string,
 		input: { proof?: unknown },
 		ctx: CallContext = {}
-	): Promise<OwnKeyView> {
+	): Promise<OwnKeyView & { replaced?: ReplacedOwnKey }> {
 		const customer = requireCustomer(customerIn);
 		await this.owned(customer, agentId);
 		const proved = verifyKeyProof(input.proof);
@@ -1324,7 +1333,7 @@ export class AgentService {
 		if (!challenge) throw keyProofRefused('its challenge is unknown, used or expired. Ask for a new one');
 		if (challenge.keyType !== proved.type || challenge.purpose !== claims.purpose)
 			throw keyProofRefused('it does not match its challenge');
-		const key = await this.store.ownKeys.addKey(
+		const { key, replaced } = await this.store.ownKeys.addKey(
 			{
 				customerId: customer.customerId,
 				agentId,
@@ -1339,7 +1348,7 @@ export class AgentService {
 		const detail = { keyId: key.didKey ?? key.id, keyType: key.type, heldBy: 'agent' };
 		await this.record(customer, agentId, 'key-added', ctx, detail);
 		await this.audit(customer, ctx, 'agent.own-key.registered', { agentId, ...detail, purpose: claims.purpose });
-		return ownKeyView(key);
+		return { ...ownKeyView(key), ...(replaced ? { replaced } : {}) };
 	}
 
 	/** The keys the agent holds itself and has proved, at most one of each type. */
@@ -1805,7 +1814,7 @@ export class AgentService {
 		agent: AgentRecord,
 		grantType: string,
 		stored: Record<string, unknown>
-	): Promise<{ vct: string; specific: Record<string, unknown> }> {
+	): Promise<{ vct: string; specific: Record<string, unknown>; holderKey?: { type: string; didKey: string } }> {
 		switch (grantType) {
 			case 'acts-for':
 				return { vct: VCT.actsFor, specific: {} };
@@ -1828,6 +1837,7 @@ export class AgentService {
 						cnf: { jwk: key.jwk },
 						mandate_id: stored.mandateId,
 					},
+					...(own?.didKey ? { holderKey: { type: 'P-256', didKey: own.didKey } } : {}),
 				};
 			}
 			default:
@@ -2059,7 +2069,7 @@ export class AgentService {
 		expiresAt: Date
 	) {
 		requireCapabilities(engine, 'signWithDidKey', 'createTokenStatusList', 'setTokenStatus');
-		const { vct, specific } = await this.claimsForReissue(engine, agent, grantType, stored);
+		const { vct, specific, holderKey } = await this.claimsForReissue(engine, agent, grantType, stored);
 		const issuer = await resolveDidKeys(engine, issuerDid);
 		if (issuer.deactivated) throw conflict('The issuer DID is deactivated');
 		const issuerKey = assertionKeys(issuer)[0];
@@ -2083,6 +2093,7 @@ export class AgentService {
 			statusIndex: index,
 			statusUri: list.uri,
 			credential: { format: 'sd-jwt-vc' as const, value },
+			holderKey,
 		};
 	}
 
@@ -2142,6 +2153,7 @@ export class AgentService {
 			statusUri: list.uri,
 			statusFormat,
 			credential: { format: 'jwt' as const, value },
+			holderKey: { type: 'Ed25519', didKey: subject.didKey },
 		};
 	}
 

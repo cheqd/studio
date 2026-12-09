@@ -6772,17 +6772,53 @@
         },
         "responses": {
           "201": {
-            "description": "The key is registered.",
+            "description": "The key is registered. After a `replace`, `replaced` names the key the agent no longer uses and the grants in force that name it (KYA-OS delegations by their subject, mandates by `cnf`), ids only. Nothing is revoked for you.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AgentOwnKey"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/AgentOwnKey"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "replaced": {
+                          "type": "object",
+                          "properties": {
+                            "didKey": {
+                              "type": "string"
+                            },
+                            "liveGrants": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "grantId": {
+                                    "type": "string",
+                                    "format": "uuid"
+                                  },
+                                  "grantType": {
+                                    "type": "string",
+                                    "enum": [
+                                      "delegation",
+                                      "mandate"
+                                    ]
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
           },
           "400": {
-            "description": "`key_proof_invalid`: the proof is malformed, not signed by its key, made for another service, account or agent, or its challenge is unknown, used or expired. Also a private key, or a key that is not Ed25519 or P-256."
+            "description": "`key_proof_invalid`: the proof is malformed (each part strict unpadded base64url), a weak or non-canonical Ed25519 point, not signed by its key, made for another service, account or agent, or its challenge is unknown, used or expired. Also a private key, or a key that is not Ed25519 or P-256."
           },
           "401": {
             "$ref": "#/components/schemas/UnauthorizedError"

@@ -1,5 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises';
-import { generateKeyPairSync } from 'node:crypto';
+import { createPublicKey, generateKeyPairSync, verify as cryptoVerify } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
@@ -7,13 +7,13 @@ import { FileNonceCacheProvider } from '@cheqd/agent-identity';
 import { createMandateConsumptionStore } from '@cheqd/agent-identity-ap2';
 import { AgentService } from '../../../src/services/agent/agent-service.js';
 import { resolveDidKeys } from '../../../src/services/agent/agent-engine.js';
-import { KEY_PROOF_TYPE, signKeyProof } from '../../../src/services/agent/agent-own-keys.js';
+import { isStrongEd25519Point, KEY_PROOF_TYPE, signKeyProof } from '../../../src/services/agent/agent-own-keys.js';
 import type { KeyProofClaims } from '../../../src/services/agent/agent-own-keys.js';
 import { verifyOpenMandate } from '../../../src/services/agent/ap2-mandate.js';
 import type { IdentityEngine } from '../../../src/services/identity/engine/identity-engine.js';
 import { AUDIENCE, presentMandate } from '../../helpers/ap2-presentation.js';
 import { giveAgentOwnKey, makeAgentKey } from '../../helpers/agent-own-key.js';
-import { customerA, customerB, newWorld, seedOrganisationDid } from './fakes.js';
+import { FakeEngine, customerA, customerB, newWorld, seedOrganisationDid } from './fakes.js';
 import type { FakeStore, World } from './fakes.js';
 
 const STUDIO = 'https://studio-api.example';
@@ -240,5 +240,211 @@ describe('an AP2 mandate bound to the agent’s own P-256 key', () => {
 		);
 		const inDid = (await resolveDidKeys(engine, agent.did)).keys.find((key) => key.alg === 'ES256');
 		expect(payload.cnf.jwk).toEqual(inDid?.jwk);
+	});
+});
+
+describe('one key, one spelling, and no weak keys', () => {
+	const hex = (value: string) => Buffer.from(value, 'hex').toString('base64url');
+	const register = async (agentId: string, jwk: Record<string, unknown>, key = makeAgentKey('Ed25519')) =>
+		codeOf(
+			service.registerOwnKey(customerA, agentId, {
+				proof: await proofWith(key, await challenge(agentId, jwk.kty === 'EC' ? 'P-256' : 'Ed25519'), { jwk }),
+			})
+		);
+
+	it('refuses another spelling of a key another agent registered: padding, stray bits, or a short coordinate', async () => {
+		const [first, second] = [await newAgent(), await newAgent()];
+		const key = makeAgentKey('Ed25519');
+		expect(await register(first.agentId, key.jwk, key)).toBe('ok');
+		const x = String(key.jwk.x);
+		// The same 32 bytes: with padding, and with the unused low bits of the last character set
+		const strayBits =
+			x.slice(0, -1) +
+			'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'[
+				('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'.indexOf(x.at(-1) as string) &
+					0x3c) |
+					1
+			];
+		expect(Buffer.from(strayBits, 'base64url').equals(Buffer.from(x, 'base64url'))).toBe(true);
+		for (const spelling of [`${x}=`, strayBits])
+			expect(await register(second.agentId, { ...key.jwk, x: spelling }, key)).toBe('400 invalid_request');
+		expect(await register(second.agentId, key.jwk, key)).toBe('409 key_in_use');
+
+		const p256 = makeAgentKey('P-256');
+		// A coordinate of 31 bytes, as an encoder that drops a leading zero byte writes it: a P-256 JWK has 32
+		const short = {
+			...p256.jwk,
+			x: Buffer.from(String(p256.jwk.x), 'base64url').subarray(1).toString('base64url'),
+		};
+		expect(await register(first.agentId, short, p256)).toBe('400 invalid_request');
+		expect(await register(first.agentId, { ...p256.jwk, y: `${p256.jwk.y}=` }, p256)).toBe('400 invalid_request');
+		expect(await register(first.agentId, p256.jwk, p256)).toBe('ok');
+	});
+
+	it('refuses the identity point, whose forged signature verifies for any message, and the other small-order points', async () => {
+		const agent = await newAgent();
+		const claims = await challenge(agent.agentId);
+		const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+		const identity = hex(`01${'00'.repeat(31)}`);
+		const header = encode({ alg: 'EdDSA', typ: KEY_PROOF_TYPE, jwk: { kty: 'OKP', crv: 'Ed25519', x: identity } });
+		// R is the identity point and S is zero: the equation holds for any message under the identity key
+		const forged = `${header}.${encode(claims)}.${hex(`01${'00'.repeat(63)}`)}`;
+		// Node does accept it, which is why Studio checks the point itself
+		const weak = createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: identity }, format: 'jwk' });
+		const signed = new TextEncoder().encode(forged.split('.').slice(0, 2).join('.'));
+		expect(cryptoVerify(null, signed, weak, new Uint8Array(Buffer.from(`01${'00'.repeat(63)}`, 'hex')))).toBe(true);
+		expect(await codeOf(service.registerOwnKey(customerA, agent.agentId, { proof: forged }))).toBe(
+			'400 key_proof_invalid'
+		);
+		const smallOrder = [
+			`01${'00'.repeat(31)}`,
+			`ec${'ff'.repeat(30)}7f`,
+			'00'.repeat(32),
+			`${'00'.repeat(31)}80`,
+			'26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05',
+			'26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85',
+			'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a',
+			'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa',
+			// Non-canonical: y = p and y = p + 1, and x = 0 with the sign bit set
+			`ed${'ff'.repeat(30)}7f`,
+			`ee${'ff'.repeat(30)}7f`,
+			`01${'00'.repeat(30)}80`,
+		];
+		for (const point of smallOrder)
+			expect(isStrongEd25519Point(new Uint8Array(Buffer.from(point, 'hex')))).toBe(false);
+		for (let i = 0; i < 50; i++) {
+			const x = new Uint8Array(Buffer.from(String(makeAgentKey('Ed25519').jwk.x), 'base64url'));
+			expect(isStrongEd25519Point(x)).toBe(true);
+		}
+		for (const point of smallOrder.slice(0, 4))
+			expect(await register(agent.agentId, { kty: 'OKP', crv: 'Ed25519', x: hex(point) })).toBe(
+				'400 key_proof_invalid'
+			);
+	});
+
+	it('refuses a P-256 point off the curve or at infinity', async () => {
+		const agent = await newAgent();
+		const ec = (x: string, y: string) => ({ kty: 'EC', crv: 'P-256', x: hex(x), y: hex(y) });
+		for (const jwk of [
+			ec('00'.repeat(32), '00'.repeat(32)),
+			ec('01'.repeat(32), '02'.repeat(32)),
+			ec('ff'.repeat(32), '01'.repeat(32)),
+		])
+			expect(await register(agent.agentId, jwk, makeAgentKey('P-256'))).toBe('400 key_proof_invalid');
+	});
+
+	it('answers 400, not 500, for malformed base64url in any part of the proof', async () => {
+		const agent = await newAgent();
+		const key = makeAgentKey('Ed25519');
+		const good = await signKeyProof(key.jwk, await challenge(agent.agentId), key.sign);
+		const [header, payload, signature] = good.split('.') as [string, string, string];
+		for (const proof of [
+			`${header}.${payload}.${signature}A`,
+			`${header}.${payload}.${signature.slice(0, -1)}`,
+			`${header}A.${payload}.${signature}`,
+			`${header}.${payload}A.${signature}`,
+		])
+			expect(await codeOf(service.registerOwnKey(customerA, agent.agentId, { proof }))).toBe(
+				'400 key_proof_invalid'
+			);
+		expect(await register(agent.agentId, { ...key.jwk, x: `${key.jwk.x}A` }, key)).toBe('400 invalid_request');
+		expect(await register(agent.agentId, { ...makeAgentKey('P-256').jwk, y: 'A' })).toBe('400 invalid_request');
+	});
+});
+
+describe('replacing a key', () => {
+	it('lists the grants in force that name the old key, and revokes none', async () => {
+		const agent = await newAgent();
+		await giveAgentOwnKey(service, customerA, agent.agentId, 'Ed25519');
+		await giveAgentOwnKey(service, customerA, agent.agentId, 'P-256');
+		const day = new Date(Date.now() + 86_400_000).toISOString();
+		const delegation = () =>
+			service.grantAuthority(customerA, agent.agentId, {
+				grantType: 'delegation',
+				scopes: ['r'],
+				expiresAt: day,
+			});
+		const live = await delegation();
+		const revoked = await delegation();
+		await service.revokeAuthority(customerA, agent.agentId, revoked.grant.id);
+		const mandate = await service.grantAuthority(customerA, agent.agentId, {
+			grantType: 'mandate',
+			mandate: { type: 'payment', constraints: [{ type: 'payment.amount_range', currency: 'USD', max: 5 }] },
+		});
+		await service.grantAuthority(customerA, agent.agentId, { grantType: 'tool-scope', tools: ['t'] });
+		const [oldEd, oldP256] = await service.listOwnKeys(customerA, agent.agentId);
+
+		const replaceEd = makeAgentKey('Ed25519');
+		const edAnswer = await service.registerOwnKey(customerA, agent.agentId, {
+			proof: await signKeyProof(
+				replaceEd.jwk,
+				await challenge(agent.agentId, 'Ed25519', 'replace'),
+				replaceEd.sign
+			),
+		});
+		expect(edAnswer.replaced).toEqual({
+			didKey: oldEd?.didKey,
+			liveGrants: [{ grantId: live.grant.id, grantType: 'delegation' }],
+		});
+		const replaceP = makeAgentKey('P-256');
+		const pAnswer = await service.registerOwnKey(customerA, agent.agentId, {
+			proof: await signKeyProof(replaceP.jwk, await challenge(agent.agentId, 'P-256', 'replace'), replaceP.sign),
+		});
+		expect(pAnswer.replaced).toEqual({
+			didKey: oldP256?.didKey,
+			liveGrants: [{ grantId: mandate.grant.id, grantType: 'mandate' }],
+		});
+		expect(store.grants.get(live.grant.id)?.revokedAt).toBeFalsy();
+		expect(store.grants.get(mandate.grant.id)?.revokedAt).toBeFalsy();
+		// A first key replaces nothing
+		const fresh = await newAgent();
+		expect((await giveAgentOwnKey(service, customerA, fresh.agentId)) as object).not.toHaveProperty('replaced');
+		// A mandate's expiry change binds it to the new key, and it is listed under that key from then on
+		const changed = await service.changeGrantExpiry(customerA, agent.agentId, mandate.grant.id, { expiresAt: day });
+		const payload = JSON.parse(
+			Buffer.from((changed.credential.value as string).split('~')[0]!.split('.')[1]!, 'base64url').toString()
+		);
+		expect(payload.cnf.jwk).toEqual(replaceP.jwk);
+		expect(store.grants.get(mandate.grant.id)?.claims).toMatchObject({ holderKey: pAnswer.didKey });
+	});
+
+	it('refuses an expiry change, leaving the old delegation in force, when the key is replaced while it is signed', async () => {
+		const agent = await newAgent();
+		await giveAgentOwnKey(service, customerA, agent.agentId, 'Ed25519');
+		const issued = await service.grantAuthority(customerA, agent.agentId, {
+			grantType: 'delegation',
+			scopes: ['r'],
+			expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+		});
+		const listUri = issued.grant.statusListUri as string;
+		const sign = FakeEngine.prototype.signWithDidKey;
+		FakeEngine.prototype.signWithDidKey = async function (...args) {
+			FakeEngine.prototype.signWithDidKey = sign;
+			await giveAgentOwnKey(service, customerA, agent.agentId, 'Ed25519', 'replace');
+			return sign.apply(this, args);
+		};
+		const change = service.changeGrantExpiry(customerA, agent.agentId, issued.grant.id, {
+			expiresAt: new Date(Date.now() + 2 * 86_400_000).toISOString(),
+		});
+		expect(await codeOf(change)).toBe('409 agent_key_replaced');
+		expect(world.bitstringLists.get(listUri)?.bits[0]).toBe(0);
+		expect(store.grants.get(issued.grant.id)?.statusIndex).toBe(issued.grant.statusIndex);
+	});
+
+	it('is checked again by the store, under the agent’s lock, when the grant is written', async () => {
+		const agent = await newAgent();
+		const own = await giveAgentOwnKey(service, customerA, agent.agentId, 'Ed25519');
+		await giveAgentOwnKey(service, customerA, agent.agentId, 'Ed25519', 'replace');
+		const write = store.createGrant({
+			agentId: agent.agentId,
+			customerId: customerA.customerId,
+			grantType: 'delegation',
+			issuerDid: 'did:cheqd:testnet:x',
+			subjectDid: own.didKey,
+			format: 'jwt',
+			vct: 'DelegationCredential',
+			holderKey: { type: 'Ed25519', didKey: own.didKey },
+		});
+		expect(await codeOf(write)).toBe('409 agent_key_replaced');
 	});
 });

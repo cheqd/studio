@@ -27,6 +27,12 @@ export interface NewOwnKey {
 	provedAt: Date;
 }
 
+/** A key the agent no longer uses, and the grants still in force that name it. */
+export interface ReplacedOwnKey {
+	didKey: string;
+	liveGrants: { grantId: string; grantType: 'delegation' | 'mandate' }[];
+}
+
 export interface KeyChallengeRecord {
 	id: string;
 	keyType: OwnKeyType;
@@ -47,9 +53,10 @@ export interface AgentOwnKeyStore {
 	currentKeys(customerId: string, agentId: string): Promise<OwnKeyRecord[]>;
 	/**
 	 * Registers a key, retiring the agent's key of the same type when `purpose` is `replace`. Refuses (409) a `register`
-	 * when the agent has such a key, a `replace` when it has none, and a key registered before, by any agent.
+	 * when the agent has such a key, a `replace` when it has none, and a key registered before, by any agent. With a
+	 * replacement comes the live grants that name the retired key, read under the same lock that issuing one takes.
 	 */
-	addKey(key: NewOwnKey, purpose: OwnKeyPurpose): Promise<OwnKeyRecord>;
+	addKey(key: NewOwnKey, purpose: OwnKeyPurpose): Promise<{ key: OwnKeyRecord; replaced?: ReplacedOwnKey }>;
 }
 
 const UNIQUE_VIOLATION = '23505';
@@ -119,7 +126,7 @@ export class TypeormAgentOwnKeyStore implements AgentOwnKeyStore {
 		return rows.map((row) => toRecord(row, agentId));
 	}
 
-	async addKey(key: NewOwnKey, purpose: OwnKeyPurpose): Promise<OwnKeyRecord> {
+	async addKey(key: NewOwnKey, purpose: OwnKeyPurpose): Promise<{ key: OwnKeyRecord; replaced?: ReplacedOwnKey }> {
 		try {
 			return await this.db.transaction(async (manager: EntityManager) => {
 				// Serialises key changes for the agent with each other
@@ -138,7 +145,20 @@ export class TypeormAgentOwnKeyStore implements AgentOwnKeyStore {
 				});
 				if (purpose === 'register' && current) throw ownKeyExists(key.type);
 				if (purpose === 'replace' && !current) throw noOwnKey(key.type);
-				if (current) await repository.update({ id: current.id }, { replacedAt: key.provedAt });
+				let replaced: ReplacedOwnKey | undefined;
+				if (current) {
+					await repository.update({ id: current.id }, { replacedAt: key.provedAt });
+					const old = current.didKey as string;
+					const rows: { grantId: string; grantType: 'delegation' | 'mandate' }[] = await manager.query(
+						`SELECT "id" AS "grantId", "grantType" FROM "authorityGrant"
+						 WHERE "agentId" = $1 AND "customerId" = $2 AND "revokedAt" IS NULL
+						 AND ("expiresAt" IS NULL OR "expiresAt" > $3)
+						 AND ("claims"->>'subjectDid' = $4 OR "claims"->>'holderKey' = $4)
+						 ORDER BY "createdAt"`,
+						[key.agentId, key.customerId, key.provedAt, old]
+					);
+					replaced = { didKey: old, liveGrants: rows };
+				}
 				const saved = await repository.save(
 					repository.create({
 						customer: { customerId: key.customerId },
@@ -150,7 +170,7 @@ export class TypeormAgentOwnKeyStore implements AgentOwnKeyStore {
 						provedAt: key.provedAt,
 					})
 				);
-				return toRecord(saved, key.agentId);
+				return { key: toRecord(saved, key.agentId), ...(replaced ? { replaced } : {}) };
 			});
 		} catch (error) {
 			if ((error as { code?: string; driverError?: { code?: string } })?.driverError?.code === UNIQUE_VIOLATION)

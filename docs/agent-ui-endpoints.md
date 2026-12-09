@@ -210,7 +210,14 @@ or `replace` when it has none (409). Registering is recorded as `key-added` with
 log. The scopes are those of the agent's other keys: `read:agent` to list, `update:agent` to register, so an API key can
 replace an agent's key.
 
-Replacing a key moves nothing that names the old one. Revoke the delegations that name it and grant again. A mandate is
+Replacing a key moves nothing that names the old one. The answer to a `replace` lists what still names it:
+`replaced: { didKey, liveGrants: [{ grantId, grantType: 'delegation' | 'mandate' }] }`, the grants not revoked or expired
+whose delegation subject or mandate `cnf` is the old key. Nothing is revoked for you: revoke those delegations and grant
+again. A grant or expiry change that would name a key replaced meanwhile is refused (409 `agent_key_replaced`).
+
+Keys are read strictly: `x` and `y` are unpadded base64url of exactly 32 bytes, so one key has one spelling and is
+registered once. Weak Ed25519 keys (the small-order points, the identity among them) and non-canonical encodings are
+refused, as are P-256 points off the curve. A mandate is
 bound to the agent's P-256 key when it is issued, and to the current one when its expiry changes; until the agent has a
 P-256 key of its own, mandates are bound to the P-256 key in its DID, as before.
 

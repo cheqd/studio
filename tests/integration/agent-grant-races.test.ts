@@ -289,6 +289,48 @@ describe('overlapping changes to one grant (Postgres)', { skip }, () => {
 		assert.equal(rows.filter((row) => row.replacedAt === null).length, 2);
 	});
 
+	it('lists what names a replaced key, and refuses a grant that names it, on Postgres', async () => {
+		const [one] = setup.services;
+		const { agentId } = await setup.newAgent();
+		const [own] = await one.listOwnKeys(customer, agentId);
+		const day = inDays(1);
+		const live = await one.grantAuthority(customer, agentId, { grantType: 'delegation', scopes: ['r'], ...day });
+		const gone = await one.grantAuthority(customer, agentId, { grantType: 'delegation', scopes: ['r'], ...day });
+		await one.revokeAuthority(customer, agentId, gone.grant.id);
+		const next = makeAgentKey('Ed25519');
+		const { claims } = await one.ownKeyChallenge(customer, agentId, { type: 'Ed25519', purpose: 'replace' });
+		const answer = await one.registerOwnKey(customer, agentId, {
+			proof: await signKeyProof(next.jwk, claims, next.sign),
+		});
+		assert.deepEqual(answer.replaced, {
+			didKey: own?.didKey,
+			liveGrants: [{ grantId: live.grant.id, grantType: 'delegation' }],
+		});
+		const { TypeormAgentStore } = await import('../../src/services/agent/agent-store.js');
+		await assert.rejects(
+			new TypeormAgentStore().createGrant({
+				agentId,
+				customerId: customer.customerId,
+				grantType: 'delegation',
+				issuerDid: 'did:cheqd:testnet:x',
+				subjectDid: own?.didKey as string,
+				format: 'jwt',
+				vct: 'DelegationCredential',
+				holderKey: { type: 'Ed25519', didKey: own?.didKey as string },
+			}),
+			{ code: 'agent_key_replaced' }
+		);
+		// One did:key once, at the database too
+		await assert.rejects(
+			db.query(
+				`INSERT INTO "agentOwnKey" ("customerId", "agentId", "keyType", "publicKeyJwk", "thumbprint", "didKey", "provedAt")
+				 VALUES ($1, $2, 'Ed25519', '{}', 'other', $3, now())`,
+				[customer.customerId, agentId, answer.didKey]
+			),
+			/UQ_agentOwnKey_didKey|unique/
+		);
+	});
+
 	it('takes the own-key tables away and puts them back', async () => {
 		const { StudioMigrations1791702800000 } =
 			await import('../../src/database/migrations/1791702800000-studio-migrations.js');
