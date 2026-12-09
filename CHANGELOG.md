@@ -1,5 +1,36 @@
 # Changelog
 
+## [3.21.3](https://github.com/cheqd/studio/compare/3.21.2...3.21.3) (2026-12-09)
+
+### Bug Fixes
+
+* **agents:** answer a repeated key change truthfully, and wait once ([80f69d6](https://github.com/cheqd/studio/commit/80f69d67cf5459e94eac06d30692313926fae564))
+* **agents:** change an agent's status one request at a time ([5bbc5ca](https://github.com/cheqd/studio/commit/5bbc5cab98bbbab2d67fa571bae722b944f1dde2))
+* **agents:** delete a new key only when it is certainly unused ([0d86fc5](https://github.com/cheqd/studio/commit/0d86fc59a6097b89aadb9c7601bb05efd7b69cb1))
+* **agents:** report only a key the customer holds as the new key ([685ce48](https://github.com/cheqd/studio/commit/685ce48ee5ab26a88159853d84ed6ce641b99cf7))
+* **agents:** take back a reactivation that was not heard of again ([2f81473](https://github.com/cheqd/studio/commit/2f814739fa5e4d1e52700f8e2deb49eddd448ce0))
+* **auth:** give a person without an account the code account_not_ready ([177caa2](https://github.com/cheqd/studio/commit/177caa2ed19ea295e2b7456cc068dd7c72e2dd44))
+* **billing:** acknowledge events about a subscription left unapplied ([b15f961](https://github.com/cheqd/studio/commit/b15f96177ff0f597cce062fe9c9ac58cc507e2b9))
+* **billing:** acknowledge the cancellation of a deleted account's plan ([e99e9f4](https://github.com/cheqd/studio/commit/e99e9f49c93d9788eaac01f7dabc1b2c18ceecfa))
+* **billing:** create a subscription as Stripe has it now ([075ed5f](https://github.com/cheqd/studio/commit/075ed5f3b378ec16ccb74f9396bb0662198ba63c))
+* **billing:** refuse a subscription of another Stripe customer ([2280891](https://github.com/cheqd/studio/commit/2280891d52494866336a0bb38c6e01f566952827))
+* changes for 3.21.3 ([#967](https://github.com/cheqd/studio/issues/967)) ([5b34581](https://github.com/cheqd/studio/commit/5b34581ecc17bd4731ee56ff04d72e90e64dc271))
+* check the status of every credential in a presentation ([75e5a7c](https://github.com/cheqd/studio/commit/75e5a7c90ef7b0c85c8f98f6b1775249c83045b7))
+* **credentials:** verify JSON-LD with each version of schema.org ([e62183e](https://github.com/cheqd/studio/commit/e62183e3757fda82e2d25f01adf6655599e019f5))
+* **credo:** answer with Veramo's provider, type order and signer ([f93ffe7](https://github.com/cheqd/studio/commit/f93ffe77992c01cb55d07743767a63c6ebfd915e))
+* **credo:** find the key of a JWT credential that names none ([df4357c](https://github.com/cheqd/studio/commit/df4357ccf2935dad6fec57f7de8506a42b4a1fd5))
+* **credo:** follow a DID update that landed without being recorded ([e2ca350](https://github.com/cheqd/studio/commit/e2ca3505384132e626dc954323b3168822a30ac6))
+* **credo:** limit the work of finding the keys of JWT credentials ([9f2e3d7](https://github.com/cheqd/studio/commit/9f2e3d70589755d5d62ebe6be67836adc15e3c86))
+* **credo:** publish DIDComm services as they were sent ([2af6ce1](https://github.com/cheqd/studio/commit/2af6ce1d08946947a910a67ab14db8472b604655))
+* **credo:** read status-list contexts from the bundled copies ([d51f8eb](https://github.com/cheqd/studio/commit/d51f8eb151f0f8e119b67ecd22c4baf6744a2807))
+* **credo:** sign a new Bitstring list under the payer lock ([afaa2a7](https://github.com/cheqd/studio/commit/afaa2a7270191329d929da931af297f68bde7a43))
+* **credo:** verify a presentation made without a challenge ([bc9ff3f](https://github.com/cheqd/studio/commit/bc9ff3fbf50c392d9098302a9670802c2e51f547))
+* **credo:** verify JWTs from DIDs that have no assertionMethod ([1376b98](https://github.com/cheqd/studio/commit/1376b989d736e8ca9ac633aa16ae9df8a011a237))
+* **did:** build each DID update on the current document ([e0eb71a](https://github.com/cheqd/studio/commit/e0eb71a48bdeab595f21ef6f26dfa1ce3b018aca))
+* **locks:** keep agent status changes to a small share of the pool ([a4961e7](https://github.com/cheqd/studio/commit/a4961e7bfda32695c0d61d3f6de8766a130303c7))
+* read issuer, holder, dates and status of JSON-LD by their keys ([6aeb5b1](https://github.com/cheqd/studio/commit/6aeb5b16a42685c785ba36eddaa60bf342bb22e8))
+* send resolver content byte for byte, text included ([6503222](https://github.com/cheqd/studio/commit/6503222ca39acb9b462072e5649e6a4c2855f7f2))
+
 ## [3.21.2](https://github.com/cheqd/studio/compare/3.21.1...3.21.2) (2026-12-09)
 
 ### Bug Fixes
