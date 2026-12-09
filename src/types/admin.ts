@@ -112,7 +112,10 @@ export type PortalCustomerGetUnsuccessfulResponseBody = UnsuccessfulResponseBody
 
 // API key
 export type APIKeyResponseBody = {
+	/** The full key in the create response only. Everywhere else it is masked, as from APIKeyService.maskAPIKey. */
 	apiKey: string;
+	/** A stable identifier that is not a secret (the key's SHA-256 fingerprint). Update, revoke and get accept it. */
+	apiKeyId: string;
 	name: string;
 	createdAt: string;
 	expiresAt: string;
@@ -130,7 +133,9 @@ export type APIKeyCreateUnsuccessfulResponseBody = UnsuccessfulResponseBody;
 
 // Update
 export type APIKeyUpdateRequestBody = {
-	apiKey: string;
+	/** Either the key itself or its identifier; `apiKeyId` wins when both are given. */
+	apiKey?: string;
+	apiKeyId?: string;
 	name?: string;
 	expiresAt?: Date;
 	revoked?: boolean;
@@ -141,10 +146,13 @@ export type APIKeyUpdateUnsuccessfulResponseBody = UnsuccessfulResponseBody;
 
 // Revoke
 export type APIKeyRevokeRequestBody = {
-	apiKey: string;
+	/** Either the key itself or its identifier; `apiKeyId` wins when both are given. */
+	apiKey?: string;
+	apiKeyId?: string;
 };
 export type APIKeyRevokeResponseBody = {
 	apiKey: string;
+	apiKeyId: string;
 	revoked: boolean;
 };
 export type APIKeyRevokeUnsuccessfulResponseBody = UnsuccessfulResponseBody;

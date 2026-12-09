@@ -17,6 +17,10 @@ export const isApiKeyCaller = (response: Response): boolean => response.locals?.
 export const isPresentedKey = (response: Response, apiKey: string): boolean =>
 	isApiKeyCaller(response) && response.locals.apiKeyFingerprint === sha256(apiKey);
 
+/** True when `apiKeyId` identifies the key this request was authenticated with. */
+export const isPresentedKeyId = (response: Response, apiKeyId: string): boolean =>
+	isApiKeyCaller(response) && !!apiKeyId && response.locals.apiKeyFingerprint === apiKeyId;
+
 export function refuseApiKeyCaller(response: Response): Response {
 	return response.status(StatusCodes.FORBIDDEN).json({
 		error: 'An API key can only read or revoke itself. Sign in to the cheqd Studio portal to manage API keys.',
