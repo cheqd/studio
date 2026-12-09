@@ -17,6 +17,7 @@ import type {
 	JsonObject,
 	JsonValue,
 } from '../types.js';
+import { credentialContentError, presentationContentError } from '../../../../helpers/signed-content.js';
 import type { CredoVerification, LegacyStatusOutcome } from './credential-ports.js';
 import { CredoNotSupportedError, CredoOwnershipError, NotImplementedByEngineError } from './errors.js';
 import {
@@ -228,9 +229,8 @@ export class CredoCredentials {
 					? [presentation.verifiableCredential]
 					: []
 		).map((credential) => compactJwtOf(credential) ?? (credential as JsonValue));
-		// Credo reads a JWT presentation only if it carries a `nonce`, so one with no challenge gets a random one. It
-		// binds nothing, since no verifier knows it; `verifyPresentation` refuses a presentation unless the verifier
-		// supplies the challenge it issued.
+		// Credo's parser reads a JWT presentation only if it carries a `nonce`, so one with no challenge gets a random
+		// one, for verifiers outside Studio that use Credo. It binds nothing, since no verifier knows it.
 		const challenge = options.challenge ?? randomUUID();
 
 		const parts = {
@@ -250,6 +250,7 @@ export class CredoCredentials {
 		const signature = await this.signer.signWith(customerId, key, signingInput(parts));
 		const issued = jwtToPresentation(assembleJwt(parts, signature));
 		if (!issued) throw new Error('Could not encode the presentation');
+		if (options.challenge) issued.nonce = options.challenge;
 		return issued;
 	}
 
@@ -261,6 +262,8 @@ export class CredoCredentials {
 		customer: CustomerEntity
 	): Promise<EngineVerificationResult> {
 		const customerId = requireCustomerId(customer);
+		const mismatch = credentialContentError(credential);
+		if (mismatch) return this.finish({ verified: false, error: mismatch }, [], false);
 		const jwt = compactJwtOf(credential);
 		if (!jwt && !isObject(credential)) throw new Error('The credential is neither a JWT nor a JSON-LD document');
 		const input = jwt ?? (credential as JsonObject);
@@ -294,14 +297,16 @@ export class CredoCredentials {
 		customer: CustomerEntity
 	): Promise<EngineVerificationResult> {
 		const customerId = requireCustomerId(customer);
+		const mismatch = presentationContentError(presentation);
+		if (mismatch) return this.finish({ verified: false, error: mismatch }, [], false);
 		const jwt = compactJwtOf(presentation);
 		if (!jwt && !isObject(presentation)) {
 			throw new Error('The presentation is neither a JWT nor a JSON-LD document');
 		}
 		const input = jwt ?? (presentation as JsonObject);
 		// As on Veramo, the challenge and domain are checked only when the verifier supplies them. Without a challenge
-		// the presentation's own is used (Credo reads no presentation without one); that binds nothing, so the result
-		// says so. A supplied challenge or domain that does not match still fails.
+		// the presentation's own is used, if it has one; that binds nothing, so the result says so. A supplied challenge
+		// or domain that does not match, or that the presentation does not carry, still fails.
 		const suppliedChallenge =
 			typeof options.challenge === 'string' && options.challenge.length > 0 ? options.challenge : undefined;
 		const ownChallenge = jwt
@@ -328,7 +333,9 @@ export class CredoCredentials {
 			);
 		}
 		const holder = jwt ? issuerFromJwt(jwt) : issuerId((input as JsonObject).holder);
-		const result = this.baseResult(outcome, { holder }, warnings);
+		// Veramo names the signer of a JWT presentation `issuer`
+		const parties = jwt && outcome.isValid ? { issuer: holder, holder } : { holder };
+		const result = this.baseResult(outcome, parties, warnings);
 
 		let statusChecked = false;
 		if (options.verifyStatus && outcome.isValid) {
@@ -337,7 +344,8 @@ export class CredoCredentials {
 				.filter((subject): subject is StatusSubject => subject !== null);
 			if (subjects.length > 0) {
 				statusChecked = true;
-				const { failure } = await this.checkStatus(subjects, tenantId, warnings);
+				const { failure, revoked, suspended } = await this.checkStatus(subjects, tenantId, warnings);
+				if (revoked !== undefined) Object.assign(result, { revoked, suspended });
 				if (failure) return this.failed(result, failure, warnings, statusChecked);
 			}
 		}
@@ -348,6 +356,11 @@ export class CredoCredentials {
 		if (outcome.undefinedTerms?.length) {
 			warnings.push(
 				`These terms are not defined by any @context, so their values are not covered by the signature: ${outcome.undefinedTerms.join(', ')}`
+			);
+		}
+		for (const issuer of outcome.issuersWithoutAssertionKey ?? []) {
+			warnings.push(
+				`The DID document of ${issuer} has no assertionMethod, so its authentication keys were used: add assertionMethod to it, as other verifiers may refuse its credentials`
 			);
 		}
 		const result: EngineVerificationResult = { verified: outcome.isValid, ...extra };

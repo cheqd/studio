@@ -13,6 +13,7 @@ import type {
 	EngineCredential,
 	EngineCredentialPayload,
 	EngineDidDocument,
+	EngineDidUpdateRemainder,
 	EngineDidResolution,
 	EngineDidResolutionOptions,
 	EngineFeePaymentOptions,
@@ -61,8 +62,22 @@ export interface IdentityEngine {
 
 	// DIDs
 	createDid(network: string, didDocument: EngineDidDocument, customer: CustomerEntity): Promise<EngineIdentifier>;
+	/**
+	 * Replaces the whole document. The caller does not say which version it started from, so the Credo engine takes the one
+	 * that was current when the call came in, and throws `DidChangedError` if another has been written since.
+	 */
 	updateDid(
 		didDocument: EngineDidDocument,
+		customer: CustomerEntity,
+		publicKeyHexs?: string[]
+	): Promise<EngineIdentifier>;
+	/**
+	 * Updates part of a DID document. `change` gets a copy of the current document while no other write by Studio can
+	 * change it, and returns the new one, so nothing written before it is undone. If it throws, nothing is written.
+	 */
+	changeDid(
+		did: string,
+		change: (current: EngineDidDocument) => EngineDidDocument,
 		customer: CustomerEntity,
 		publicKeyHexs?: string[]
 	): Promise<EngineIdentifier>;
@@ -262,10 +277,11 @@ export interface IdentityEngine {
 		customer: CustomerEntity
 	): Promise<void>;
 	/**
-	 * Signs again the customer's status lists under a DID whose signature its current keys do not support, as `updateDid`
-	 * does after changing the document. Returns how many it signed; throws `StatusListsNotSignedError` if any are left.
+	 * Finishes an update of the DID that reached the ledger, if one is unfinished: Studio's own record of the DID follows the
+	 * ledger, and the customer's status lists under it are signed with its current keys, as `updateDid` does after changing
+	 * the document.
 	 */
-	signStatusLists?(did: string, customer: CustomerEntity): Promise<number>;
+	finishDidUpdate?(did: string, customer: CustomerEntity): Promise<EngineDidUpdateRemainder>;
 	/**
 	 * Read one entry of any Token Status List, fetched through the shared internal-destination block. Takes no
 	 * customer: a verifier checks lists issued by other tenants. Must report `verified: false` rather than throw

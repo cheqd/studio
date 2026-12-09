@@ -892,6 +892,7 @@
             "items": {
               "type": "string"
             },
+            "description": "The types of the credential. Studio issues `VerifiableCredential` first, then the requested types in the order given. A credential sent to Studio may have them in any order.",
             "example": [
               "VerifiableCredential",
               "Person"
@@ -1397,6 +1398,30 @@
           "attributes"
         ]
       },
+      "VerificationSigner": {
+        "type": "object",
+        "description": "The verification method whose key verified the signature, as it is in the signer's DID document. Returned for a valid JWT credential or presentation, not for a JSON-LD one. The public key is in one of `publicKeyBase58`, `publicKeyMultibase` and `publicKeyJwk`, depending on `type`.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "controller": {
+            "type": "string"
+          },
+          "publicKeyBase58": {
+            "type": "string"
+          },
+          "publicKeyMultibase": {
+            "type": "string"
+          },
+          "publicKeyJwk": {
+            "type": "object"
+          }
+        }
+      },
       "VerifyPresentationResult": {
         "type": "object",
         "properties": {
@@ -1404,10 +1429,11 @@
             "type": "boolean"
           },
           "issuer": {
-            "type": "string"
+            "type": "string",
+            "description": "DID that signed the presentation, which is its holder."
           },
           "signer": {
-            "type": "object"
+            "$ref": "#/components/schemas/VerificationSigner"
           },
           "jwt": {
             "type": "string"
@@ -1434,7 +1460,7 @@
             "type": "string"
           },
           "signer": {
-            "type": "object"
+            "$ref": "#/components/schemas/VerificationSigner"
           },
           "jwt": {
             "type": "string"
@@ -1465,7 +1491,7 @@
             "type": "string"
           },
           "signer": {
-            "type": "object"
+            "$ref": "#/components/schemas/VerificationSigner"
           },
           "jwt": {
             "type": "string"
@@ -3117,6 +3143,11 @@
           "did": {
             "type": "string"
           },
+          "provider": {
+            "type": "string",
+            "description": "The DID method and network.",
+            "example": "did:cheqd:testnet"
+          },
           "controllerKeyId": {
             "type": "string"
           },
@@ -3345,6 +3376,11 @@
         "properties": {
           "did": {
             "type": "string"
+          },
+          "provider": {
+            "type": "string",
+            "description": "Always `cheqd` in the answer to an update. Creating and listing DIDs return the method and network, such as `did:cheqd:testnet`.",
+            "example": "cheqd"
           },
           "controllerKeyId": {
             "type": "string",
@@ -4334,6 +4370,15 @@
           "error": {
             "type": "string",
             "example": "Internal Error"
+          },
+          "errorId": {
+            "type": "string",
+            "description": "Quote this when contacting support."
+          },
+          "code": {
+            "type": "string",
+            "description": "A machine-readable reason, when there is one. `account_not_ready` means that the signed-in person has no Studio account, because sign-up has not finished or was refused.",
+            "example": "account_not_ready"
           }
         }
       },
@@ -5812,6 +5857,12 @@
           },
           "404": {
             "description": "No such agent in your account, or actsForDid is not a DID in your account."
+          },
+          "502": {
+            "description": "A change of `status` could not be finished on the ledger. `status_not_changed`: the agent and its payment addresses are suspended, as before. `status_unknown`: its payment addresses on the ledger may not have the status Studio shows; send the status you want again, even if Studio already shows it."
+          },
+          "503": {
+            "description": "Another change of status is still being written. Nothing was changed; retry after the time in Retry-After."
           }
         }
       },
@@ -9592,7 +9643,7 @@
           "Decentralized Identifiers (DIDs)"
         ],
         "summary": "Update a DID Document.",
-        "description": "This endpoint updates a DID Document. As an input, it can take JUST the sections/parameters that need to be updated in the DID Document (in this scenario, it fetches the current DID Document and applies the updated section). Alternatively, it take the fully-assembled DID Document with updated sections as well as unchanged sections.",
+        "description": "This endpoint updates a DID Document. As an input, it can take JUST the sections/parameters that need to be updated in the DID Document (in this scenario, it fetches the current DID Document and applies the updated section). Alternatively, it take the fully-assembled DID Document with updated sections as well as unchanged sections. A fully-assembled document replaces everything in the current one, so base it on the latest version. For a DID that was created before Studio moved to Credo, the current document comes from the DID resolver, which can be a few seconds behind the ledger. Wait for one update to show in `GET /did/search/{did}` before sending the next, or the next can undo it.",
         "requestBody": {
           "content": {
             "application/x-www-form-urlencoded": {
@@ -9636,6 +9687,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "`did_changed`: the DID Document was changed by another request while this one was waiting, and nothing was written. Read the current DID Document and apply the change to it."
           },
           "413": {
             "description": "The JSON body is over the size limit.",
@@ -11023,7 +11077,7 @@
           "Verifiable Presentations"
         ],
         "summary": "Verify a Verifiable Presentation generated from credential(s).",
-        "description": "This endpoint verifies the Verifiable Presentation generated from credential(s). As input, it can take the Verifiable Presentation JWT as a string or the entire Verifiable Presentation itself. A presentation whose credentials were issued by an identifier created on the Credo engine (identifiers created after the switch to Credo) is verified by Credo, as are presentations from customers served by the Credo engine. On either engine `challenge` (the value the verifier issued to the holder) and `verifierDid` (the domain the presentation was made for) are optional, and are checked when supplied, so a presentation made for another challenge or domain fails. Without a challenge, Credo checks the presentation against its own nonce, which gives no replay protection, and the result carries a warning saying so. With `verifyStatus=true`, Credo answers a presentation holding a revoked or suspended credential with 400, `verified false` and an error naming the status; a presentation verified on the legacy engine may answer 200 with `verified true` for such a credential and report the status only in the result's status fields (`revoked`, `suspended`, or `valid` and `message` on a Bitstring list), so read those as well as `verified`.",
+        "description": "This endpoint verifies the Verifiable Presentation generated from credential(s). As input, it can take the Verifiable Presentation JWT as a string or the entire Verifiable Presentation itself. A presentation whose credentials were issued by an identifier created on the Credo engine (identifiers created after the switch to Credo) is verified by Credo, as are presentations from customers served by the Credo engine. On either engine `challenge` (the value the verifier issued to the holder) and `verifierDid` (the domain the presentation was made for) are optional, and are checked when supplied, so a presentation made for another challenge or domain fails. Without a challenge, Credo checks the presentation against its own nonce, which gives no replay protection, and the result carries a warning saying so. With `verifyStatus=true`, Credo answers a presentation holding a revoked or suspended credential with 400, `verified false` and an error naming the status; a presentation verified on the legacy engine may answer 200 with `verified true` for such a credential and report the status only in the result's status fields (`revoked`, `suspended`, or `valid` and `message` on a Bitstring list), so read those as well as `verified`. They cover every credential in the presentation. `revoked` or `suspended` is true when any credential is, `valid` is true only when none has a status set, and `message` is that of the most serious one. A status that cannot be read is answered with 400 and `verified false`.",
         "parameters": [
           {
             "in": "query",

@@ -1,0 +1,32 @@
+diff --git a/node_modules/@credo-ts/core/build/modules/dids/domain/service/ServiceTransformer.mjs b/node_modules/@credo-ts/core/build/modules/dids/domain/service/ServiceTransformer.mjs
+index 4ce58e1..a75d8ea 100644
+--- a/node_modules/@credo-ts/core/build/modules/dids/domain/service/ServiceTransformer.mjs
++++ b/node_modules/@credo-ts/core/build/modules/dids/domain/service/ServiceTransformer.mjs
+@@ -25,9 +25,9 @@ const serviceTypes = {
+ function ServiceTransformer() {
+ 	return Transform(({ value }) => {
+ 		return value?.map((serviceJson) => {
+-			let serviceClass = serviceTypes[serviceJson.type] ?? DidDocumentService;
+-			if (serviceJson.type === DidCommV2Service.type && "serviceEndpoint" in serviceJson && typeof serviceJson.serviceEndpoint === "string") serviceClass = LegacyDidCommV2Service;
+-			return JsonTransformer.fromJSON(serviceJson, serviceClass);
++			// Studio patch: every service is read as a plain one, so that it is published and resolved as it was written.
++			// The DIDComm classes refuse endpoints and recipient keys that the cheqd ledger holds, and Studio has no DIDComm.
++			return JsonTransformer.fromJSON(serviceJson, DidDocumentService);
+ 		});
+ 	}, { toClassOnly: true });
+ }
+diff --git a/node_modules/@credo-ts/core/build/modules/dids/repository/DidRecord.mjs b/node_modules/@credo-ts/core/build/modules/dids/repository/DidRecord.mjs
+index 3204c81..c1542ec 100644
+--- a/node_modules/@credo-ts/core/build/modules/dids/repository/DidRecord.mjs
++++ b/node_modules/@credo-ts/core/build/modules/dids/repository/DidRecord.mjs
+@@ -40,7 +40,9 @@ var DidRecord = class DidRecord extends BaseRecord {
+ 			method: did.method,
+ 			did: this.did,
+ 			methodSpecificIdentifier: did.id,
+-			recipientKeyFingerprints: this.didDocument ? this.didDocument.allDidCommRecipientKeys.map((recipientKey) => recipientKey.fingerprint) : this._tags.recipientKeyFingerprints
++			// Studio patch: not looked up from the document. It is for DIDComm, which Studio does not have, and a key that
++			// cannot be read failed the save after the DID was already on the ledger.
++			recipientKeyFingerprints: this._tags.recipientKeyFingerprints
+ 		};
+ 	}
+ };

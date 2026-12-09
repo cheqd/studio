@@ -622,8 +622,10 @@ describe.each([
 					if (recordFails) throw new Error('database gone');
 					versions.set(`${name}|${type}`, written);
 				},
+				sending: async () => undefined,
+				unsettled: async () => false,
 			},
-			statusListSleep: async () => undefined,
+			ledgerSleep: async () => undefined,
 		});
 	});
 	const revoke = async (index: number) => {
@@ -1117,8 +1119,10 @@ describe('Token Status List', () => {
 				statusListVersions: {
 					last: async () => recorded,
 					record: async (_did, _name, _type, written) => void recordedVersions.push(written),
+					sending: async () => undefined,
+					unsettled: async () => false,
 				},
-				statusListSleep: async () => void pauses++,
+				ledgerSleep: async () => void pauses++,
 			});
 		});
 

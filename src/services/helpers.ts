@@ -18,7 +18,9 @@ export async function isCredentialIssuerDidDeactivated(credential: CheqdW3CVerif
 
 export async function isIssuerDidDeactivated(presentation: CheqdW3CVerifiablePresentation): Promise<boolean> {
 	const credentials = presentation.verifiableCredential || [];
-	for (const credential of credentials) {
+	const issuerOf = ({ issuer }: CheqdW3CVerifiableCredential) => (typeof issuer === 'string' ? issuer : issuer.id);
+	// One credential of each issuer: the question is about the DID
+	for (const credential of new Map(credentials.map((item) => [issuerOf(item), item])).values()) {
 		const result = await isCredentialIssuerDidDeactivated(credential);
 		if (result) {
 			return true;

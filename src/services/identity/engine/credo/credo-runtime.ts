@@ -24,7 +24,8 @@ import type { EngineDidDocument, EngineDidResolution } from '../types.js';
 import { credentialSession } from './credential-session.js';
 import { createSafeDocumentLoader } from './safe-document-loader.js';
 import { publicKeyHexFromJwk, veramoTypeFromJwk } from './key-material.js';
-import { createStatusListSession } from './status-lists-session.js';
+import type { WrittenDidVersion } from './did-record.js';
+import { createStatusListSession, WRITTEN_DID_VERSION } from './status-lists-session.js';
 import { type AskarBindings, loadAskar } from './askar-native.js';
 import type { CredoRuntime, CredoTenantSession, DidOperationResult } from './ports.js';
 import type { CredoStorageConfig } from './config.js';
@@ -175,8 +176,12 @@ interface TenantAgentLike {
 	w3cCredentials: any;
 }
 
-function toResult(state: { state: string; reason?: string; didDocument?: DidDocument }): DidOperationResult {
+function toResult(
+	state: { state: string; reason?: string; didDocument?: DidDocument },
+	metadata?: { nothingWritten?: unknown }
+): DidOperationResult {
 	return {
+		...(metadata?.nothingWritten === true ? { nothingWritten: true } : {}),
 		state: state.state,
 		reason: state.reason,
 		didDocument: state.didDocument?.toJSON() as EngineDidDocument | undefined,
@@ -187,6 +192,12 @@ function session(tenantAgent: TenantAgentLike): CredoTenantSession {
 	const toCredoDocument = (doc: EngineDidDocument) => JsonTransformer.fromJSON(doc, DidDocument);
 	const record = async (did: string) =>
 		tenantAgent.dependencyManager.resolve<DidRepository>(DidRepository).findCreatedDid(tenantAgent.context, did);
+	const noteVersion = async (did: string, version: WrittenDidVersion) => {
+		const found = await record(did);
+		if (!found) return;
+		found.metadata.set(WRITTEN_DID_VERSION, version);
+		await tenantAgent.dependencyManager.resolve<DidRepository>(DidRepository).update(tenantAgent.context, found);
+	};
 
 	return {
 		...credentialSession(tenantAgent),
@@ -196,16 +207,25 @@ function session(tenantAgent: TenantAgentLike): CredoTenantSession {
 				didDocument: toCredoDocument(didDocument),
 				options: { network, keys },
 			});
-			return toResult(result.didState);
+			return toResult(result.didState, result.didRegistrationMetadata);
 		},
-		async updateDid({ did, didDocument, keys }) {
+		async updateDid({ did, didDocument, keys, version }) {
 			const result = await tenantAgent.dids.update({
 				did,
 				didDocument: toCredoDocument(didDocument),
-				options: { keys },
+				options: { keys, versionId: version.versionId },
 			});
+			if (result.didState.state === 'finished') {
+				// The update is on the ledger, so a failure to note its version does not fail it
+				await noteVersion(did, version).catch((error) =>
+					console.error(`Could not note the last version of ${did}:`, error)
+				);
+			}
 			const txHash = (result.didRegistrationMetadata as { txHash?: unknown } | undefined)?.txHash;
-			return { ...toResult(result.didState), ...(typeof txHash === 'string' ? { txHash } : {}) };
+			return {
+				...toResult(result.didState, result.didRegistrationMetadata),
+				...(typeof txHash === 'string' ? { txHash } : {}),
+			};
 		},
 		async deactivateDid(did, deactivateOptions) {
 			// The registrar passes `feeOptions` to the ledger service, which builds the fee from it (patches/@credo-ts+cheqd)
@@ -220,8 +240,9 @@ function session(tenantAgent: TenantAgentLike): CredoTenantSession {
 			const result = await tenantAgent.modules.cheqd.createResource(did, resource);
 			return { state: result.resourceState.state, reason: result.resourceState.reason };
 		},
-		async importDid({ did, didDocument, keys }) {
+		async importDid({ did, didDocument, keys, version }) {
 			await tenantAgent.dids.import({ did, didDocument: toCredoDocument(didDocument), keys, overwrite: true });
+			if (version) await noteVersion(did, version);
 		},
 		async importKey(privateJwk, keyId) {
 			try {

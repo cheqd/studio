@@ -101,6 +101,23 @@ describe('Veramo ledger writes take the payer lock', () => {
 		expect(locks[0].during).toEqual([name]);
 	});
 
+	it('changeDid changes the document as it is once the lock is held', async () => {
+		let document: Record<string, unknown> = { id: did, service: ['old'] };
+		const service = {
+			resolveDid: async () => ({ didDocument: structuredClone(document), didDocumentMetadata: {} }),
+			updateDid: async (next: typeof document) => void (document = next),
+		} as unknown as IIdentityService;
+		const engine = new VeramoEngine(service, {
+			async run(_customer, _network, work) {
+				// Another write finished while this one waited for the lock
+				document = { ...document, authentication: ['new'] };
+				return work();
+			},
+		});
+		await engine.changeDid(did, (current) => ({ ...current, service: ['changed'] }) as never, customer);
+		expect(document).toEqual({ id: did, service: ['changed'], authentication: ['new'] });
+	});
+
 	it.each([
 		[
 			'revoke without publishing',

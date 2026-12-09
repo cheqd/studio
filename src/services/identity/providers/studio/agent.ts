@@ -43,7 +43,6 @@ import {
 	type ICheqdRevokeBulkCredentialsWithStatusListArgs,
 	type ICheqdUpdateIdentifierArgs,
 	type ICheqdVerifyCredentialWithStatusListArgs,
-	type ICheqdVerifyPresentationWithStatusListArgs,
 	type PaymentCondition,
 	BitstringStatusListResourceType,
 	DefaultStatusList2021StatusPurposeTypes,
@@ -86,7 +85,6 @@ import type {
 import {
 	BitstringStatusListEntry,
 	MINIMAL_DENOM,
-	JWT_PROOF_TYPE,
 	StatusList2021Entry,
 	VC_PROOF_FORMAT,
 	VC_REMOVE_ORIGINAL_FIELDS,
@@ -111,6 +109,14 @@ import type {
 import type { TPublicKeyEd25519 } from '@cheqd/did-provider-cheqd';
 import { SupportedKeyTypes } from '@veramo/utils';
 import { CheqdW3CVerifiableCredential } from '../../../w3c-credential.js';
+import {
+	credentialContentError,
+	presentationContentError,
+	presentedCredentials,
+	type SignedContentError,
+} from '../../../../helpers/signed-content.js';
+import { combineStatuses, type EntryStatus, type StatusEntry, statusEntriesOf } from './presentation-status.js';
+import { fetchOnce, oncePerRequest, resolveOnce } from './resolve-once.js';
 import { CheqdNetwork, type DidFeeOptions } from '@cheqd/sdk';
 import { countDidVersions, deactivationGasLimit } from '../../engine/deactivation-gas.js';
 
@@ -120,7 +126,7 @@ const VeridaResolver =
 
 // Status list URLs and DIDs come from callers: the cheqd plugin and resolver send every request through the guard
 // (patches/@cheqd+did-provider-cheqd)
-setOutboundFetch(guardedFetch);
+setOutboundFetch(fetchOnce(guardedFetch));
 
 /** Reads a DID document from an endpoint named in a did:vda record (patches/@verida+vda-did-resolver). */
 export async function getVeridaDocument(endpoint: string): Promise<{ data: unknown }> {
@@ -128,6 +134,11 @@ export async function getVeridaDocument(endpoint: string): Promise<{ data: unkno
 	if (!response.ok) throw new Error('The DID document could not be fetched');
 	return { data: await response.json() };
 }
+
+const ENCRYPTED_LIST_ERRORS = [
+	'NodeAccessControlConditionsReturnedNotAuthorized',
+	'incorrect_access_control_conditions',
+];
 
 export class Veramo {
 	static instance = new Veramo();
@@ -189,7 +200,7 @@ export class Veramo {
 
 			plugins.push(
 				new DIDResolverPlugin({
-					resolver: new Resolver(resolvers),
+					resolver: new Resolver(resolvers, { cache: resolveOnce }),
 				})
 			);
 		}
@@ -450,6 +461,8 @@ export class Veramo {
 		credential: string | VerifiableCredential,
 		verificationOptions: VerificationOptions = {}
 	): Promise<IVerifyResult> {
+		const mismatch = credentialContentError(credential);
+		if (mismatch) return { verified: false, error: mismatch };
 		let result: IVerifyResult = null as unknown as IVerifyResult;
 		if (verificationOptions.verifyStatus) {
 			const cred =
@@ -527,19 +540,118 @@ export class Veramo {
 		return result;
 	}
 
+	/**
+	 * Verifies a presentation and each credential in it: the holder's signature first, then the signature, issuer key
+	 * and dates of every credential, then, on request, every status entry they carry.
+	 */
 	async verifyPresentation(
 		agent: VeramoAgent,
 		presentation: VerifiablePresentation | string,
 		verificationOptions: VerificationOptions = {}
 	): Promise<IVerifyResult> {
-		let result: IVerifyResult;
+		const mismatch = presentationContentError(presentation);
+		if (mismatch) return { verified: false, error: mismatch };
+		return oncePerRequest(async () => {
+			const credentials = presentedCredentials(presentation);
+			const result = await this.verifyHolder(agent, presentation, verificationOptions);
+			if (!result.verified) return result;
+			const error = await this.presentedCredentialError(agent, credentials, verificationOptions.policies);
+			if (error) return { verified: false, error };
+			if (!verificationOptions.verifyStatus) return result;
+			const status = await this.presentedCredentialStatus(agent, credentials);
+			return 'error' in status ? { verified: false, ...status } : { ...result, ...status };
+		});
+	}
+
+	/** The status of all the credentials of a presentation, or why one of them could not be read. */
+	private async presentedCredentialStatus(
+		agent: VeramoAgent,
+		credentials: (string | object)[]
+	): Promise<Record<string, unknown> | { error: SignedContentError }> {
+		const statuses: EntryStatus[] = [];
+		try {
+			for (const credential of credentials) {
+				const { issuer, entries } = statusEntriesOf(credential);
+				for (const entry of entries) statuses.push(await this.readStatusEntry(agent, issuer, entry));
+			}
+		} catch (error) {
+			const { errorCode, message } = (error ?? {}) as { errorCode?: string; message?: string };
+			// The decryption conditions of an encrypted list: the route has its own answers for them
+			if (errorCode && ENCRYPTED_LIST_ERRORS.includes(errorCode)) throw error;
+			return {
+				error: {
+					message: `The credential status could not be read: ${message || 'unknown error'}`,
+					errorCode: 'status_unavailable',
+				},
+			};
+		}
+		return combineStatuses(statuses);
+	}
+
+	private async readStatusEntry(agent: VeramoAgent, issuer: string, entry: StatusEntry): Promise<EntryStatus> {
+		const { type, statusPurpose: purpose } = entry;
+		if (type === BitstringStatusListEntry) {
+			const read = await this.checkBitstringStatusList(agent, issuer, entry as unknown as CheqdCredentialStatus);
+			if (Array.isArray(read) || !Number.isInteger(read?.status))
+				throw new Error('the status has no single value');
+			return { type, purpose, status: read.status, valid: read.status === 0, message: read.message };
+		}
+		const check = purpose === 'revocation' ? Cheqd.checkRevoked : Cheqd.checkSuspended;
+		const set = await check.call(Cheqd, { issuer, credentialStatus: entry } as unknown as VerifiableCredential, {
+			topArgs: { fetchList: true, dkgOptions: toDefaultDkg(issuer) },
+		});
+		const message = purpose === 'revocation' ? 'revoked' : 'suspended';
+		return { type, purpose, status: set ? 1 : 0, valid: !set, ...(set ? { message } : {}) };
+	}
+
+	/** Why one of the credentials of a presentation does not verify, or null. Stops at the first that does not. */
+	private async presentedCredentialError(
+		agent: VeramoAgent,
+		credentials: (string | object)[],
+		policies: VerificationOptions['policies']
+	): Promise<SignedContentError | null> {
+		for (const credential of credentials) {
+			let reason: string | undefined;
+			try {
+				const { verified, error } = await agent.verifyCredential({
+					credential: credential as W3CVerifiableCredential,
+					// Without them a JSON-LD credential verifies only if all its contexts are bundled
+					fetchRemoteContexts: true,
+					policies: {
+						...policies,
+						...(typeof credential === 'string'
+							? {}
+							: { now: jsonLdVerificationTime(credential, policies) }),
+						// The audience is the presentation's, and the status is checked with the presentation
+						aud: false,
+						audience: false,
+						credentialStatus: false,
+					},
+				});
+				if (verified === true) continue;
+				reason = error?.message;
+			} catch (error) {
+				reason = (error as Error)?.message;
+			}
+			return {
+				message: `A credential in the presentation does not verify: ${reason || 'invalid credential'}`,
+				errorCode: 'invalid_credential',
+			};
+		}
+		return null;
+	}
+
+	/** The presentation's own signature, challenge, domain and dates. */
+	private async verifyHolder(
+		agent: VeramoAgent,
+		presentation: VerifiablePresentation | string,
+		verificationOptions: VerificationOptions
+	): Promise<IVerifyResult> {
 		// Decode presentation if it is a string
 		if (typeof presentation === 'string') {
 			presentation = jwtDecode(presentation) as VerifiablePresentation;
 		}
 
-		// The credentials as presented (compact JWTs stay JWTs), for the status check below
-		const presented = presentation.verifiableCredential;
 		// decode credentials if they are JWTs
 		if (presentation.verifiableCredential) {
 			presentation.verifiableCredential = presentation.verifiableCredential.map((credential) => {
@@ -549,44 +661,14 @@ export class Veramo {
 				return jwtDecode(credential) as VerifiableCredential;
 			});
 		}
-		// Status is checked only when a credential carries a status entry. The plugin's StatusList2021 check throws
-		// on a credential without one (a 500, U-99); like credential verify, such a presentation gets the default check.
-		const statusCredentials = verificationOptions.verifyStatus ? credentialsWithStatus(presented) : [];
-		if (statusCredentials.length) {
-			// The plugin verifies each credential again. Given the compact JWT it checks the signed payload; given
-			// Studio's re-shaped object it compares that object to the JWT and fails ("Credential JSON does not match
-			// JWT payload") for a valid credential.
-			const forStatusCheck = {
-				...presentation,
-				verifiableCredential: (presented ?? []).map(compactJwtOf),
-			} as VerifiablePresentation;
-			if (statusCredentials[0].credentialStatus?.type === BitstringStatusListEntry) {
-				result = await agent.cheqdVerifyPresentationWithStatusList({
-					presentation: forStatusCheck,
-					fetchList: true,
-					verificationArgs: {
-						...verificationOptions,
-					},
-				} as ICheqdVerifyPresentationWithStatusListArgs);
-			} else {
-				result = await agent.cheqdVerifyPresentation({
-					presentation: forStatusCheck,
-					fetchList: true,
-					verificationArgs: {
-						...verificationOptions,
-					},
-				} as ICheqdVerifyPresentationWithStatusListArgs);
-			}
-		} else {
-			result = await agent.verifyPresentation({
-				presentation,
-				...verificationOptions,
-				policies: {
-					...verificationOptions.policies,
-					credentialStatus: true,
-				},
-			});
-		}
+		const result = await agent.verifyPresentation({
+			presentation,
+			...verificationOptions,
+			policies: {
+				...verificationOptions.policies,
+				credentialStatus: true,
+			},
+		});
 
 		if (result.didResolutionResult) {
 			delete result.didResolutionResult;
@@ -1323,28 +1405,16 @@ export class Veramo {
 	}
 }
 
-/** A credential as the W3C object Studio works with: a compact JWT is read into one. */
-function asCredentialObject(credential: unknown): VerifiableCredential | undefined {
-	if (typeof credential === 'string') {
-		try {
-			return new CheqdW3CVerifiableCredential(credential) as unknown as VerifiableCredential;
-		} catch {
-			return undefined;
-		}
-	}
-	return credential && typeof credential === 'object' ? (credential as VerifiableCredential) : undefined;
-}
-
-/** The credentials (W3C objects or compact JWTs) that carry a `credentialStatus`, in order. */
-export function credentialsWithStatus(credentials: unknown[] | undefined): VerifiableCredential[] {
-	return (credentials ?? [])
-		.map(asCredentialObject)
-		.filter((credential): credential is VerifiableCredential => !!credential?.credentialStatus);
-}
-
-/** The compact JWT of a JWT credential (`JwtProof2020`); any other credential unchanged. */
-export function compactJwtOf<T>(credential: T): T | string {
-	if (typeof credential === 'string') return credential;
-	const proof = (credential as { proof?: { type?: string; jwt?: unknown } } | undefined)?.proof;
-	return proof?.type === JWT_PROOF_TYPE && typeof proof.jwt === 'string' ? proof.jwt : credential;
+/**
+ * The time, in seconds, at which to check the dates of a JSON-LD credential. Its library always checks both dates, so
+ * a date that the caller's policies leave out is met by moving the time to it.
+ */
+export function jsonLdVerificationTime(credential: object, policies: VerificationOptions['policies']): number {
+	const { issuanceDate, expirationDate } = credential as { issuanceDate?: string; expirationDate?: string };
+	const issued = Math.ceil(Date.parse(issuanceDate ?? '') / 1000);
+	const expires = Math.floor(Date.parse(expirationDate ?? '') / 1000);
+	let now = typeof policies?.now === 'number' ? policies.now : Date.now() / 1000;
+	if (policies?.expirationDate === false && expires < now) now = expires;
+	if (policies?.issuanceDate === false && issued > now) now = issued;
+	return now;
 }

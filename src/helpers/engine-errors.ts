@@ -4,6 +4,7 @@ import { StatusListIndexError, UnusableStatusListError } from './issuance-status
 import { LedgerUnavailableError } from '../services/identity/ledger-lock.js';
 import { EngineNotImplementedError } from '../services/identity/engine/credo-engine.js';
 import {
+	DidChangedError,
 	EngineGoneError,
 	EngineRoutingUnavailableError,
 	StatusListsNotSignedError,
@@ -50,6 +51,7 @@ export interface MappedEngineError {
  *
  *   LedgerUnavailable / EngineRoutingUnavailable -> 503 + Retry-After (nothing was written)
  *   StatusListsNotSigned                          -> 502 (the DID was updated, its status lists are not finished)
+ *   DidChanged                                    -> 409 (nothing was written)
  *   Gone                                          -> 410
  *   NotSupported                                  -> 501
  *   NotImplementedByEngine                        -> 501, without naming the method
@@ -86,6 +88,9 @@ export function mapEngineError(error: unknown, options: { log?: boolean } = {}):
 		};
 	}
 	if (error instanceof StatusListsNotSignedError) {
+		return { status: error.status, code: error.code, error: error.message };
+	}
+	if (error instanceof DidChangedError) {
 		return { status: error.status, code: error.code, error: error.message };
 	}
 	if (error instanceof EngineGoneError) return { status: StatusCodes.GONE, code: error.code, error: error.message };
