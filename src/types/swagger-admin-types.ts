@@ -342,8 +342,12 @@
  *       properties:
  *         apiKey:
  *           type: string
- *           description: The API key
- *           example: abcdefghijklmnopqrstuvwxyz
+ *           description: The full API key in the create response only, which is the one time it is shown. Every other response masks it, keeping the prefix and the first and last four characters of the secret part.
+ *           example: caas_1a2b...9y8z
+ *         apiKeyId:
+ *           type: string
+ *           description: A stable identifier for the key that is not a secret and cannot be used to authenticate. Use it to get, update or revoke the key.
+ *           example: 3f1d0c5e8a6b4f2e9d7c1b0a5e4f3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e
  *         createdAt:
  *           type: string
  *           description: The creation date of the API key
@@ -393,12 +397,16 @@
  *           type: string
  *           example: API key creation unsuccessful
  *     APIKeyUpdateRequestBody:
- *       description: The request body for updating an API key
+ *       description: The request body for updating an API key. Name the key by `apiKeyId` (preferred) or by the full `apiKey`; when both are given, `apiKeyId` is used.
  *       type: object
  *       properties:
+ *         apiKeyId:
+ *           type: string
+ *           description: The key's identifier, from the create or list response
+ *           example: 3f1d0c5e8a6b4f2e9d7c1b0a5e4f3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e
  *         apiKey:
  *           type: string
- *           description: The API key
+ *           description: The full API key. Still accepted for older clients; prefer `apiKeyId`.
  *           example: abcdefghijklmnopqrstuvwxyz
  *         name:
  *           type: string
@@ -414,8 +422,6 @@
  *           description: The status of the API key
  *           example: false
  *           default: false
- *       required:
- *         - apiKey
  *     APIKeyUpdateResponseBody:
  *       allOf:
  *          - $ref: '#/components/schemas/APIKeyResponse'
@@ -428,23 +434,29 @@
  *           type: string
  *           example: API key update unsuccessful
  *     APIKeyRevokeRequestBody:
- *       description: The request body for revoking an API key
+ *       description: The request body for revoking an API key. Name the key by `apiKeyId` (preferred) or by the full `apiKey`; when both are given, `apiKeyId` is used.
  *       type: object
  *       properties:
+ *         apiKeyId:
+ *           type: string
+ *           description: The key's identifier, from the create or list response
+ *           example: 3f1d0c5e8a6b4f2e9d7c1b0a5e4f3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e
  *         apiKey:
  *           type: string
- *           description: The API key
+ *           description: The full API key. Still accepted for older clients; prefer `apiKeyId`.
  *           example: abcdefghijklmnopqrstuvwxyz
- *       required:
- *         - apiKey
  *     APIKeyRevokeResponseBody:
  *        description: The response body for revoking an API key
  *        type: object
  *        properties:
  *          apiKey:
  *            type: string
- *            description: The API key
- *            example: abcdefghijklmnopqrstuvwxyz
+ *            description: The API key, masked
+ *            example: caas_1a2b...9y8z
+ *          apiKeyId:
+ *            type: string
+ *            description: The key's identifier
+ *            example: 3f1d0c5e8a6b4f2e9d7c1b0a5e4f3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e
  *          revoked:
  *            type: boolean
  *            description: The status of the API key
