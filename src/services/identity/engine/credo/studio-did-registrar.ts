@@ -10,30 +10,48 @@ type SignPayload = (
 	keys?: unknown
 ) => Promise<unknown[]>;
 
+type CreateOptions = Parameters<CheqdDidRegistrar['create']>[1];
 type UpdateOptions = Parameters<CheqdDidRegistrar['update']>[1];
 
 /**
- * The ledger transaction of the update running in this async context. Credo's registrar checks the ledger's answer
- * but drops its transaction hash; the ledger service is shared by every tenant, so the hash is kept per call.
+ * The ledger write running in this async context: whether it was handed to the ledger service, and its transaction.
+ * Credo's registrar reports neither; the ledger service is shared by every tenant, so they are kept per call.
  */
-const updateTransaction = new AsyncLocalStorage<{ txHash?: string }>();
-const CAPTURES_TX_HASH = Symbol('studio.capturesUpdateTxHash');
-
-/** Wraps the ledger service's `update` once, so each update call records its transaction hash in its own context. */
-function captureUpdateTxHash(ledger: CheqdLedgerService) {
-	const target = ledger as unknown as Record<PropertyKey, unknown> & { update: (...args: unknown[]) => unknown };
-	if (target[CAPTURES_TX_HASH]) return;
-	const update = target.update;
-	target.update = async (...args: unknown[]) => {
-		const response = (await update.apply(ledger, args)) as { transactionHash?: unknown } | undefined;
-		const current = updateTransaction.getStore();
-		if (current && typeof response?.transactionHash === 'string' && response.transactionHash) {
-			current.txHash = response.transactionHash;
-		}
-		return response;
-	};
-	target[CAPTURES_TX_HASH] = true;
+interface LedgerWrite {
+	sent?: boolean;
+	txHash?: string;
 }
+const ledgerWrite = new AsyncLocalStorage<LedgerWrite>();
+const WATCHED = Symbol('studio.watchesDidWrites');
+
+/** Wraps the ledger service's `create` and `update` once, so each call is noted in its own context. */
+function watchDidWrites(ledger: CheqdLedgerService) {
+	const target = ledger as unknown as Record<PropertyKey, unknown> &
+		Record<'create' | 'update', (...args: unknown[]) => unknown>;
+	if (target[WATCHED]) return;
+	for (const name of ['create', 'update'] as const) {
+		const write = target[name];
+		target[name] = async (...args: unknown[]) => {
+			const current = ledgerWrite.getStore();
+			if (current) current.sent = true;
+			const response = (await write.apply(ledger, args)) as { transactionHash?: unknown } | undefined;
+			if (current && typeof response?.transactionHash === 'string' && response.transactionHash) {
+				current.txHash = response.transactionHash;
+			}
+			return response;
+		};
+	}
+	target[WATCHED] = true;
+}
+
+/**
+ * Whether a failed write certainly changed nothing on the ledger: it was never handed to the ledger service, had no fee
+ * payer, or was included in a block and refused there (the prefixes are Credo's `registrarFailureReason`). Every other
+ * failure can follow a broadcast. That includes a node refusing the transaction, because the SDK sends a transaction
+ * again when it waited too long for the first, and the first can have landed.
+ */
+const certainlyNotWritten = (write: LedgerWrite, reason: string | undefined): boolean =>
+	!write.sent || /^(payerError|ledgerError): /.test(reason ?? '');
 
 /**
  * Credo's did:cheqd registrar, signing a key replacement with the keys the ledger SDK accepts (see
@@ -58,16 +76,33 @@ export class StudioCheqdDidRegistrar extends CheqdDidRegistrar {
 		};
 	}
 
-	/** Credo's update, plus the ledger transaction hash in `didRegistrationMetadata.txHash` when it finished (U-86). */
+	/** Credo's create, plus `didRegistrationMetadata.nothingWritten` as for `update`. */
+	async create(agentContext: AgentContext, options: CreateOptions) {
+		return this.watched(agentContext, () => super.create(agentContext, options));
+	}
+
+	/**
+	 * Credo's update, plus in `didRegistrationMetadata` the ledger transaction hash (`txHash`) when it finished (U-86), and
+	 * `nothingWritten` when it failed and certainly did not reach the ledger.
+	 */
 	async update(agentContext: AgentContext, options: UpdateOptions) {
-		captureUpdateTxHash(agentContext.dependencyManager.resolve(CheqdLedgerService));
-		const transaction: { txHash?: string } = {};
-		const result = await updateTransaction.run(transaction, () => this.updateWithSigners(agentContext, options));
-		if (result.didState.state !== 'finished' || !transaction.txHash) return result;
-		return {
-			...result,
-			didRegistrationMetadata: { ...result.didRegistrationMetadata, txHash: transaction.txHash },
+		return this.watched(agentContext, () => this.updateWithSigners(agentContext, options));
+	}
+
+	private async watched<T extends Awaited<ReturnType<CheqdDidRegistrar['create' | 'update']>>>(
+		agentContext: AgentContext,
+		run: () => Promise<T>
+	): Promise<T> {
+		watchDidWrites(agentContext.dependencyManager.resolve(CheqdLedgerService));
+		const write: LedgerWrite = {};
+		const result = await ledgerWrite.run(write, run);
+		const state = result.didState as { state: string; reason?: string };
+		const { txHash } = write;
+		const detail = {
+			...(state.state === 'finished' && txHash ? { txHash } : {}),
+			...(state.state === 'failed' && certainlyNotWritten(write, state.reason) ? { nothingWritten: true } : {}),
 		};
+		return { ...result, didRegistrationMetadata: { ...result.didRegistrationMetadata, ...detail } };
 	}
 
 	private async updateWithSigners(agentContext: AgentContext, options: UpdateOptions) {

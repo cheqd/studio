@@ -385,14 +385,15 @@ describe('createPresentation', () => {
 
 describe('verifyCredential', () => {
 	let h: Harness;
+	let issued: JsonObject;
 	let jwt: string;
 	let did: string;
 	beforeEach(async () => {
 		h = harness();
 		const made = await makeDid(h, alice, ['Ed25519']);
 		did = made.did;
-		jwt = ((await h.engine.createCredential(payloadFor(did), 'jwt', null, alice)).proof as JsonObject)
-			.jwt as string;
+		issued = (await h.engine.createCredential(payloadFor(did), 'jwt', null, alice)) as JsonObject;
+		jwt = (issued.proof as JsonObject).jwt as string;
 	});
 
 	/** A JWT credential carrying a status entry, as Studio's accreditations do */
@@ -414,11 +415,7 @@ describe('verifyCredential', () => {
 
 	it('accepts a compact JWT or the credential object, in the customer’s tenant, without Credo’s own status check', async () => {
 		const fromString = await h.engine.verifyCredential(jwt, {}, bob);
-		const fromObject = await h.engine.verifyCredential(
-			{ proof: { type: 'JwtProof2020', jwt } } as JsonObject,
-			{},
-			bob
-		);
+		const fromObject = await h.engine.verifyCredential(issued, {}, bob);
 		expect(fromString).toMatchObject({ verified: true, issuer: did, policies: { credentialStatus: false } });
 		expect(fromObject.verified).toBe(true);
 		const calls = h.runtime.credentialState.verifyCredentialCalls;

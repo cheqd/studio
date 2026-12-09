@@ -51,3 +51,24 @@ describe('isCreateDidService. Negative.', () => {
 		expect(res.error).toContain('Service for Create DID Request does not have unique service.');
 	});
 });
+
+describe('serviceEndpoint of a DIDComm service', () => {
+	const validate = (serviceEndpoint: unknown) =>
+		createDIDDocumentServiceValidator.validate([
+			{ ...VALID_CREATE_DID_SERVICE, type: 'DIDCommMessaging', serviceEndpoint },
+		] as any);
+
+	it.each([['https://example.com'], [['https://example.com']], [['https://example.com', 'wss://example.com']]])(
+		'accepts %j',
+		(serviceEndpoint) => {
+			expect(validate(serviceEndpoint).valid).toBe(true);
+		}
+	);
+
+	it.each([[{ uri: 'https://example.com' }], [[{ uri: 'https://example.com' }]], [['https://example.com', {}]]])(
+		'refuses %j, which the ledger cannot hold',
+		(serviceEndpoint) => {
+			expect(validate(serviceEndpoint).valid).toBe(false);
+		}
+	);
+});

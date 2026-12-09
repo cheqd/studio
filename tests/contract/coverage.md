@@ -88,7 +88,7 @@ every input and answer of the route is covered: many routes have one step, and s
 | 2 | `GET /credential-status/list/:statusListId` | scoped | read-only | no scenario step | no | - |  |
 | 2 | `GET /credential-status/search` | none | read-only | recorded | partly | `credential-status-search-found`, `credential-status-search-missing` | `credential-status-search-found` not in CI: reads a testnet status list |
 | 2 | `POST /credential-status/update/unencrypted` | scoped | ledger-fee | recorded | no | `status-list-update-unencrypted` | `status-list-update-unencrypted` not in CI: reads the list from the ledger |
-| 2 | `POST /credential/issue` | scoped | state-database | recorded | yes | `credential-issue-no-key`, `credential-issue-jwt` | `credential-issue-jwt` differs on Credo: see `lib/in-process.ts` |
+| 2 | `POST /credential/issue` | scoped | state-database | recorded | yes | `credential-issue-no-key`, `credential-issue-jwt` |  |
 | 2 | `POST /credential/reinstate` | scoped | ledger-fee | no scenario step | no | - |  |
 | 2 | `POST /credential/revoke` | scoped | ledger-fee | no scenario step | no | - |  |
 | 2 | `POST /credential/suspend` | scoped | ledger-fee | no scenario step | no | - |  |
@@ -110,7 +110,7 @@ every input and answer of the route is covered: many routes have one step, and s
 | 2 | `POST /did/import` | scoped | state-database | no scenario step | no | - |  |
 | 2 | `GET /did/list` | scoped | read-only | recorded | yes | `did-list`, `did-list-no-key` |  |
 | 2 | `GET /did/search/:did` | none | read-only | recorded | no | `did-search-known`, `did-search-missing` | `did-search-known` not in CI: resolves a testnet DID; `did-search-missing` not in CI: resolves a testnet DID |
-| 2 | `POST /did/update` | scoped | ledger-fee | recorded | yes | `did-update` | `did-update` differs on Credo: see `lib/in-process.ts` |
+| 2 | `POST /did/update` | scoped | ledger-fee | recorded | yes | `did-update` |  |
 | 2 | `GET /event/list` | scoped | read-only | recorded | yes | `event-list` |  |
 | 2 | `GET /flags` | no-rule | read-only | no scenario step | no | - |  |
 | 2 | `GET /key/:kid/verification-method` | scoped | read-only | recorded | yes | `key-verification-method` |  |

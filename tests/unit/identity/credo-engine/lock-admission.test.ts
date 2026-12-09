@@ -51,6 +51,30 @@ describe('lock admission', () => {
 		expect(await admission.acquire(testnet('a'), 5)).toBeNull();
 	});
 
+	it('holds at most two locks around ledger writes, one of them on testnet, within the ledger limits', async () => {
+		const admission = createLockAdmission({ max: 10, maxPerCustomer: 1, reserved: 2 });
+		const around = (holder: LockHolder) => ({ ...holder, aroundWrites: true });
+		expect(await admission.acquire(around(testnet('a')), 0)).not.toBeNull();
+		expect(await admission.acquire(around(testnet('b')), 5)).toBeNull();
+		expect(await admission.acquire(around(mainnet('b')), 0)).not.toBeNull();
+		expect(await admission.acquire(around(mainnet('c')), 5)).toBeNull();
+		// The write inside is the customer's one allowed write; with the lock around it testnet has its six
+		for (const id of ['a', 'd', 'e', 'f', 'g']) expect(await admission.acquire(testnet(id), 0)).not.toBeNull();
+		expect(await admission.acquire(testnet('h'), 5)).toBeNull();
+		expect(await admission.acquire(mainnet('m'), 0)).not.toBeNull();
+		expect(await admission.acquire(mainnet('n'), 5)).toBeNull();
+		// None of it is taken from billing and store creation
+		for (let i = 0; i < 5; i++) expect(await admission.acquire(undefined, 0)).not.toBeNull();
+	});
+
+	it('lets in the write that a lock is held around, however small the pool', async () => {
+		for (const max of [2, 3, 4, 5]) {
+			const admission = createLockAdmission({ max, maxPerCustomer: 1, reserved: 2 });
+			expect(await admission.acquire({ ...testnet('a'), aroundWrites: true }, 0)).not.toBeNull();
+			expect(await admission.acquire(testnet('a'), 0)).not.toBeNull();
+		}
+	});
+
 	it('keeps places free of testnet writes, and of ledger writes altogether', async () => {
 		const admission = createLockAdmission({ max: 10, maxPerCustomer: 2, reserved: 2 });
 		for (let i = 0; i < 6; i++) expect(await admission.acquire(testnet(`t${i}`), 0)).not.toBeNull();

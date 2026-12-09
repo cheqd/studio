@@ -42,15 +42,20 @@ export type Case = {
 
 const BITSTRING = 'BitstringStatusList';
 
-export function credentialFor(target: Tenant) {
-	return {
+export function credentialFor(target: Tenant, type = CREDENTIAL_OBJECT.type) {
+	const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+	const { proof, ...credential } = {
 		...CREDENTIAL_OBJECT,
+		type,
 		issuer: { id: target.did },
 		credentialStatus: {
 			...CREDENTIAL_OBJECT.credentialStatus,
 			id: `https://resolver.cheqd.net/1.0/identifiers/${target.did}?resourceName=${target.statusListName}&resourceType=StatusList2021Suspension#13338`,
 		},
 	};
+	// The JSON must say what the JWT says. These routes do not read the signature.
+	const jwt = [encode({ alg: 'EdDSA', typ: 'JWT' }), encode({ iss: target.did, vc: credential }), 'c2ln'].join('.');
+	return { ...credential, proof: { ...proof, jwt } };
 }
 
 const resolvedDocument = (h: Harness, did: string) => {

@@ -52,7 +52,8 @@ export function loadMainPoolSettings(env: Environment = process.env): PoolSettin
 
 export function loadLockPoolSettings(env: Environment = process.env): PoolSettings {
 	return {
-		max: positiveInteger(env, 'EXTERNAL_DB_LOCK_POOL_MAX', DEFAULT_LOCK_POOL.max),
+		// At least two: a change of an agent's status holds one while its ledger writes each take another
+		max: Math.max(2, positiveInteger(env, 'EXTERNAL_DB_LOCK_POOL_MAX', DEFAULT_LOCK_POOL.max)),
 		idleTimeoutMillis: positiveInteger(
 			env,
 			'EXTERNAL_DB_LOCK_POOL_IDLE_TIMEOUT_MS',
