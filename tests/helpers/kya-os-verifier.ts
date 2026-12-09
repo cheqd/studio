@@ -45,9 +45,10 @@ export async function kyaOsTool(
 	options: Partial<KyaOsDelegationConfig> & { trustedRootIssuers: string[] }
 ) {
 	const crypto = new NodeCryptoProvider();
+	const identity = await generateIdentity(crypto);
 	const middleware = createKyaOsMiddleware(
 		{
-			identity: await generateIdentity(crypto),
+			identity,
 			session: {},
 			delegation: {
 				didResolver: party.didResolver,
@@ -65,10 +66,16 @@ export async function kyaOsTool(
 		{ scopeId, consentUrl: 'https://consent.example' },
 		async () => ({ content: [{ type: 'text', text: '"allowed"' }] })
 	);
-	return async (delegation: unknown): Promise<string | { error: string; reason: string }> => {
-		const result = await tool({ _kyaos_delegation: delegation } as never);
+	// `args` are the call's own arguments, and `_kyaos_proof` when the agent sends one
+	const call = async (
+		delegation: unknown,
+		args: object = {}
+	): Promise<string | { error: string; reason: string }> => {
+		const result = await tool({ ...args, _kyaos_delegation: delegation } as never);
 		return JSON.parse((result.content[0] as { text: string }).text);
 	};
+	/** The server's DID: the audience of a request proof. */
+	return Object.assign(call, { audience: identity.did });
 }
 
 /** The JWT with its payload changed and its signature kept. */

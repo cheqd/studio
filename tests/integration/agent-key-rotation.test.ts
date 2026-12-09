@@ -1,5 +1,6 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { giveAgentOwnKey } from '../helpers/agent-own-key.js';
 import { createECDH, randomBytes, randomUUID } from 'node:crypto';
 import { kyaOsRelyingParty } from '../helpers/kya-os-verifier.js';
 import { createTestDatabase, type TestDatabase } from './helpers/credo-database.js';
@@ -219,6 +220,7 @@ describe('agent key rotation through the Credo engine (ledger in memory)', { ski
 		const { did } = await engine.createDid('testnet', { id: '' }, alice);
 		const delegate = async () => {
 			const { agentId } = await agents.register(alice, { name: 'd', network: 'testnet', actsForDid: did });
+			await giveAgentOwnKey(agents, alice, agentId);
 			const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
 			const grant = { grantType: 'delegation' as const, scopes: ['read'], expiresAt };
 			const issued = await agents.grantAuthority(alice, agentId, grant);

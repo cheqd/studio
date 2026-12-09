@@ -4,6 +4,7 @@ import { decodeBitstring, getBitstringStatus } from '@credo-ts/cheqd';
 import { CredentialPlugin } from '@veramo/credential-w3c';
 import { Cheqd } from '@cheqd/did-provider-cheqd';
 import { AgentService } from '../../../../src/services/agent/agent-service.js';
+import { giveAgentOwnKey } from '../../../helpers/agent-own-key.js';
 import { documentWithNewKey, ed25519MultibaseFromPublicKeyHex } from '../../../../src/services/agent/agent-keys.js';
 import { CredoEngine } from '../../../../src/services/identity/engine/credo/credo-engine.js';
 import { mapEngineError } from '../../../../src/helpers/engine-errors.js';
@@ -640,6 +641,7 @@ describe('the list of KYA-OS delegations, read by @kya-os/mcp, when the organisa
 			network: 'testnet',
 			actsForDid: organisation,
 		});
+		await giveAgentOwnKey(delegations, alice, agentId);
 		const issued = await delegations.grantAuthority(alice, agentId, {
 			grantType: 'delegation',
 			scopes: ['read'],

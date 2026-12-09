@@ -1202,6 +1202,42 @@
 			"note": ""
 		},
 		{
+			"method": "GET",
+			"path": "/agents/:agentId/own-keys",
+			"openapi": true,
+			"classification": "tenant",
+			"tenantScoped": true,
+			"resourceIds": ["agentId"],
+			"sample": "/agents/00000000-0000-4000-8000-000000000000/own-keys",
+			"unauthenticated": "must-refuse",
+			"coveredBy": ["cases-agents.ts"],
+			"note": ""
+		},
+		{
+			"method": "POST",
+			"path": "/agents/:agentId/own-keys",
+			"openapi": true,
+			"classification": "tenant",
+			"tenantScoped": true,
+			"resourceIds": ["agentId"],
+			"sample": "/agents/00000000-0000-4000-8000-000000000000/own-keys",
+			"unauthenticated": "must-refuse",
+			"coveredBy": ["cases-agents.ts"],
+			"note": ""
+		},
+		{
+			"method": "POST",
+			"path": "/agents/:agentId/own-keys/challenge",
+			"openapi": true,
+			"classification": "tenant",
+			"tenantScoped": true,
+			"resourceIds": ["agentId"],
+			"sample": "/agents/00000000-0000-4000-8000-000000000000/own-keys/challenge",
+			"unauthenticated": "must-refuse",
+			"coveredBy": ["cases-agents.ts"],
+			"note": ""
+		},
+		{
 			"method": "POST",
 			"path": "/agents/:agentId/keys/rotate",
 			"openapi": true,

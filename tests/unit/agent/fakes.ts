@@ -1,4 +1,12 @@
 import { ECDH, createPublicKey, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
+import { keyInUse, noOwnKey, ownKeyExists } from '../../../src/services/agent/agent-errors.js';
+import type {
+	AgentOwnKeyStore,
+	KeyChallengeRecord,
+	NewOwnKey,
+	OwnKeyRecord,
+} from '../../../src/services/agent/agent-own-key-store.js';
+import type { OwnKeyPurpose, OwnKeyType } from '../../../src/services/agent/agent-own-keys.js';
 import type { KeyObject } from 'node:crypto';
 import { v4 as uuidv4 } from 'uuid';
 import type { CustomerEntity } from '../../../src/database/entities/customer.entity.js';
@@ -399,7 +407,52 @@ export async function seedOrganisationDid(world: World, customer: CustomerEntity
 	return did;
 }
 
+/** The in-memory twin of `TypeormAgentOwnKeyStore`. */
+export class FakeOwnKeyStore implements AgentOwnKeyStore {
+	challenges = new Map<string, KeyChallengeRecord & { customerId: string; agentId: string; usedAt?: Date }>();
+	keys: (OwnKeyRecord & { customerId: string })[] = [];
+
+	async createChallenge(
+		customerId: string,
+		agentId: string,
+		challenge: { keyType: OwnKeyType; purpose: OwnKeyPurpose; expiresAt: Date }
+	) {
+		const record = {
+			id: uuidv4(),
+			keyType: challenge.keyType,
+			purpose: challenge.purpose,
+			expiresAt: challenge.expiresAt,
+		};
+		this.challenges.set(record.id, { ...record, customerId, agentId });
+		return record;
+	}
+
+	async useChallenge(customerId: string, agentId: string, id: string, now: Date) {
+		const found = this.challenges.get(id);
+		if (!found || found.customerId !== customerId || found.agentId !== agentId || found.usedAt) return null;
+		if (found.expiresAt <= now) return null;
+		found.usedAt = now;
+		return { id, keyType: found.keyType, purpose: found.purpose, expiresAt: found.expiresAt };
+	}
+
+	async currentKeys(customerId: string, agentId: string) {
+		return this.keys.filter((key) => key.customerId === customerId && key.agentId === agentId && !key.replacedAt);
+	}
+
+	async addKey(key: NewOwnKey, purpose: OwnKeyPurpose) {
+		const current = (await this.currentKeys(key.customerId, key.agentId)).find((k) => k.type === key.type);
+		if (purpose === 'register' && current) throw ownKeyExists(key.type);
+		if (purpose === 'replace' && !current) throw noOwnKey(key.type);
+		if (this.keys.some((k) => k.thumbprint === key.thumbprint)) throw keyInUse();
+		if (current) current.replacedAt = key.provedAt;
+		const record = { ...key, id: uuidv4() };
+		this.keys.push(record);
+		return record;
+	}
+}
+
 export class FakeStore implements AgentStore {
+	readonly ownKeys = new FakeOwnKeyStore();
 	agents = new Map<string, AgentRecord>();
 	cards: AgentCardRecord[] = [];
 	grants = new Map<string, AuthorityGrantWithStatus>();

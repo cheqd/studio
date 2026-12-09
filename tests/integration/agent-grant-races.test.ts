@@ -2,6 +2,8 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { CustomerEntity } from '../../src/database/entities/customer.entity.js';
+import { giveAgentOwnKey, makeAgentKey } from '../helpers/agent-own-key.js';
+import { signKeyProof } from '../../src/services/agent/agent-own-keys.js';
 import { FakeEngine, World, seedOrganisationDid } from '../unit/agent/fakes.js';
 import {
 	bindDuringSuspension,
@@ -92,7 +94,10 @@ describe('overlapping changes to one grant (Postgres)', { skip }, () => {
 			newAgent: async () => {
 				const actsForDid = await seedOrganisationDid(world, customer);
 				await saveDid(actsForDid);
-				return services[0].register(customer, { name: 'a', network: 'testnet', actsForDid });
+				const agent = await services[0].register(customer, { name: 'a', network: 'testnet', actsForDid });
+				// The key a delegation names
+				await giveAgentOwnKey(services[0], customer, agent.agentId);
+				return agent;
 			},
 		};
 	});
@@ -234,6 +239,79 @@ describe('overlapping changes to one grant (Postgres)', { skip }, () => {
 		const list = async (query: object) =>
 			(await new CredentialStatusService().listStatusList({ did, ...query } as never, customer)).data?.total;
 		assert.deepEqual([await list({}), await list({ listType: 'BitstringStatusList' })], [2, 0]);
+	});
+
+	it('keeps the keys agents hold themselves: one use per challenge, one key per type, no key twice', async () => {
+		const [one, two] = setup.services;
+		const { agentId } = await setup.newAgent();
+		const settle = (work: Promise<unknown>) =>
+			work.then(
+				() => 'ok',
+				(error: { status?: number; code?: string }) => `${error.status} ${error.code}`
+			);
+		const key = makeAgentKey('P-256');
+		const { claims } = await one.ownKeyChallenge(customer, agentId, { type: 'P-256', purpose: 'register' });
+		const proof = await signKeyProof(key.jwk, claims, key.sign);
+		const same = await Promise.all([
+			settle(one.registerOwnKey(customer, agentId, { proof })),
+			settle(two.registerOwnKey(customer, agentId, { proof })),
+		]);
+		assert.deepEqual(same.sort(), ['400 key_proof_invalid', 'ok']);
+		// Two keys of one type at once, on two instances: one is registered
+		const other = await setup.newAgent();
+		const register = async (service: typeof one) => {
+			const fresh = makeAgentKey('P-256');
+			const challenge = await service.ownKeyChallenge(customer, other.agentId, {
+				type: 'P-256',
+				purpose: 'register',
+			});
+			return settle(
+				service.registerOwnKey(customer, other.agentId, {
+					proof: await signKeyProof(fresh.jwk, challenge.claims, fresh.sign),
+				})
+			);
+		};
+		assert.deepEqual((await Promise.all([register(one), register(two)])).sort(), ['409 conflict', 'ok']);
+		// The first agent's key, for the second agent
+		const reuse = await one.ownKeyChallenge(customer, other.agentId, { type: 'P-256', purpose: 'replace' });
+		assert.equal(
+			await settle(
+				one.registerOwnKey(customer, other.agentId, {
+					proof: await signKeyProof(key.jwk, reuse.claims, key.sign),
+				})
+			),
+			'409 key_in_use'
+		);
+		const rows = await db.query<{ keyType: string; replacedAt: Date | null }>(
+			`SELECT "keyType", "replacedAt" FROM "agentOwnKey" WHERE "agentId" IN ($1, $2) AND "keyType" = 'P-256'`,
+			[agentId, other.agentId]
+		);
+		assert.equal(rows.filter((row) => row.replacedAt === null).length, 2);
+	});
+
+	it('takes the own-key tables away and puts them back', async () => {
+		const { StudioMigrations1791702800000 } =
+			await import('../../src/database/migrations/1791702800000-studio-migrations.js');
+		const runner = db.studio.Connection.instance.dbConnection.createQueryRunner();
+		const migration = new StudioMigrations1791702800000();
+		const tables = async () =>
+			(
+				await db.query<{ name: string }>(
+					`SELECT tablename AS name FROM pg_tables WHERE tablename IN ('agentOwnKey', 'agentKeyChallenge') ORDER BY 1`
+				)
+			).map((row) => row.name);
+		try {
+			await runner.startTransaction();
+			await migration.down(runner);
+			await runner.commitTransaction();
+			assert.deepEqual(await tables(), []);
+			await runner.startTransaction();
+			await migration.up(runner);
+			await runner.commitTransaction();
+			assert.deepEqual(await tables(), ['agentKeyChallenge', 'agentOwnKey']);
+		} finally {
+			await runner.release();
+		}
 	});
 
 	it('many requests at once, on both instances, with nothing held in order', async () => {

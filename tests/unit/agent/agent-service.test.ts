@@ -8,6 +8,7 @@ import { keysFromDidDocument } from '../../../src/services/agent/agent-keys.js';
 import { customerA, customerB, newWorld, seedOrganisationDid } from './fakes.js';
 import type { FakeStore, World } from './fakes.js';
 import type { IdentityEngine } from '../../../src/services/identity/engine/identity-engine.js';
+import { giveAgentOwnKey } from '../../helpers/agent-own-key.js';
 
 let world: World;
 let store: FakeStore;
@@ -619,6 +620,7 @@ describe('authority grants', () => {
 		it('is issued, labelled untested, with a status entry that a revocation sets when the flag is on', async () => {
 			kyaOs = true;
 			const { agent } = await setup();
+			await giveAgentOwnKey(service, customerA, agent.agentId);
 			const issued = await service.grantAuthority(customerA, agent.agentId, {
 				grantType: 'delegation',
 				scopes: ['read'],

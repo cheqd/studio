@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { Request, Response } from 'express';
 import { AgentController } from '../../../src/controllers/api/agent.js';
 import { AgentService } from '../../../src/services/agent/agent-service.js';
+import { giveAgentOwnKey } from '../../helpers/agent-own-key.js';
 import { LedgerUnavailableError } from '../../../src/services/identity/ledger-lock.js';
 import { StatusListsNotSignedError } from '../../../src/services/identity/engine/errors.js';
 import { AGENT_EVENT_TYPES } from '../../../src/types/agent.js';
@@ -84,8 +85,15 @@ async function newAgent(customer = customerA, extra: Record<string, unknown> = {
 	return { agent, organisation, params: { agentId: agent.agentId } };
 }
 
-const grant = async (agentId: string, input: Record<string, unknown>, customer = customerA) =>
-	agents.grantAuthority(customer, agentId, input as never);
+const grant = async (agentId: string, input: Record<string, unknown>, customer = customerA) => {
+	// A delegation names a key the agent holds itself
+	if (
+		input.grantType === 'delegation' &&
+		(await store.ownKeys.currentKeys(customer.customerId, agentId)).length === 0
+	)
+		await giveAgentOwnKey(agents, customer, agentId);
+	return agents.grantAuthority(customer, agentId, input as never);
+};
 
 const NOT_FOUND_BODY = { error: 'Agent not found', code: 'not_found' };
 

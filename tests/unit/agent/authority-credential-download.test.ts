@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { giveAgentOwnKey } from '../../helpers/agent-own-key.js';
 import type { Request, Response } from 'express';
 import { AgentController } from '../../../src/controllers/api/agent.js';
 import { AgentService } from '../../../src/services/agent/agent-service.js';
@@ -164,6 +165,7 @@ describe('GET /agents/{agentId}/authority/{grantId}/credential', () => {
 
 	it('stores a KYA-OS delegation as issued (JWT)', async () => {
 		const { agent } = await newAgent();
+		await giveAgentOwnKey(agents, customerA, agent.agentId);
 		const issued = await agents.grantAuthority(customerA, agent.agentId, {
 			grantType: 'delegation',
 			scopes: ['read'],
