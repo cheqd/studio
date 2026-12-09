@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.21.0-develop.25](https://github.com/cheqd/studio/compare/3.21.0-develop.24...3.21.0-develop.25) (2026-12-08)
+
+### Bug Fixes
+
+* match credential JSON with its signed JWT ([b8d2b0b](https://github.com/cheqd/studio/commit/b8d2b0b9ecc8345abe539afaec4c4bd479c2b568))
+* verify credential JSON and presented credentials ([#965](https://github.com/cheqd/studio/issues/965)) ([e02b3f9](https://github.com/cheqd/studio/commit/e02b3f9c79eacff4271eeb8d6c4c6b10247edf8f))
+* verify each credential in a presentation ([ad50cd4](https://github.com/cheqd/studio/commit/ad50cd46aa17696d018a17cd02eb74bef84df669))
+
 ## [3.21.0-develop.24](https://github.com/cheqd/studio/compare/3.21.0-develop.23...3.21.0-develop.24) (2026-12-08)
 
 ### Bug Fixes
