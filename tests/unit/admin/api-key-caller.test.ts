@@ -51,14 +51,24 @@ const service = APIKeyService.instance;
 let touched: ReturnType<typeof jest.spyOn>[];
 beforeEach(() => {
 	jest.spyOn(eventTracker, 'notify').mockResolvedValue(undefined as never);
+	// The test entities hold plain keys, so "decrypting" returns them as they are
+	jest.spyOn(service, 'decryptAPIKey').mockImplementation(async (stored) => stored);
 	jest.spyOn(service, 'authenticate').mockResolvedValue(entity(PRESENTED) as never);
 	touched = [
 		jest.spyOn(service, 'countActive').mockResolvedValue(0),
 		jest.spyOn(service, 'create').mockResolvedValue(entity('caas_new') as never),
-		jest.spyOn(service, 'update').mockResolvedValue(entity(OTHER) as never),
-		jest.spyOn(service, 'revoke').mockImplementation(async (key) => ({ ...entity(key), revoked: true }) as never),
+		jest.spyOn(service, 'updateEntity').mockImplementation(
+			async (existing, changes) =>
+				({
+					...existing,
+					...Object.fromEntries(Object.entries(changes).filter(([, value]) => value !== undefined)),
+				}) as never
+		),
 		jest.spyOn(service, 'find').mockResolvedValue([entity(PRESENTED), entity(OTHER)] as never),
 		jest.spyOn(service, 'getOwned').mockImplementation(async (key) => entity(key) as never),
+		jest
+			.spyOn(service, 'getOwnedById')
+			.mockImplementation(async (id) => entity(id === sha256(PRESENTED) ? PRESENTED : OTHER) as never),
 		jest.spyOn(service, 'findOne').mockImplementation(async (where) => {
 			// The newest key of the customer is the other one
 			const { fingerprint } = where as { fingerprint?: string };
@@ -77,6 +87,14 @@ const cases: [string, Action, { body?: unknown; query?: unknown }, number][] = [
 	['extend the presented key', 'update', { body: { apiKey: PRESENTED, expiresAt: new Date() } }, 200],
 	['read another key', 'get', { query: { apiKey: OTHER } }, 200],
 	['revoke another key', 'revoke', { body: { apiKey: OTHER } }, 200],
+	['read another key by identifier', 'get', { query: { apiKeyId: sha256(OTHER) } }, 200],
+	['revoke another key by identifier', 'revoke', { body: { apiKeyId: sha256(OTHER) } }, 200],
+	[
+		'revoke another key, naming it by identifier beside the presented key',
+		'revoke',
+		{ body: { apiKey: PRESENTED, apiKeyId: sha256(OTHER) } },
+		200,
+	],
 ];
 
 describe('API key routes called with an API key', () => {
@@ -88,7 +106,10 @@ describe('API key routes called with an API key', () => {
 	});
 
 	it('returns the presented key, not the newest one, when no key is named', async () => {
-		expect(await call('get', await apiKeyLocals())).toMatchObject({ status: 200, body: { apiKey: PRESENTED } });
+		expect(await call('get', await apiKeyLocals())).toMatchObject({
+			status: 200,
+			body: { apiKeyId: sha256(PRESENTED) },
+		});
 	});
 
 	it('can read and revoke itself', async () => {
@@ -96,7 +117,11 @@ describe('API key routes called with an API key', () => {
 		expect(await call('get', locals, { query: { apiKey: PRESENTED } })).toMatchObject({ status: 200 });
 		expect(await call('revoke', locals, { body: { apiKey: PRESENTED } })).toMatchObject({
 			status: 200,
-			body: { apiKey: PRESENTED, revoked: true },
+			body: { apiKeyId: sha256(PRESENTED), revoked: true },
+		});
+		expect(await call('revoke', locals, { body: { apiKeyId: sha256(PRESENTED) } })).toMatchObject({
+			status: 200,
+			body: { apiKeyId: sha256(PRESENTED), revoked: true },
 		});
 	});
 });
@@ -108,6 +133,6 @@ describe('API key routes called from a signed-in session', () => {
 	});
 
 	it('gets the newest key when no key is named', async () => {
-		expect(await call('get', locals)).toMatchObject({ status: 200, body: { apiKey: OTHER } });
+		expect(await call('get', locals)).toMatchObject({ status: 200, body: { apiKeyId: sha256(OTHER) } });
 	});
 });

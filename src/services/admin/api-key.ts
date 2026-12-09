@@ -101,14 +101,29 @@ export class APIKeyService {
 		},
 		options?: APIServiceOptions
 	) {
-		const { apiKey, name, expiresAt, customer, revoked, user } = item;
-		const { decryptionNeeded } = options || {};
-
+		const { apiKey, ...changes } = item;
 		const existingAPIKey = await this.get(apiKey);
 
 		if (!existingAPIKey) {
 			throw new Error(`API key not found`);
 		}
+		return this.updateEntity(existingAPIKey, changes, options);
+	}
+
+	/** Applies changes to a key already looked up (and checked) by the caller. */
+	public async updateEntity(
+		existingAPIKey: APIKeyEntity,
+		changes: {
+			name?: string;
+			expiresAt?: Date;
+			revoked?: boolean;
+			customer?: CustomerEntity;
+			user?: UserEntity;
+		},
+		options?: APIServiceOptions
+	) {
+		const { name, expiresAt, customer, revoked, user } = changes;
+		const { decryptionNeeded } = options || {};
 		if (name) {
 			existingAPIKey.name = name;
 		}
@@ -140,6 +155,27 @@ export class APIKeyService {
 			},
 			options
 		);
+	}
+
+	/**
+	 * A key with all but a few characters hidden, for lists and other responses after creation: the prefix, then the
+	 * first and last four characters of the secret part. A value too short to hide safely shows only the prefix.
+	 */
+	public static maskAPIKey(apiKey: string): string {
+		const prefix = `${API_KEY_PREFIX}_`;
+		const head = apiKey.startsWith(prefix) ? prefix : '';
+		const secret = apiKey.slice(head.length);
+		if (secret.length < 32) return `${head}...`;
+		return `${head}${secret.slice(0, 4)}...${secret.slice(-4)}`;
+	}
+
+	/** The masked form of a stored (encrypted) key. A row that cannot be decrypted shows only the prefix. */
+	public async maskStoredAPIKey(encryptedAPIKey: string): Promise<string> {
+		try {
+			return APIKeyService.maskAPIKey(await this.decryptAPIKey(encryptedAPIKey));
+		} catch {
+			return `${API_KEY_PREFIX}_...`;
+		}
 	}
 
 	public async decryptAPIKey(apiKey: string) {
@@ -198,6 +234,25 @@ export class APIKeyService {
 			return null;
 		}
 		return await this.get(apiKey, options);
+	}
+
+	/**
+	 * Looks a key up by its identifier (`apiKeyId`, the SHA-256 fingerprint of the key), for a key that belongs to
+	 * `customer` and is not revoked. A key that is unknown, revoked or owned by someone else returns null, so they
+	 * cannot be told apart. The identifier is not a credential: it never authenticates a request.
+	 */
+	public async getOwnedById(apiKeyId: string, customer: CustomerEntity) {
+		if (!customer?.customerId || !apiKeyId) {
+			return null;
+		}
+		const apiKeyEntity = await this.apiKeyRepository.findOne({
+			where: { fingerprint: apiKeyId },
+			relations: { customer: true, user: true },
+		});
+		if (!apiKeyEntity || apiKeyEntity.revoked || apiKeyEntity.customer?.customerId !== customer.customerId) {
+			return null;
+		}
+		return apiKeyEntity;
 	}
 
 	/** Looks a key up and checks it is not revoked. It does not check expiry: use `authenticate` for requests. */
