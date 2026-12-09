@@ -82,6 +82,7 @@ describe('verifyWithCopies', () => {
 			load: async (url) => ({ documentUrl: url, document: {} }),
 			loadPublished: async () => published,
 			ownCopy: 'published',
+			refuse: (message) => refusal(new Error(message)),
 			verify: async (load) => {
 				const copy = copyOf((await load('https://schema.org')).document);
 				// The same copy for every read of an attempt, with and without the slash
@@ -148,6 +149,7 @@ describe('verifyWithCopies', () => {
 			load,
 			loadPublished: async () => published,
 			ownCopy: 'published',
+			refuse: (message) => refusal(new Error(message)),
 			verify: async (loader) => {
 				try {
 					await loader('https://example.com/context');
@@ -162,6 +164,10 @@ describe('verifyWithCopies', () => {
 			isCovered: async () => true,
 		});
 		expect(result).toEqual({ valid: true, copy: 'published' });
-		expect(load).toHaveBeenLastCalledWith('https://schema.org');
+		// Each address once, from the engine's loader
+		expect(load.mock.calls.map(([url]) => url).sort()).toEqual([
+			'https://example.com/context',
+			'https://schema.org',
+		]);
 	});
 });
