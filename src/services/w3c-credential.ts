@@ -84,7 +84,8 @@ export class CheqdW3CVerifiableCredential extends CommonReturn implements ICheqd
 		};
 		credential.issuanceDate = new Date((decoded.nbf as number) * 1000).toISOString();
 		credential.credentialStatus = decoded.vc.credentialStatus;
-		credential.credentialSubject.id = decoded.sub as string;
+		// Without `sub` the id stays the one in `vc`
+		if (decoded.sub) credential.credentialSubject.id = decoded.sub;
 		credential.proof = {
 			type: JWT_PROOF_TYPE,
 			jwt: jwt,

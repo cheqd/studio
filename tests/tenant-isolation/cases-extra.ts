@@ -43,10 +43,8 @@ const fakeResponse = (body: unknown) => ({
 	text: async () => JSON.stringify(body),
 });
 
-const accreditationFor = (t: Tenant) => ({
-	...credentialFor(t),
-	type: ['VerifiableCredential', 'VerifiableAuthorisationForTrustChain'],
-});
+const accreditationFor = (t: Tenant) =>
+	credentialFor(t, ['VerifiableCredential', 'VerifiableAuthorisationForTrustChain']);
 
 const accreditationBody = (t: Tenant) => ({ didUrl: `${t.did}/resources/${t.resourceId}` });
 

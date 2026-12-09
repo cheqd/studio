@@ -16,6 +16,7 @@ import type {
 	VerifyPresentationResponseQuery,
 } from '../../types/presentation.js';
 import { isIssuerDidDeactivated } from '../../services/helpers.js';
+import { credentialContentError, presentationContentError } from '../../helpers/signed-content.js';
 import { OperationCategoryNameEnum, OperationNameEnum } from '../../types/constants.js';
 import { eventTracker } from '../../services/track/tracker.js';
 import type { IFeePaymentOptions, IPresentationTrack, ITrackOperation } from '../../types/track.js';
@@ -145,6 +146,15 @@ export class PresentationController {
 	public async createPresentation(request: Request, response: Response) {
 		const { credentials, holderDid, verifierDid, challenge } = request.body as CreatePresentationRequestBody;
 
+		for (const credential of credentials) {
+			const mismatch = credentialContentError(credential);
+			if (mismatch) {
+				return response.status(StatusCodes.BAD_REQUEST).json({
+					error: mismatch.message,
+				} satisfies UnsuccessfulCreatePresentationResponseBody);
+			}
+		}
+
 		try {
 			const result = await (
 				await new IdentityServiceStrategySetup(response.locals.customer.customerId).routed('presentation')
@@ -261,6 +271,14 @@ export class PresentationController {
 		// Extract request parameters from query
 		const { verifyStatus, allowDeactivatedDid } = request.query as VerifyPresentationResponseQuery;
 
+		const mismatch = presentationContentError(presentation);
+		if (mismatch) {
+			return response.status(StatusCodes.BAD_REQUEST).json({
+				verified: false,
+				error: `verify: ${mismatch.message}`,
+			} satisfies UnsuccessfulVerifyCredentialResponseBody);
+		}
+
 		// Get strategy e.g. postgres or local
 		const identityServiceStrategySetup = new IdentityServiceStrategySetup(response.locals.customer.customerId);
 		// create cheqd presentation from w3c presentation
@@ -313,9 +331,9 @@ export class PresentationController {
 					error: `Credential issuer DID is deactivated`,
 				} satisfies UnsuccessfulVerifyCredentialResponseBody);
 			}
-			// verify presentation
+			// verify presentation, without the status lists that the fee payment added to its credentials
 			const result = await engine.verifyPresentation(
-				cheqdPresentation,
+				new CheqdW3CVerifiablePresentation(presentation),
 				{
 					verifyStatus,
 					policies,
