@@ -103,3 +103,30 @@ export function summariseGrant(input: GrantSummaryInput): string {
 	}
 	return line.length > MAX_LINE ? `${line.slice(0, MAX_LINE - 1)}…` : line;
 }
+
+/**
+ * The key a grant's credential is bound to, for display: public identifiers only.
+ *  - `agent`: a key the agent holds itself, as its did:key (a delegation's subject, a mandate's `cnf`).
+ *  - `studio`: the P-256 key in the agent's DID, which Studio holds. `didKey` is null: that key is a verification
+ *    method of the agent's DID, listed by the keys route with `usedBy` `ap2`, not a did:key.
+ * Null for grants not bound to a key (acts-for, tool-scope) and for delegations made before Studio kept their subject.
+ */
+export interface BoundKey {
+	didKey: string | null;
+	heldBy: 'agent' | 'studio';
+}
+
+const isDidKey = (value: unknown): value is string => typeof value === 'string' && value.startsWith('did:key:');
+
+export function boundKeyOf(input: Pick<GrantSummaryInput, 'grantType' | 'claims'>): BoundKey | null {
+	if (input.grantType === 'delegation') {
+		const subject = input.claims?.subjectDid;
+		return isDidKey(subject) ? { didKey: subject, heldBy: 'agent' } : null;
+	}
+	if (input.grantType === 'mandate') {
+		// A mandate without the agent's own key is bound to the one in its DID, older mandates included
+		const holder = input.claims?.holderKey;
+		return isDidKey(holder) ? { didKey: holder, heldBy: 'agent' } : { didKey: null, heldBy: 'studio' };
+	}
+	return null;
+}

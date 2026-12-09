@@ -408,6 +408,49 @@ describe('replacing a key', () => {
 		expect(store.grants.get(mandate.grant.id)?.claims).toMatchObject({ holderKey: pAnswer.didKey });
 	});
 
+	it('lists which key each grant is bound to and who holds it, for its owner only', async () => {
+		const agent = await newAgent();
+		const studioMandate = await service.grantAuthority(customerA, agent.agentId, {
+			grantType: 'mandate',
+			mandate: { type: 'payment', constraints: [{ type: 'payment.amount_range', currency: 'USD', max: 5 }] },
+		});
+		const ed = await giveAgentOwnKey(service, customerA, agent.agentId, 'Ed25519');
+		const p256 = await giveAgentOwnKey(service, customerA, agent.agentId, 'P-256');
+		const delegation = await service.grantAuthority(customerA, agent.agentId, {
+			grantType: 'delegation',
+			scopes: ['r'],
+			expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+		});
+		const ownMandate = await service.grantAuthority(customerA, agent.agentId, {
+			grantType: 'mandate',
+			mandate: { type: 'payment', constraints: [{ type: 'payment.amount_range', currency: 'USD', max: 5 }] },
+		});
+		const tools = await service.grantAuthority(customerA, agent.agentId, { grantType: 'tool-scope', tools: ['t'] });
+		const boundKeys = async () =>
+			new Map((await service.listAuthority(customerA, agent.agentId)).map((grant) => [grant.id, grant.boundKey]));
+
+		const listed = await boundKeys();
+		expect(listed.get(delegation.grant.id)).toEqual({ didKey: ed.didKey, heldBy: 'agent' });
+		expect(listed.get(ownMandate.grant.id)).toEqual({ didKey: p256.didKey, heldBy: 'agent' });
+		expect(listed.get(studioMandate.grant.id)).toEqual({ didKey: null, heldBy: 'studio' });
+		expect(listed.get(tools.grant.id)).toBeNull();
+
+		// A replaced key is still named by the grants bound to it
+		const replacement = makeAgentKey('Ed25519');
+		const answer = await service.registerOwnKey(customerA, agent.agentId, {
+			proof: await signKeyProof(
+				replacement.jwk,
+				await challenge(agent.agentId, 'Ed25519', 'replace'),
+				replacement.sign
+			),
+		});
+		expect((await boundKeys()).get(delegation.grant.id)).toEqual({ didKey: ed.didKey, heldBy: 'agent' });
+		expect(answer.didKey).not.toBe(ed.didKey);
+
+		// Another account sees neither the grants nor their keys
+		expect(await codeOf(service.listAuthority(customerB, agent.agentId))).toBe('404 not_found');
+	});
+
 	it('refuses an expiry change, leaving the old delegation in force, when the key is replaced while it is signed', async () => {
 		const agent = await newAgent();
 		await giveAgentOwnKey(service, customerA, agent.agentId, 'Ed25519');

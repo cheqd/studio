@@ -47,6 +47,19 @@ agent cannot be granted to or changed, and a revoked grant is `revoked` whatever
 appears only on `GET /agents/{id}/authority`. `GET .../authority` rows carry `status` and `summary` and omit the
 credential-handle fields, as before.
 
+`GET .../authority` rows also carry `boundKey`, the key the grant's credential is bound to, as
+`{ didKey: string | null, heldBy: 'agent' | 'studio' } | null`. Public identifiers only; it is read from what Studio
+kept at grant time (`authorityGrant.claims`), so listing makes no ledger call.
+
+| Grant | `boundKey` |
+|---|---|
+| `delegation` | `{ didKey: <subject>, heldBy: 'agent' }`, the Ed25519 key the agent holds itself. `null` for a delegation made before Studio kept its subject. |
+| `mandate` | `{ didKey: <cnf key>, heldBy: 'agent' }` when bound to the agent's own P-256 key, otherwise `{ didKey: null, heldBy: 'studio' }`: the P-256 key in the agent's DID, listed by `GET /agents/{id}/keys` with `usedBy` `ap2`. |
+| `acts-for`, `tool-scope` | `null` |
+
+After the agent replaces a key, a grant keeps naming the old key (compare `didKey` with `GET .../own-keys`) until it is
+granted again or, for a mandate, its expiry is changed.
+
 ## Granting authority: limits
 
 - One `acts-for` grant per agent. `POST /agents/{id}/authority` with `grantType: 'acts-for'` answers

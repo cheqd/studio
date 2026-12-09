@@ -37,7 +37,7 @@ import {
 import { viewKeys } from './agent-key-view.js';
 import type { AgentKeyView, KeyHistory } from './agent-key-view.js';
 import type { AgentKeyType } from './agent-keys.js';
-import { summariseGrant } from './grant-summary.js';
+import { boundKeyOf, summariseGrant } from './grant-summary.js';
 import { AGENT_CARD_RESOURCE_TYPE, buildAgentCard, signAgentCard } from './agent-card.js';
 import type { AgentCardActsFor, AgentCardInput } from './agent-card.js';
 import { assertionKeys, didSigner, engineMethod, requireCapabilities, resolveDidKeys } from './agent-engine.js';
@@ -804,6 +804,7 @@ export class AgentService {
 			expiresAt: grant.expiresAt ?? null,
 			revokedAt: grant.revokedAt ?? null,
 			hasCredential: stored.has(grant.id),
+			boundKey: boundKeyOf(grant),
 		}));
 	}
 

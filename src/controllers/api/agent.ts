@@ -1116,7 +1116,7 @@ export class AgentController {
 	 *   get:
 	 *     tags: [ Agents ]
 	 *     summary: List the authority grants of an agent.
-	 *     description: Returns every grant of the agent, live and revoked, newest first. A grant is `active`, `revoked` or `expired`. The credential itself is not returned here. `hasCredential` says whether Studio holds a copy that the owner can download from `GET /agents/{agentId}/authority/{grantId}/credential`; grants made before Studio kept credentials have none. An agent that is not yours, or does not exist, is a 404.
+	 *     description: Returns every grant of the agent, live and revoked, newest first. A grant is `active`, `revoked` or `expired`. The credential itself is not returned here. `hasCredential` says whether Studio holds a copy that the owner can download from `GET /agents/{agentId}/authority/{grantId}/credential`; grants made before Studio kept credentials have none. `boundKey` says which key each delegation or mandate is bound to and who holds it. An agent that is not yours, or does not exist, is a 404.
 	 *     parameters:
 	 *       - name: agentId
 	 *         in: path
@@ -1165,6 +1165,18 @@ export class AgentController {
 	 *                       hasCredential:
 	 *                         type: boolean
 	 *                         description: True when Studio holds a copy of the grant's current credential (after an expiry change, the replacement).
+	 *                       boundKey:
+	 *                         type: object
+	 *                         nullable: true
+	 *                         description: The key the grant's credential is bound to. Public identifiers only. A delegation names its subject, a key the agent holds itself (`heldBy` `agent`); a delegation made before Studio kept its subject has null. A mandate names the agent's own P-256 key when it was bound to one (`heldBy` `agent`), otherwise the P-256 key in the agent's DID, which Studio holds (`heldBy` `studio`, `didKey` null; that key is listed by `GET /agents/{agentId}/keys` with `usedBy` `ap2`). Null for `acts-for` and `tool-scope`. After the agent replaces a key, a grant still names the old key until it is granted again or, for a mandate, its expiry is changed.
+	 *                         properties:
+	 *                           didKey:
+	 *                             type: string
+	 *                             nullable: true
+	 *                             example: did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK
+	 *                           heldBy:
+	 *                             type: string
+	 *                             enum: [agent, studio]
 	 *       400:
 	 *         $ref: '#/components/schemas/AgentInvalidRequest'
 	 *       401:
