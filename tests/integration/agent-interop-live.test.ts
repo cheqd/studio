@@ -32,7 +32,7 @@ import { createTestDatabase, type TestDatabase } from './helpers/credo-database.
  *
  *   npx tsx --import ./tests/integration/hooks/register-credo.mjs --test tests/integration/agent-interop-live.test.ts
  *
- * About 14 transactions, 2 of them new DIDs.
+ * About 14 transactions, 2 of them new DIDs. In December 2026 a run cost about 13,400 testnet CHEQ.
  */
 const adminUrl = process.env.CREDO_TEST_DATABASE_URL;
 const payerKey = process.env.CREDO_LIVE_PAYER_PRIVATE_KEY;
