@@ -189,7 +189,7 @@ delegations are not: KYA-OS refuses one signed by a key that is no longer under 
 replacing that key, or keep the old key listed until they expire. An organisation left with no Ed25519 key cannot
 publish a revocation (409 `issuer_key_unsupported`); KYA-OS refuses all its delegations meanwhile.
 
-What a relying party using `@kya-os/mcp` (checked with 1.23.0) has to configure:
+What a relying party using `@kya-os/mcp` (checked with 1.23.0 and 1.28.0) has to configure:
 
 - its did:cheqd resolver (`cheqdResolver` from `@kya-os/mcp/cheqd`) and the organisation DID in `trustedRootIssuers`;
 - a `statusListResolver` built from `createRevocationChecker` and `createStatusListProofVerifier`

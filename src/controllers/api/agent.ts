@@ -1268,7 +1268,7 @@ export class AgentController {
 	 *       - `acts-for`: an SD-JWT VC saying the agent acts for the issuer. An agent has at most one active or suspended `acts-for` grant: a second is refused with 409 `acts_for_exists` until the first is revoked or has expired.
 	 *       - `tool-scope`: an SD-JWT VC listing the tools the agent may call (`tools`).
 	 *       - `mandate`: an AP2 open mandate as an SD-JWT VC, bound to the agent's P-256 key (`mandate`). **Single hop only**: re-delegation to sub-agents is not supported and any such field is refused.
-	 *       - `delegation`: a KYA-OS delegation (`scopes`, matched exactly) as a VC-JWT, signed with an Ed25519 key the issuer lists under `assertionMethod`. Switched off unless the server sets `ENABLE_KYA_OS_DELEGATIONS`, and labelled `untested`. It names the agent's own Ed25519 key (`POST /agents/{agentId}/own-keys`) as its subject, and the agent's DID in `delegation.metadata.agentDid`, so a KYA-OS server with `holderBinding: "enforce"` accepts it only from the holder of that key (409 `agent_key_required` without one). `expiresAt` is required. KYA-OS refuses it once the key that signed it is no longer under the issuer's `assertionMethod`; if the agent replaces its key, grant again.
+	 *       - `delegation`: a KYA-OS delegation (`scopes`, matched exactly) as a VC-JWT, signed with an Ed25519 key the issuer lists under `assertionMethod`. Switched off unless the server sets `ENABLE_KYA_OS_DELEGATIONS`. Checked against `@kya-os/mcp` 1.23.0 and 1.28.0 on the cheqd testnet. It names the agent's own Ed25519 key (`POST /agents/{agentId}/own-keys`) as its subject, and the agent's DID in `delegation.metadata.agentDid`, so a KYA-OS server with `holderBinding: "enforce"` accepts it only from the holder of that key (409 `agent_key_required` without one). `expiresAt` is required. KYA-OS refuses it once the key that signed it is no longer under the issuer's `assertionMethod`; if the agent replaces its key, grant again.
 	 *     parameters:
 	 *       - name: agentId
 	 *         in: path
@@ -1364,9 +1364,6 @@ export class AgentController {
 	 *                       enum: [sd-jwt-vc, jwt]
 	 *                     value:
 	 *                       description: The compact SD-JWT VC, or the compact VC-JWT for a delegation (a string).
-	 *                 label:
-	 *                   type: string
-	 *                   enum: [untested]
 	 *       400:
 	 *         $ref: '#/components/schemas/AgentInvalidRequest'
 	 *       401:
@@ -1438,7 +1435,6 @@ export class AgentController {
 				body: {
 					grant: grantResponse(issued.grant),
 					credential: issued.credential,
-					...(issued.label ? { label: issued.label } : {}),
 				},
 			};
 		});
