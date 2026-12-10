@@ -1352,11 +1352,21 @@ export class AgentService {
 		return { ...ownKeyView(key), ...(replaced ? { replaced } : {}) };
 	}
 
-	/** The keys the agent holds itself and has proved, at most one of each type. */
-	async listOwnKeys(customerIn: CustomerEntity | undefined, agentId: string): Promise<OwnKeyView[]> {
+	/**
+	 * The keys the agent holds itself and has proved: those in use, at most one of each type, or with
+	 * `includeReplaced` every key it has registered, oldest first, a replaced one with its `replacedAt`.
+	 */
+	async listOwnKeys(
+		customerIn: CustomerEntity | undefined,
+		agentId: string,
+		options: { includeReplaced?: boolean } = {}
+	): Promise<OwnKeyView[]> {
 		const customer = requireCustomer(customerIn);
 		await this.owned(customer, agentId);
-		return (await this.store.ownKeys.currentKeys(customer.customerId, agentId)).map(ownKeyView);
+		const keys = options.includeReplaced
+			? await this.store.ownKeys.allKeys(customer.customerId, agentId)
+			: await this.store.ownKeys.currentKeys(customer.customerId, agentId);
+		return keys.map(ownKeyView);
 	}
 
 	/** The agent's own key of a type, if it has one. */
@@ -2213,6 +2223,8 @@ export interface OwnKeyView {
 	publicKeyJwk: Record<string, unknown>;
 	thumbprint: string;
 	provedAt: Date;
+	/** When another key of its type took its place. Only a replaced key has it. */
+	replacedAt?: Date;
 }
 
 const ownKeyView = (key: OwnKeyRecord): OwnKeyView => ({
@@ -2221,4 +2233,5 @@ const ownKeyView = (key: OwnKeyRecord): OwnKeyView => ({
 	publicKeyJwk: key.jwk,
 	thumbprint: key.thumbprint,
 	provedAt: key.provedAt,
+	...(key.replacedAt ? { replacedAt: key.replacedAt } : {}),
 });

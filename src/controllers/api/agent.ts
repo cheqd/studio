@@ -172,6 +172,10 @@ import type { CallContext } from '../../services/agent/agent-service.js';
  *         provedAt:
  *           type: string
  *           format: date-time
+ *         replacedAt:
+ *           type: string
+ *           format: date-time
+ *           description: When another key of its type took its place. Only a replaced key has it, listed with `include=replaced`.
  *     AgentEvent:
  *       type: object
  *       properties:
@@ -554,6 +558,11 @@ export class AgentController {
 	];
 
 	public static idValidator = [param('agentId').isUUID().withMessage('agentId must be a UUID').bail()];
+
+	public static listOwnKeysValidator = [
+		param('agentId').isUUID().withMessage('agentId must be a UUID').bail(),
+		query('include').optional().isIn(['replaced']).withMessage('include must be replaced').bail(),
+	];
 
 	public static updateValidator = [
 		param('agentId').isUUID().withMessage('agentId must be a UUID').bail(),
@@ -1168,7 +1177,7 @@ export class AgentController {
 	 *                       boundKey:
 	 *                         type: object
 	 *                         nullable: true
-	 *                         description: The key the grant's credential is bound to. Public identifiers only. A delegation names its subject, a key the agent holds itself (`heldBy` `agent`); a delegation made before Studio kept its subject has null. A mandate names the agent's own P-256 key when it was bound to one (`heldBy` `agent`), otherwise the P-256 key in the agent's DID, which Studio holds (`heldBy` `studio`, `didKey` null; that key is listed by `GET /agents/{agentId}/keys` with `usedBy` `ap2`). Null for `acts-for` and `tool-scope`. After the agent replaces a key, a grant still names the old key until it is granted again or, for a mandate, its expiry is changed.
+	 *                         description: The key the grant's credential is bound to. Public identifiers only. A delegation names its subject, a key the agent holds itself (`heldBy` `agent`); a delegation made before agents had keys of their own names the agent's DID as its subject, which KYA-OS does not hold to a key, so it has null. A mandate names the agent's own P-256 key when it was bound to one (`heldBy` `agent`), otherwise the P-256 key in the agent's DID, which Studio holds (`heldBy` `studio`, `didKey` null; that key is listed by `GET /agents/{agentId}/keys` with `usedBy` `ap2`). Null for `acts-for` and `tool-scope`. Null always means the credential is bound to no key. After the agent replaces a key, a grant still names the old key until it is granted again or, for a mandate, its expiry is changed.
 	 *                         properties:
 	 *                           didKey:
 	 *                             type: string
@@ -1629,7 +1638,7 @@ export class AgentController {
 	 *   get:
 	 *     tags: [ Agents ]
 	 *     summary: List the keys the agent holds itself.
-	 *     description: Public keys the agent proved it holds, at most one Ed25519 and one P-256. Studio never holds their private keys. KYA-OS delegations name the Ed25519 key's `didKey` as their subject; mandates are bound to the P-256 key.
+	 *     description: Public keys the agent proved it holds, at most one Ed25519 and one P-256. Studio never holds their private keys. KYA-OS delegations name the Ed25519 key's `didKey` as their subject; mandates are bound to the P-256 key. With `include=replaced`, every key the agent has registered, oldest first, a replaced one with its `replacedAt`, so a grant that names an old key can be matched to it.
 	 *     parameters:
 	 *       - name: agentId
 	 *         in: path
@@ -1637,6 +1646,13 @@ export class AgentController {
 	 *         schema:
 	 *           type: string
 	 *           format: uuid
+	 *       - name: include
+	 *         in: query
+	 *         required: false
+	 *         description: "`replaced` to list the keys the agent has replaced as well."
+	 *         schema:
+	 *           type: string
+	 *           enum: [replaced]
 	 *     responses:
 	 *       200:
 	 *         description: The keys.
@@ -1768,7 +1784,9 @@ export class AgentController {
 		return this.handle(request, response, async () => {
 			const keys = await (
 				await this.services()
-			).agents.listOwnKeys(response.locals.customer, request.params.agentId as string);
+			).agents.listOwnKeys(response.locals.customer, request.params.agentId as string, {
+				includeReplaced: request.query.include === 'replaced',
+			});
 			return response.status(StatusCodes.OK).json({ keys });
 		});
 	};

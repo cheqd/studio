@@ -638,3 +638,27 @@ describe('Idempotency-Key on the ledger-writing agent routes', () => {
 		expect((await store.listAgents(customerA.customerId, { limit: 50, offset: 0 })).total).toBe(3);
 	});
 });
+
+describe('GET /agents/:agentId/own-keys', () => {
+	it('lists replaced keys only with include=replaced, and answers 400 for anything else', async () => {
+		const { body } = await registerViaRoute();
+		const params = { agentId: body.agentId as string };
+		const list = (query: Record<string, string>) =>
+			call({
+				method: 'GET',
+				handler: 'listOwnKeys',
+				validators: V.listOwnKeysValidator,
+				params,
+				query,
+				customer: customerA,
+			});
+		expect(await list({})).toEqual({ status: 200, body: { keys: [] } });
+		expect(await list({ include: 'replaced' })).toEqual({ status: 200, body: { keys: [] } });
+		const refused = await list({ include: 'all' });
+		expect(refused.status).toBe(400);
+		expect(refused.body).toMatchObject({ code: 'invalid_request' });
+		const spy = jest.spyOn(store.ownKeys, 'allKeys');
+		await list({ include: 'replaced' });
+		expect(spy).toHaveBeenCalledTimes(1);
+	});
+});
