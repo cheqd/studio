@@ -339,7 +339,8 @@ test('[Negative] It fails to issue credential when statusListIndex does not matc
 		},
 	});
 	expect(issueResponse).not.toBeOK();
-	expect(issueResponse.status()).toBe(StatusCodes.INTERNAL_SERVER_ERROR);
+	expect(issueResponse.status()).toBe(StatusCodes.BAD_REQUEST);
 	const errorBody = await issueResponse.json();
-	expect(errorBody.error).toContain('Expected statusListIndex');
+	expect(errorBody.code).toBe('status_list_index_not_available');
+	expect(errorBody.error).toContain('Leave statusListIndex out');
 });

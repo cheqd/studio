@@ -1,5 +1,409 @@
 # Changelog
 
+## [3.22.0-develop.1](https://github.com/cheqd/studio/compare/3.21.4...3.22.0-develop.1) (2026-12-10)
+
+### Features
+
+* **agents:** add tables for keys agents hold themselves ([5dd61e5](https://github.com/cheqd/studio/commit/5dd61e56150f2bf72c1e8ea21b230e9055a55232))
+* **agents:** complete the AP2 open mandate check ([bc737ae](https://github.com/cheqd/studio/commit/bc737aea16ba4f14cbf984341657e96f99ff472c))
+* **agents:** issue delegations KYA-OS accepts, and complete the AP2 mandate check ([#954](https://github.com/cheqd/studio/issues/954)) ([05f7294](https://github.com/cheqd/studio/commit/05f7294d92d43bcfb7cb0e64d9d215d9335e692d))
+* **agents:** issue KYA-OS delegations its verifier accepts ([fc15a46](https://github.com/cheqd/studio/commit/fc15a46722677f4d6b1f2b67b6697848ce41d1ce))
+* **agents:** let an agent register its own keys and be bound to them ([b539b8e](https://github.com/cheqd/studio/commit/b539b8ef23041b06f126d59fc4332175dfaef45b))
+* **agents:** say which key each listed grant is bound to ([ac95deb](https://github.com/cheqd/studio/commit/ac95deb8425207368ae1b315daf4e3f35e8dfbd8))
+* **credentials:** add signed Bitstring revocation lists ([50c42a1](https://github.com/cheqd/studio/commit/50c42a15005515de418f08dc96aea67a1770abe1))
+* let agents register their own keys for delegations and mandates ([#969](https://github.com/cheqd/studio/issues/969)) ([f8ca1d6](https://github.com/cheqd/studio/commit/f8ca1d6830236587a76c850e30768fa72d9390a2)), closes [#954](https://github.com/cheqd/studio/issues/954)
+
+### Bug Fixes
+
+* **agents:** close gaps in the AP2 open mandate check ([43ab6f3](https://github.com/cheqd/studio/commit/43ab6f379c7606630419a47158761eb678bcd676))
+* **agents:** keep delegation status lists intact and verifiable ([b36ae0a](https://github.com/cheqd/studio/commit/b36ae0a6335b936fc4fe69a82790f667be05a674))
+* **agents:** keep delegations usable through an issuer key change ([e48ccef](https://github.com/cheqd/studio/commit/e48ccefc79eb14e908e8aa7f3c883ffc0227dd3e))
+* **agents:** keep grants off a replaced agent key and list what names it ([92ddb4a](https://github.com/cheqd/studio/commit/92ddb4a441f3065e2d8ad0f36862d73b0e27d2dd))
+* **agents:** read an agent's key in one spelling and refuse weak ones ([3252299](https://github.com/cheqd/studio/commit/3252299df590ffc285e400c08ee462611dcd9df2))
+
+## [3.21.4](https://github.com/cheqd/studio/compare/3.21.3...3.21.4) (2026-12-09)
+
+### Bug Fixes
+
+* mask API keys after creation and accept an apiKeyId ([ae944b6](https://github.com/cheqd/studio/commit/ae944b64586157f97c069c3332b8c41b26104f09))
+* mask API keys after creation and accept an apiKeyId ([#970](https://github.com/cheqd/studio/issues/970)) ([3bcaaa5](https://github.com/cheqd/studio/commit/3bcaaa5b9f80e50465138c643e00710e45bf0207))
+
+## [3.21.3](https://github.com/cheqd/studio/compare/3.21.2...3.21.3) (2026-12-09)
+
+### Bug Fixes
+
+* **agents:** answer a repeated key change truthfully, and wait once ([80f69d6](https://github.com/cheqd/studio/commit/80f69d67cf5459e94eac06d30692313926fae564))
+* **agents:** change an agent's status one request at a time ([5bbc5ca](https://github.com/cheqd/studio/commit/5bbc5cab98bbbab2d67fa571bae722b944f1dde2))
+* **agents:** delete a new key only when it is certainly unused ([0d86fc5](https://github.com/cheqd/studio/commit/0d86fc59a6097b89aadb9c7601bb05efd7b69cb1))
+* **agents:** report only a key the customer holds as the new key ([685ce48](https://github.com/cheqd/studio/commit/685ce48ee5ab26a88159853d84ed6ce641b99cf7))
+* **agents:** take back a reactivation that was not heard of again ([2f81473](https://github.com/cheqd/studio/commit/2f814739fa5e4d1e52700f8e2deb49eddd448ce0))
+* **auth:** give a person without an account the code account_not_ready ([177caa2](https://github.com/cheqd/studio/commit/177caa2ed19ea295e2b7456cc068dd7c72e2dd44))
+* **billing:** acknowledge events about a subscription left unapplied ([b15f961](https://github.com/cheqd/studio/commit/b15f96177ff0f597cce062fe9c9ac58cc507e2b9))
+* **billing:** acknowledge the cancellation of a deleted account's plan ([e99e9f4](https://github.com/cheqd/studio/commit/e99e9f49c93d9788eaac01f7dabc1b2c18ceecfa))
+* **billing:** create a subscription as Stripe has it now ([075ed5f](https://github.com/cheqd/studio/commit/075ed5f3b378ec16ccb74f9396bb0662198ba63c))
+* **billing:** refuse a subscription of another Stripe customer ([2280891](https://github.com/cheqd/studio/commit/2280891d52494866336a0bb38c6e01f566952827))
+* changes for 3.21.3 ([#967](https://github.com/cheqd/studio/issues/967)) ([5b34581](https://github.com/cheqd/studio/commit/5b34581ecc17bd4731ee56ff04d72e90e64dc271))
+* check the status of every credential in a presentation ([75e5a7c](https://github.com/cheqd/studio/commit/75e5a7c90ef7b0c85c8f98f6b1775249c83045b7))
+* **credentials:** verify JSON-LD with each version of schema.org ([e62183e](https://github.com/cheqd/studio/commit/e62183e3757fda82e2d25f01adf6655599e019f5))
+* **credo:** answer with Veramo's provider, type order and signer ([f93ffe7](https://github.com/cheqd/studio/commit/f93ffe77992c01cb55d07743767a63c6ebfd915e))
+* **credo:** find the key of a JWT credential that names none ([df4357c](https://github.com/cheqd/studio/commit/df4357ccf2935dad6fec57f7de8506a42b4a1fd5))
+* **credo:** follow a DID update that landed without being recorded ([e2ca350](https://github.com/cheqd/studio/commit/e2ca3505384132e626dc954323b3168822a30ac6))
+* **credo:** limit the work of finding the keys of JWT credentials ([9f2e3d7](https://github.com/cheqd/studio/commit/9f2e3d70589755d5d62ebe6be67836adc15e3c86))
+* **credo:** publish DIDComm services as they were sent ([2af6ce1](https://github.com/cheqd/studio/commit/2af6ce1d08946947a910a67ab14db8472b604655))
+* **credo:** read status-list contexts from the bundled copies ([d51f8eb](https://github.com/cheqd/studio/commit/d51f8eb151f0f8e119b67ecd22c4baf6744a2807))
+* **credo:** sign a new Bitstring list under the payer lock ([afaa2a7](https://github.com/cheqd/studio/commit/afaa2a7270191329d929da931af297f68bde7a43))
+* **credo:** verify a presentation made without a challenge ([bc9ff3f](https://github.com/cheqd/studio/commit/bc9ff3fbf50c392d9098302a9670802c2e51f547))
+* **credo:** verify JWTs from DIDs that have no assertionMethod ([1376b98](https://github.com/cheqd/studio/commit/1376b989d736e8ca9ac633aa16ae9df8a011a237))
+* **did:** build each DID update on the current document ([e0eb71a](https://github.com/cheqd/studio/commit/e0eb71a48bdeab595f21ef6f26dfa1ce3b018aca))
+* **locks:** keep agent status changes to a small share of the pool ([a4961e7](https://github.com/cheqd/studio/commit/a4961e7bfda32695c0d61d3f6de8766a130303c7))
+* read issuer, holder, dates and status of JSON-LD by their keys ([6aeb5b1](https://github.com/cheqd/studio/commit/6aeb5b16a42685c785ba36eddaa60bf342bb22e8))
+* send resolver content byte for byte, text included ([6503222](https://github.com/cheqd/studio/commit/6503222ca39acb9b462072e5649e6a4c2855f7f2))
+
+## [3.21.2](https://github.com/cheqd/studio/compare/3.21.1...3.21.2) (2026-12-09)
+
+### Bug Fixes
+
+* match credential JSON with its signed JWT ([b8d2b0b](https://github.com/cheqd/studio/commit/b8d2b0b9ecc8345abe539afaec4c4bd479c2b568))
+* verify credential JSON and presented credentials ([#965](https://github.com/cheqd/studio/issues/965)) ([e02b3f9](https://github.com/cheqd/studio/commit/e02b3f9c79eacff4271eeb8d6c4c6b10247edf8f))
+* verify each credential in a presentation ([ad50cd4](https://github.com/cheqd/studio/commit/ad50cd46aa17696d018a17cd02eb74bef84df669))
+
+## [3.21.1](https://github.com/cheqd/studio/compare/3.21.0...3.21.1) (2026-12-08)
+
+### Bug Fixes
+
+* **account:** keep one sign-in per account ([59a6c47](https://github.com/cheqd/studio/commit/59a6c47562875beeac8c5a83d806161d480c9a5b))
+* **account:** keep one sign-in per account ([#960](https://github.com/cheqd/studio/issues/960)) ([baf4739](https://github.com/cheqd/studio/commit/baf47397407caac6a34033e4ac1fce49817c7d82))
+* **agents:** keep new payment addresses in step with a suspension ([9d4e7a5](https://github.com/cheqd/studio/commit/9d4e7a5b3cbbf3ff1f89f90e24cc6f8d6246408f))
+* **agents:** revoke every credential of a grant that is changing ([36a77e4](https://github.com/cheqd/studio/commit/36a77e484478f5eb62bde668bb5c65861e247631))
+* allow the resolver's larger metadata answers ([84e82e8](https://github.com/cheqd/studio/commit/84e82e82f817ff0f768879c661328fdfaffb14d7))
+* answer 400 for a status list position that is not next ([8d3ec99](https://github.com/cheqd/studio/commit/8d3ec99b7870219d2aa5ffa867990cb09ccf9508))
+* answer 400 for a status list position that is not next ([#962](https://github.com/cheqd/studio/issues/962)) ([9588cca](https://github.com/cheqd/studio/commit/9588cca319c4f0388c34becc8477369e9d29393c))
+* answer alike for a missing artefact and another account's ([6585558](https://github.com/cheqd/studio/commit/658555845347baf7fc6e00012fd04ea59fc67b7b))
+* **api-keys:** limit an API key to reading and revoking itself ([41e893a](https://github.com/cheqd/studio/commit/41e893a2272c30ceb12a95e7c536a72c93a60fe9))
+* **api:** keep accepting several purposes when creating a status list ([af01400](https://github.com/cheqd/studio/commit/af01400bdda65d5aaff0974c541397d56ef0d0a9))
+* **api:** refuse repeated query parameters and check staff first ([7b4cebc](https://github.com/cheqd/studio/commit/7b4cebc738f41ee76b171078ea3e45bc9ece9122))
+* **credentials:** keep earlier revocations on token status lists ([76919c4](https://github.com/cheqd/studio/commit/76919c49f5d79c9b0e356ede700a3fba9c08f899))
+* **credo:** build every status list update on the last one written ([b87bd07](https://github.com/cheqd/studio/commit/b87bd07b0baad55d8aacf84a3bf8990c72f45427))
+* **credo:** keep a new customer's first calls off the main pool ([afec968](https://github.com/cheqd/studio/commit/afec968e380ff605dc98a32792ea49d3b034d4e7))
+* **credo:** keep status lists verifiable when a DID's keys change ([a80ce89](https://github.com/cheqd/studio/commit/a80ce896f34c1926f601feabd13adae1ad54b87f))
+* **credo:** keep status lists verifiable when a DID's keys change ([#961](https://github.com/cheqd/studio/issues/961)) ([bec3638](https://github.com/cheqd/studio/commit/bec36384510a3e986584e7e5a2548a718ef18d83))
+* **credo:** order status list versions by the ledger's time ([4f7242a](https://github.com/cheqd/studio/commit/4f7242acb51cc81f27df22dc6d686e775f2bc982))
+* **credo:** sign status lists only with keys Credo has a link for ([1991674](https://github.com/cheqd/studio/commit/199167433a94ebe65afef8ac61c788a309c48c45))
+* **credo:** sign status lists with a key Studio holds ([314efa0](https://github.com/cheqd/studio/commit/314efa05a4245f61082b5fe9252784d644e30b54))
+* **deps:** patch high and critical advisories in production packages ([0c042f0](https://github.com/cheqd/studio/commit/0c042f014109a45f751805ab380ebf34fa4dfac6))
+* keep plan roles in step with Stripe, and correct three error codes ([3702dae](https://github.com/cheqd/studio/commit/3702dae9bfba307fca3b17b0ea661ec0ecace9dd)), closes [#943](https://github.com/cheqd/studio/issues/943)
+* **ledger:** give billing and store creation a share of the lock pool ([f53805e](https://github.com/cheqd/studio/commit/f53805e31d13565c9805311d443215e3e7aec844))
+* **ledger:** keep the indexer running past values it cannot store ([e254c99](https://github.com/cheqd/studio/commit/e254c994996c5b9bc7b105c895602991983509a4))
+* **ledger:** share the payer-lock connections between customers ([363c5b1](https://github.com/cheqd/studio/commit/363c5b13983db44961c066faa991a4a144cfb9e7))
+* **limits:** make the per-IP limit hold for IPv6 and a full table ([aeed5ea](https://github.com/cheqd/studio/commit/aeed5eaebccb3b6c3fbce453dc502d5474e6c092))
+* pass resolver content through unchanged and tolerate bad headers ([5b7ec95](https://github.com/cheqd/studio/commit/5b7ec9524530d0d2e75b99c05c3ce6d216026857))
+* post-release hardening for 3.21.1 ([#958](https://github.com/cheqd/studio/issues/958)) ([4604d5e](https://github.com/cheqd/studio/commit/4604d5e772251264c7a527e0104067d631a442d5)), closes [#950](https://github.com/cheqd/studio/issues/950) [#951](https://github.com/cheqd/studio/issues/951) [#952](https://github.com/cheqd/studio/issues/952) [#953](https://github.com/cheqd/studio/issues/953) [#955](https://github.com/cheqd/studio/issues/955) [#956](https://github.com/cheqd/studio/issues/956) [#957](https://github.com/cheqd/studio/issues/957) [#951](https://github.com/cheqd/studio/issues/951) [#957](https://github.com/cheqd/studio/issues/957) [#951](https://github.com/cheqd/studio/issues/951) [#955](https://github.com/cheqd/studio/issues/955)
+* **security:** guard outbound requests of the earlier engine ([e0d9e7d](https://github.com/cheqd/studio/commit/e0d9e7d7421df4b6c0d34e242ce0d6e09aa00983))
+* serve content from the resolver as data ([58ea644](https://github.com/cheqd/studio/commit/58ea6447121081d555ee22fc741839b674d03e4b))
+* **startup:** check the configuration before connecting to the database ([ea4d153](https://github.com/cheqd/studio/commit/ea4d1538574c64a58927562154c496347114078d))
+
+## [3.21.0](https://github.com/cheqd/studio/compare/3.20.0...3.21.0) (2026-12-07)
+
+### Features
+
+* **account:** add an audit log entry for admin-triggered account deletion ([892e3b7](https://github.com/cheqd/studio/commit/892e3b72b6341698710ddab5424bc43a24ced602)), closes [#874](https://github.com/cheqd/studio/issues/874) [cheqd/studio#872](https://github.com/cheqd/studio/issues/872)
+* **account:** add POST /account/export-keys for DID and payment-account private keys ([3fae1ab](https://github.com/cheqd/studio/commit/3fae1ab0a4cb3a783aca4ee51b4954fad36a75a3)), closes [cheqd/studio#872](https://github.com/cheqd/studio/issues/872)
+* **account:** block a fresh free trial for an email with a prior deleted account ([d2c3a6c](https://github.com/cheqd/studio/commit/d2c3a6c1eefb93039ba92bb4506c470f1caa3207)), closes [cheqd/studio#872](https://github.com/cheqd/studio/issues/872)
+* **account:** hard-delete pipeline for self-service and admin account deletion ([0b65196](https://github.com/cheqd/studio/commit/0b65196de40c5e8409bdf5f0da0b2f12e4db62c7)), closes [cheqd/studio#872](https://github.com/cheqd/studio/issues/872)
+* **account:** include a summary error string on failed deletion responses ([cc54f44](https://github.com/cheqd/studio/commit/cc54f44d718b9ea6812642fe4c67134915dd1ed8)), closes [cheqd/studio#872](https://github.com/cheqd/studio/issues/872)
+* **account:** self-service + admin account deletion, key export, trial-abuse prevention ([#873](https://github.com/cheqd/studio/issues/873)) ([ee327fd](https://github.com/cheqd/studio/commit/ee327fd06d2b5adfc4806849dbf9b4e3013f2967)), closes [#872](https://github.com/cheqd/studio/issues/872)
+* add advisory lock helper for ledger writes per fee payer ([75d164a](https://github.com/cheqd/studio/commit/75d164a4a543b6b0e22cbf763f20dd479cdbc8d1))
+* **admin:** audit every refused non-staff call to an admin route ([a051e38](https://github.com/cheqd/studio/commit/a051e388c833f4cbd14939e4619c57b691643db1))
+* **admin:** let staff read the flags that apply to one customer ([97a8e9f](https://github.com/cheqd/studio/commit/97a8e9f19073cc1c7f2778a44d49105da05c67ee))
+* **agent:** add agent routes, validation, auth rules and OpenAPI ([73f1fa8](https://github.com/cheqd/studio/commit/73f1fa8e1aa4b78271a2f9cc57af4d0968e5b8ed))
+* **agent:** add agent service, card signing, authority and verification ([564a919](https://github.com/cheqd/studio/commit/564a919120a402d73b2af44758abdf66835a2cd3))
+* **agents:** opt-in acts-for on cards; 409 for pre-Credo issuers ([ef45c76](https://github.com/cheqd/studio/commit/ef45c7674ca0e7af467bea4cfbd4804fe43ab482))
+* Credo release integration of the open release PRs ([#922](https://github.com/cheqd/studio/issues/922)) ([410fd1b](https://github.com/cheqd/studio/commit/410fd1b95444d374e91fa0eaee652510e4353b2b)), closes [#908](https://github.com/cheqd/studio/issues/908) [#909](https://github.com/cheqd/studio/issues/909) [#910](https://github.com/cheqd/studio/issues/910) [#911](https://github.com/cheqd/studio/issues/911) [#912](https://github.com/cheqd/studio/issues/912) [#914](https://github.com/cheqd/studio/issues/914) [#915](https://github.com/cheqd/studio/issues/915) [#888](https://github.com/cheqd/studio/issues/888) [#889](https://github.com/cheqd/studio/issues/889) [#896](https://github.com/cheqd/studio/issues/896) [#890](https://github.com/cheqd/studio/issues/890) [#917](https://github.com/cheqd/studio/issues/917) [#918](https://github.com/cheqd/studio/issues/918) [#919](https://github.com/cheqd/studio/issues/919) [#920](https://github.com/cheqd/studio/issues/920) [#921](https://github.com/cheqd/studio/issues/921) [#917](https://github.com/cheqd/studio/issues/917) [#918](https://github.com/cheqd/studio/issues/918) [#919](https://github.com/cheqd/studio/issues/919) [#920](https://github.com/cheqd/studio/issues/920) [#910](https://github.com/cheqd/studio/issues/910) [#921](https://github.com/cheqd/studio/issues/921) [#910](https://github.com/cheqd/studio/issues/910) [#920](https://github.com/cheqd/studio/issues/920)
+* **engine:** add optional agent capabilities to IdentityEngine ([4e12702](https://github.com/cheqd/studio/commit/4e12702b53d28d642b8c64a237a8092b6d4baa6e))
+* **flags:** decide who sees the portal's credential screens ([cee4735](https://github.com/cheqd/studio/commit/cee4735ad82924dea83fae911cf4113e30b081de))
+* implement CredoEngine core behind the engine router ([b8b3424](https://github.com/cheqd/studio/commit/b8b342404be2316bd4cb859d52b6041db3a7e596))
+* let the Credo engine delete a customer's tenant ([152684e](https://github.com/cheqd/studio/commit/152684efa5ad28cc4d153257adf1de9ce3e61110))
+* **operations:** record how each operation's caller authenticated ([66f3d9a](https://github.com/cheqd/studio/commit/66f3d9ad77944c91d934e9aed7c8380f6d33b8fd))
+* route new artefacts to Credo, add agents, A2A, staff access policy and analytics (Phase 1) ([#894](https://github.com/cheqd/studio/issues/894)) ([e66baa7](https://github.com/cheqd/studio/commit/e66baa7416f51ba9ebbbc6afe0f24f99e1aa80ec))
+
+### Bug Fixes
+
+* 409 for revoking a revoked agent grant or payment binding, and return the rotation txHash ([#932](https://github.com/cheqd/studio/issues/932)) ([c34964e](https://github.com/cheqd/studio/commit/c34964ee414d651225cb5eceab0f3f6c491107e7))
+* accept revocation and suspension on a Bitstring list at issuance ([3597544](https://github.com/cheqd/studio/commit/3597544ad3b42949c1cf16f65b24d74ac1f5bc34))
+* **account:** don't call a method on the entity constructor's own argument ([f0ce30e](https://github.com/cheqd/studio/commit/f0ce30e80950b0ebd9acb6a63a0e25df1ba5db85))
+* **account:** roll back the deletion record if the DB delete doesn't succeed ([145a907](https://github.com/cheqd/studio/commit/145a9070963719bc3a566c0d4e6c1f4b09cb8e57)), closes [cheqd/studio#872](https://github.com/cheqd/studio/issues/872)
+* **admin:** report the engine for verify, list and read per customer ([69f10f3](https://github.com/cheqd/studio/commit/69f10f3e175079f59b1133abb74cb55ebb8bb793))
+* **agents:** batch delete revocations and answer 202 when they run long ([1fbcc66](https://github.com/cheqd/studio/commit/1fbcc66a9f34426ca65534b4156fc15cda18bfa0))
+* **agents:** key rotation signer set and fast agent delete ([#928](https://github.com/cheqd/studio/issues/928)) ([295724d](https://github.com/cheqd/studio/commit/295724d215d8c8b47793c4f6804beacbb1af20d7)), closes [#key-2](https://github.com/cheqd/studio/issues/key-2)
+* **agents:** sign key rotations with the keys the cheqd SDK accepts ([cd24c10](https://github.com/cheqd/studio/commit/cd24c104ddd9747f307395e638018447b378d160))
+* **analytics:** say when the ledger index has not caught up ([f8d1011](https://github.com/cheqd/studio/commit/f8d1011ef16e4cb580f9ef3974f906483bbbe357))
+* ask the resolver for metadata in the already-deactivated check ([f01e068](https://github.com/cheqd/studio/commit/f01e068d6c95293e036f856edeeaffc14e0f8ecf))
+* **auth:** bind M2M clients to audience and allowed customers ([63208f1](https://github.com/cheqd/studio/commit/63208f1db02e91968adeb823a0b50a47f284da0b))
+* **auth:** check the portal bearer's audience and client (A-079) ([9c5fab0](https://github.com/cheqd/studio/commit/9c5fab055248a795752595ca4e10c31c2f1cb952))
+* **auth:** check the portal bearer's audience and client (A-079) ([#940](https://github.com/cheqd/studio/issues/940)) ([5e7ad07](https://github.com/cheqd/studio/commit/5e7ad07f098369cf27b7ae81808145e02e4ef1b4))
+* **auth:** pass the bearer token, not customer-id, to the M2M JWT verifier ([#875](https://github.com/cheqd/studio/issues/875)) ([11cd7aa](https://github.com/cheqd/studio/commit/11cd7aa14fd2e81ffa848e48cd85f603f6ee5bbc)), closes [#873](https://github.com/cheqd/studio/issues/873) [#874](https://github.com/cheqd/studio/issues/874)
+* **auth:** pass the bearer token, not the customer-id header, to the M2M JWT verifier ([942070b](https://github.com/cheqd/studio/commit/942070bd72ae9b8a2ced1b2b2ff2ca4df3cf6a1a)), closes [#873](https://github.com/cheqd/studio/issues/873) [cheqd/studio#874](https://github.com/cheqd/studio/issues/874)
+* **auth:** say which plan a refused write needs ([ec00edc](https://github.com/cheqd/studio/commit/ec00edc7d7320e9d4a805229351cc9cfa2d05d36))
+* billing, plan refusals, agents, ecosystem list and DID fixes from the 29 Nov run ([#929](https://github.com/cheqd/studio/issues/929)) ([67262af](https://github.com/cheqd/studio/commit/67262af0ea2a361d7ee001e79c5ee530dda5e286))
+* **billing:** link Stripe customers matched by email; 409 without one ([e7fa9a7](https://github.com/cheqd/studio/commit/e7fa9a79f3de6dbe9cc62fd002b39c5cebdb0a1c))
+* bundle status-list contexts for Veramo JSON-LD credentials ([b243b46](https://github.com/cheqd/studio/commit/b243b46a934b7e90ce31da8ac04ae87f745e9b64))
+* check presentation challenge and domain on Credo only when supplied ([422198d](https://github.com/cheqd/studio/commit/422198d239c1a5688c3e12389fe816e2733bd6b0))
+* check presentation status only for credentials that carry one ([82204f7](https://github.com/cheqd/studio/commit/82204f752ec765aae28a849e68260354685d4249))
+* close the merged integration test block and format it ([6fee42b](https://github.com/cheqd/studio/commit/6fee42b5292124b05e971097c9844c4bcbde69a3))
+* credential issue, verify and presentation fixes from the 29 Nov staging run ([#930](https://github.com/cheqd/studio/issues/930)) ([45a9296](https://github.com/cheqd/studio/commit/45a929607666157925cb89ecc75a88c07cfd9ee4))
+* **credential:** default issue format to JWT and put VC context first ([be1f85a](https://github.com/cheqd/studio/commit/be1f85a7c0d5f3f59efc9dd4e7f4c110ba4cc952))
+* **credentials:** accept a pending offer when its credential is imported ([1cbf293](https://github.com/cheqd/studio/commit/1cbf29354a74327e7a99ad11ddd2296160215d0b))
+* **credentials:** give back the status list index of a failed issue ([9f193a5](https://github.com/cheqd/studio/commit/9f193a53d7786f4626ce150c2f22b0e063bcf90f))
+* **credentials:** import, JSON-LD issue and status list slot fixes ([#926](https://github.com/cheqd/studio/issues/926)) ([0fe47a6](https://github.com/cheqd/studio/commit/0fe47a693d7ed83836758a821badbb8d8285baa1))
+* **credentials:** return the full body of JSON-LD credentials ([392bc98](https://github.com/cheqd/studio/commit/392bc98551f1a26a077d2b606335c1e8ff9c004d))
+* **credentials:** usable Bitstring lists and clear context errors ([f8455c4](https://github.com/cheqd/studio/commit/f8455c470a96a7ff89f286a4e7abcf07d0adfd21)), closes [#945](https://github.com/cheqd/studio/issues/945) [#944](https://github.com/cheqd/studio/issues/944)
+* **credentials:** usable Bitstring lists and clear context errors ([#949](https://github.com/cheqd/studio/issues/949)) ([4036b3a](https://github.com/cheqd/studio/commit/4036b3a75c0d9c5cc8f1c3c6948080b7d418b192)), closes [#944](https://github.com/cheqd/studio/issues/944) [#945](https://github.com/cheqd/studio/issues/945) [#944](https://github.com/cheqd/studio/issues/944) [#945](https://github.com/cheqd/studio/issues/945)
+* **credo:** answer 400 for JSON-LD attributes no context defines ([e4c4825](https://github.com/cheqd/studio/commit/e4c48250ce1bf94e3f2c50a9add666ca126e8fbf))
+* **credo:** make Bitstring lists pass Veramo's status-list proof check ([ccdae96](https://github.com/cheqd/studio/commit/ccdae96c5a9942918766e9456cf6215a62929e6b))
+* **credo:** report revoked and suspended when verifying with status ([cd29a7c](https://github.com/cheqd/studio/commit/cd29a7c3bba7890f1fee1a9728ad5585e252539c))
+* **credo:** report revoked and suspended when verifying with status ([#925](https://github.com/cheqd/studio/issues/925)) ([aef1e8e](https://github.com/cheqd/studio/commit/aef1e8ed15a17772d91a5f2dbde289614c57fe30))
+* **credo:** verify the status of StatusList2021 credentials issued on Veramo ([9b0063d](https://github.com/cheqd/studio/commit/9b0063d02ce979ca617181f3b56b6187ad58c865))
+* **credo:** verify the status of StatusList2021 credentials issued on Veramo ([#924](https://github.com/cheqd/studio/issues/924)) ([0791f5f](https://github.com/cheqd/studio/commit/0791f5fdd58d9618161313fc6d6b5ea94cdfc91f))
+* delete accounts whose DIDs hold others' credentials ([1729e62](https://github.com/cheqd/studio/commit/1729e62c3193e8640ff20d038ec7a154cc807311))
+* delete accounts with data, their keys and Credo tenant ([#935](https://github.com/cheqd/studio/issues/935)) ([08dbd76](https://github.com/cheqd/studio/commit/08dbd7675d89a3b0ce299f18a41ffa4fbb5bf340))
+* delete the Credo tenant with the account ([21c3089](https://github.com/cheqd/studio/commit/21c3089709f4ade4806d98e9422525e533d9f298))
+* **deps:** override packages with critical advisories ([6e8b0e4](https://github.com/cheqd/studio/commit/6e8b0e49ad02f1ef9a955189d659863c0dba36a9))
+* **deps:** override packages with critical advisories ([#942](https://github.com/cheqd/studio/issues/942)) ([b259808](https://github.com/cheqd/studio/commit/b2598087edda39b86b58352c8772108a2774cb52))
+* **did:** 409 when deactivating an already deactivated DID ([356190a](https://github.com/cheqd/studio/commit/356190a1eecb30c37de6eaf0c8bbaac134a4078d))
+* **docker:** install wget in the Debian runtime image ([32a9e0b](https://github.com/cheqd/studio/commit/32a9e0bae1a5b9e7b19e10604533dd62af57eca0))
+* encrypt key exports with a password and require fresh sign-in (A-058) ([#895](https://github.com/cheqd/studio/issues/895)) ([62f621c](https://github.com/cheqd/studio/commit/62f621c485f56b94be1b45ef806acc5a743a0bc2))
+* enforce issuer ownership on credential revoke, suspend and reinstate ([#885](https://github.com/cheqd/studio/issues/885)) ([243b1f3](https://github.com/cheqd/studio/commit/243b1f3608a4fcd6d24e60af520dce9907ff3de0))
+* **identity:** support DIDs that list a key Studio does not hold ([c8de487](https://github.com/cheqd/studio/commit/c8de4879d62c0ddbb0cfc0fad7c6896121f5ff51))
+* **identity:** support DIDs that list a key Studio does not hold ([#948](https://github.com/cheqd/studio/issues/948)) ([bcc768e](https://github.com/cheqd/studio/commit/bcc768ee3067e3e4c1783b09773082daa4650ff6))
+* keep issued status when a Bitstring entry reads valid ([ae5aca8](https://github.com/cheqd/studio/commit/ae5aca8efe43f9178f1636312bb45fb90b6bfd47))
+* make the contract recorder dry run send read-only steps only ([aca5184](https://github.com/cheqd/studio/commit/aca5184fe8fc98df36ece453e804f3d2687729e8))
+* offer the free trial once per customer ([12816a8](https://github.com/cheqd/studio/commit/12816a83d1ef207576ba3c429ae7728f54898d0a))
+* offer the free trial once per customer ([#937](https://github.com/cheqd/studio/issues/937)) ([5ee2206](https://github.com/cheqd/studio/commit/5ee2206cf5927fbddefc3b8dd38af660ee84adf8))
+* presentation challenge and trust-registry error codes ([#913](https://github.com/cheqd/studio/issues/913)) ([1d312b7](https://github.com/cheqd/studio/commit/1d312b7c1d5675caa52f5df396a687557a508ed6)), closes [#905](https://github.com/cheqd/studio/issues/905) [#904](https://github.com/cheqd/studio/issues/904)
+* refuse accreditations naming a deactivated DID by resolving with metadata ([535f415](https://github.com/cheqd/studio/commit/535f415af903762435cf298c8e7449203ceac7a3))
+* refuse faucet requests whose body is not JSON ([117ef9c](https://github.com/cheqd/studio/commit/117ef9c3c6293efccd979ad5a2bd0c0cc8d59b7e))
+* refuse issuing with a status entry that names no list type ([6ee2cf8](https://github.com/cheqd/studio/commit/6ee2cf8e77bc32bebafd044057376133572c23ee))
+* refuse resources under a deactivated DID by resolving with metadata ([59da2e8](https://github.com/cheqd/studio/commit/59da2e84eb5030a9b6fcd990c84760a068d76d8b))
+* refuse revoking a payment address binding that is already revoked ([9029cef](https://github.com/cheqd/studio/commit/9029cef0b64b00b0a4ef09b1e1736ebe4da6bcb9))
+* refuse revoking an agent grant that is already revoked ([95da987](https://github.com/cheqd/studio/commit/95da9878c50174cd26174d6cc355d1afe9da4dd1))
+* refuse updating a deactivated DID by resolving with metadata ([53af650](https://github.com/cheqd/studio/commit/53af65092ce68d0f11d9fc3b8fbf25287e8d7fd7))
+* resolve with metadata wherever a deactivated DID is refused ([#934](https://github.com/cheqd/studio/issues/934)) ([448547f](https://github.com/cheqd/studio/commit/448547fa0c60776123328063ad48e307d9b69c0f))
+* return the credential of a Credo JWT on issued credential reads ([04c6331](https://github.com/cheqd/studio/commit/04c63313656162a64c8053f8ab018c71d9939450))
+* return the ledger transaction hash of an agent key rotation ([873cca3](https://github.com/cheqd/studio/commit/873cca334456daa8ff9fbb675034fbd5b8e9f386))
+* route new status lists by DID engine and fix issue defaults ([#907](https://github.com/cheqd/studio/issues/907)) ([d6d2797](https://github.com/cheqd/studio/commit/d6d2797f0510278a007031af8b4de4065cc8cee0))
+* **security:** exact CORS match, constant-time hook check, safer cookie ([2459bf1](https://github.com/cheqd/studio/commit/2459bf1b62cc6335571b39a31a2561ab4fde0987))
+* **security:** exact CORS match, constant-time webhook check, safer session cookie ([#941](https://github.com/cheqd/studio/issues/941)) ([c59fcd0](https://github.com/cheqd/studio/commit/c59fcd0994171af0aef96151bcd838d08c63cda7))
+* see a deactivated credential issuer by resolving with metadata ([0affbe9](https://github.com/cheqd/studio/commit/0affbe92905fa707cb0d5f8de172e414572ca6aa))
+* **server:** log the DB connect failure to stderr, not stdout ([0c906d1](https://github.com/cheqd/studio/commit/0c906d1745fb2da33ee9b50f774b2f6c550be0eb))
+* **server:** wait for the DB connection before accepting requests ([118e714](https://github.com/cheqd/studio/commit/118e7149e6b205856754e0638d62e4a8be8e15d8))
+* staff deletes run the same steps as self-service deletes ([e55c832](https://github.com/cheqd/studio/commit/e55c8325c59394bbddcee01aa7f6522e3badb098))
+* staff deletes run the same steps as self-service deletes ([#936](https://github.com/cheqd/studio/issues/936)) ([3613933](https://github.com/cheqd/studio/commit/36139333ed2e543ebc224b1c1780a5a818061f89)), closes [#935](https://github.com/cheqd/studio/issues/935) [#935](https://github.com/cheqd/studio/issues/935)
+* **status-list:** create new lists on the engine that holds their DID ([0a70ce8](https://github.com/cheqd/studio/commit/0a70ce8fc24e2dc19eced12eee05d3116c0dc5cc))
+* stop the accreditation list cross-joining the resource table ([cd7bda4](https://github.com/cheqd/studio/commit/cd7bda411f3ef89f3d103ce21a1b788237bf5ee3))
+* stop the accreditation list cross-joining the resource table ([#931](https://github.com/cheqd/studio/issues/931)) ([280c46f](https://github.com/cheqd/studio/commit/280c46fd02a4a707cce174db6317f34a04c41934)), closes [#772](https://github.com/cheqd/studio/issues/772)
+* trust-registry list cache, ledger analytics delay state and admin denial audit ([#927](https://github.com/cheqd/studio/issues/927)) ([e3eaf93](https://github.com/cheqd/studio/commit/e3eaf9349dc0b451c339fbab666d927dffbcc7ed))
+* **trust-registry:** cache accreditation content and stop a full cache ([1324508](https://github.com/cheqd/studio/commit/132450842324ebe65997f2120b09e42348512988))
+* **trust-registry:** page the accreditation list, time-limit resolves ([aa16876](https://github.com/cheqd/studio/commit/aa1687655bfa87e85855626ff0b587a8ccecf9a1))
+* verify credentials from Credo issuers on Credo ([83bb1ae](https://github.com/cheqd/studio/commit/83bb1ae55398b88906d8e296e89483cf87fe2f99))
+* verify presentations from Credo issuers on Credo ([4893fb8](https://github.com/cheqd/studio/commit/4893fb8a90794e3e66c761aa9bdba06714f19976))
+* verify presentations from Credo issuers on Credo ([#933](https://github.com/cheqd/studio/issues/933)) ([f4231cd](https://github.com/cheqd/studio/commit/f4231cd9e67455b71cc9b5d918ea24ca9c2a16a8)), closes [#930](https://github.com/cheqd/studio/issues/930) [#930](https://github.com/cheqd/studio/issues/930) [#930](https://github.com/cheqd/studio/issues/930)
+
+## [3.21.0-develop.21](https://github.com/cheqd/studio/compare/3.21.0-develop.20...3.21.0-develop.21) (2026-12-07)
+
+### Bug Fixes
+
+* **credentials:** usable Bitstring lists and clear context errors ([f8455c4](https://github.com/cheqd/studio/commit/f8455c470a96a7ff89f286a4e7abcf07d0adfd21)), closes [#945](https://github.com/cheqd/studio/issues/945) [#944](https://github.com/cheqd/studio/issues/944)
+* **credentials:** usable Bitstring lists and clear context errors ([#949](https://github.com/cheqd/studio/issues/949)) ([4036b3a](https://github.com/cheqd/studio/commit/4036b3a75c0d9c5cc8f1c3c6948080b7d418b192)), closes [#944](https://github.com/cheqd/studio/issues/944) [#945](https://github.com/cheqd/studio/issues/945) [#944](https://github.com/cheqd/studio/issues/944) [#945](https://github.com/cheqd/studio/issues/945)
+
+## [3.21.0-develop.20](https://github.com/cheqd/studio/compare/3.21.0-develop.19...3.21.0-develop.20) (2026-12-07)
+
+### Bug Fixes
+
+* **identity:** support DIDs that list a key Studio does not hold ([c8de487](https://github.com/cheqd/studio/commit/c8de4879d62c0ddbb0cfc0fad7c6896121f5ff51))
+* **identity:** support DIDs that list a key Studio does not hold ([#948](https://github.com/cheqd/studio/issues/948)) ([bcc768e](https://github.com/cheqd/studio/commit/bcc768ee3067e3e4c1783b09773082daa4650ff6))
+
+## [3.21.0-develop.19](https://github.com/cheqd/studio/compare/3.21.0-develop.18...3.21.0-develop.19) (2026-12-02)
+
+### Bug Fixes
+
+* **auth:** check the portal bearer's audience and client (A-079) ([9c5fab0](https://github.com/cheqd/studio/commit/9c5fab055248a795752595ca4e10c31c2f1cb952))
+* **auth:** check the portal bearer's audience and client (A-079) ([#940](https://github.com/cheqd/studio/issues/940)) ([5e7ad07](https://github.com/cheqd/studio/commit/5e7ad07f098369cf27b7ae81808145e02e4ef1b4))
+* **deps:** override packages with critical advisories ([6e8b0e4](https://github.com/cheqd/studio/commit/6e8b0e49ad02f1ef9a955189d659863c0dba36a9))
+* **deps:** override packages with critical advisories ([#942](https://github.com/cheqd/studio/issues/942)) ([b259808](https://github.com/cheqd/studio/commit/b2598087edda39b86b58352c8772108a2774cb52))
+* **security:** exact CORS match, constant-time hook check, safer cookie ([2459bf1](https://github.com/cheqd/studio/commit/2459bf1b62cc6335571b39a31a2561ab4fde0987))
+* **security:** exact CORS match, constant-time webhook check, safer session cookie ([#941](https://github.com/cheqd/studio/issues/941)) ([c59fcd0](https://github.com/cheqd/studio/commit/c59fcd0994171af0aef96151bcd838d08c63cda7))
+
+## [3.21.0-develop.18](https://github.com/cheqd/studio/compare/3.21.0-develop.17...3.21.0-develop.18) (2026-12-01)
+
+### Bug Fixes
+
+* offer the free trial once per customer ([12816a8](https://github.com/cheqd/studio/commit/12816a83d1ef207576ba3c429ae7728f54898d0a))
+* offer the free trial once per customer ([#937](https://github.com/cheqd/studio/issues/937)) ([5ee2206](https://github.com/cheqd/studio/commit/5ee2206cf5927fbddefc3b8dd38af660ee84adf8))
+
+## [3.21.0-develop.17](https://github.com/cheqd/studio/compare/3.21.0-develop.16...3.21.0-develop.17) (2026-12-01)
+
+### Bug Fixes
+
+* staff deletes run the same steps as self-service deletes ([e55c832](https://github.com/cheqd/studio/commit/e55c8325c59394bbddcee01aa7f6522e3badb098))
+* staff deletes run the same steps as self-service deletes ([#936](https://github.com/cheqd/studio/issues/936)) ([3613933](https://github.com/cheqd/studio/commit/36139333ed2e543ebc224b1c1780a5a818061f89)), closes [#935](https://github.com/cheqd/studio/issues/935) [#935](https://github.com/cheqd/studio/issues/935)
+
+## [3.21.0-develop.16](https://github.com/cheqd/studio/compare/3.21.0-develop.15...3.21.0-develop.16) (2026-12-01)
+
+### Features
+
+* let the Credo engine delete a customer's tenant ([152684e](https://github.com/cheqd/studio/commit/152684efa5ad28cc4d153257adf1de9ce3e61110))
+
+### Bug Fixes
+
+* delete accounts whose DIDs hold others' credentials ([1729e62](https://github.com/cheqd/studio/commit/1729e62c3193e8640ff20d038ec7a154cc807311))
+* delete accounts with data, their keys and Credo tenant ([#935](https://github.com/cheqd/studio/issues/935)) ([08dbd76](https://github.com/cheqd/studio/commit/08dbd7675d89a3b0ce299f18a41ffa4fbb5bf340))
+* delete the Credo tenant with the account ([21c3089](https://github.com/cheqd/studio/commit/21c3089709f4ade4806d98e9422525e533d9f298))
+
+## [3.21.0-develop.15](https://github.com/cheqd/studio/compare/3.21.0-develop.14...3.21.0-develop.15) (2026-12-01)
+
+### Bug Fixes
+
+* ask the resolver for metadata in the already-deactivated check ([f01e068](https://github.com/cheqd/studio/commit/f01e068d6c95293e036f856edeeaffc14e0f8ecf))
+* check presentation challenge and domain on Credo only when supplied ([422198d](https://github.com/cheqd/studio/commit/422198d239c1a5688c3e12389fe816e2733bd6b0))
+* refuse accreditations naming a deactivated DID by resolving with metadata ([535f415](https://github.com/cheqd/studio/commit/535f415af903762435cf298c8e7449203ceac7a3))
+* refuse resources under a deactivated DID by resolving with metadata ([59da2e8](https://github.com/cheqd/studio/commit/59da2e84eb5030a9b6fcd990c84760a068d76d8b))
+* refuse updating a deactivated DID by resolving with metadata ([53af650](https://github.com/cheqd/studio/commit/53af65092ce68d0f11d9fc3b8fbf25287e8d7fd7))
+* resolve with metadata wherever a deactivated DID is refused ([#934](https://github.com/cheqd/studio/issues/934)) ([448547f](https://github.com/cheqd/studio/commit/448547fa0c60776123328063ad48e307d9b69c0f))
+* see a deactivated credential issuer by resolving with metadata ([0affbe9](https://github.com/cheqd/studio/commit/0affbe92905fa707cb0d5f8de172e414572ca6aa))
+* verify presentations from Credo issuers on Credo ([4893fb8](https://github.com/cheqd/studio/commit/4893fb8a90794e3e66c761aa9bdba06714f19976))
+* verify presentations from Credo issuers on Credo ([#933](https://github.com/cheqd/studio/issues/933)) ([f4231cd](https://github.com/cheqd/studio/commit/f4231cd9e67455b71cc9b5d918ea24ca9c2a16a8)), closes [#930](https://github.com/cheqd/studio/issues/930) [#930](https://github.com/cheqd/studio/issues/930) [#930](https://github.com/cheqd/studio/issues/930)
+
+## [3.21.0-develop.14](https://github.com/cheqd/studio/compare/3.21.0-develop.13...3.21.0-develop.14) (2026-12-01)
+
+### Bug Fixes
+
+* 409 for revoking a revoked agent grant or payment binding, and return the rotation txHash ([#932](https://github.com/cheqd/studio/issues/932)) ([c34964e](https://github.com/cheqd/studio/commit/c34964ee414d651225cb5eceab0f3f6c491107e7))
+* refuse revoking a payment address binding that is already revoked ([9029cef](https://github.com/cheqd/studio/commit/9029cef0b64b00b0a4ef09b1e1736ebe4da6bcb9))
+* refuse revoking an agent grant that is already revoked ([95da987](https://github.com/cheqd/studio/commit/95da9878c50174cd26174d6cc355d1afe9da4dd1))
+* return the ledger transaction hash of an agent key rotation ([873cca3](https://github.com/cheqd/studio/commit/873cca334456daa8ff9fbb675034fbd5b8e9f386))
+
+## [3.21.0-develop.13](https://github.com/cheqd/studio/compare/3.21.0-develop.12...3.21.0-develop.13) (2026-12-01)
+
+### Bug Fixes
+
+* stop the accreditation list cross-joining the resource table ([cd7bda4](https://github.com/cheqd/studio/commit/cd7bda411f3ef89f3d103ce21a1b788237bf5ee3))
+* stop the accreditation list cross-joining the resource table ([#931](https://github.com/cheqd/studio/issues/931)) ([280c46f](https://github.com/cheqd/studio/commit/280c46fd02a4a707cce174db6317f34a04c41934)), closes [#772](https://github.com/cheqd/studio/issues/772)
+
+## [3.21.0-develop.12](https://github.com/cheqd/studio/compare/3.21.0-develop.11...3.21.0-develop.12) (2026-11-30)
+
+### Features
+
+* **agents:** opt-in acts-for on cards; 409 for pre-Credo issuers ([ef45c76](https://github.com/cheqd/studio/commit/ef45c7674ca0e7af467bea4cfbd4804fe43ab482))
+
+### Bug Fixes
+
+* accept revocation and suspension on a Bitstring list at issuance ([3597544](https://github.com/cheqd/studio/commit/3597544ad3b42949c1cf16f65b24d74ac1f5bc34))
+* **admin:** report the engine for verify, list and read per customer ([69f10f3](https://github.com/cheqd/studio/commit/69f10f3e175079f59b1133abb74cb55ebb8bb793))
+* **auth:** say which plan a refused write needs ([ec00edc](https://github.com/cheqd/studio/commit/ec00edc7d7320e9d4a805229351cc9cfa2d05d36))
+* billing, plan refusals, agents, ecosystem list and DID fixes from the 29 Nov run ([#929](https://github.com/cheqd/studio/issues/929)) ([67262af](https://github.com/cheqd/studio/commit/67262af0ea2a361d7ee001e79c5ee530dda5e286))
+* **billing:** link Stripe customers matched by email; 409 without one ([e7fa9a7](https://github.com/cheqd/studio/commit/e7fa9a79f3de6dbe9cc62fd002b39c5cebdb0a1c))
+* bundle status-list contexts for Veramo JSON-LD credentials ([b243b46](https://github.com/cheqd/studio/commit/b243b46a934b7e90ce31da8ac04ae87f745e9b64))
+* check presentation status only for credentials that carry one ([82204f7](https://github.com/cheqd/studio/commit/82204f752ec765aae28a849e68260354685d4249))
+* credential issue, verify and presentation fixes from the 29 Nov staging run ([#930](https://github.com/cheqd/studio/issues/930)) ([45a9296](https://github.com/cheqd/studio/commit/45a929607666157925cb89ecc75a88c07cfd9ee4))
+* **did:** 409 when deactivating an already deactivated DID ([356190a](https://github.com/cheqd/studio/commit/356190a1eecb30c37de6eaf0c8bbaac134a4078d))
+* keep issued status when a Bitstring entry reads valid ([ae5aca8](https://github.com/cheqd/studio/commit/ae5aca8efe43f9178f1636312bb45fb90b6bfd47))
+* refuse faucet requests whose body is not JSON ([117ef9c](https://github.com/cheqd/studio/commit/117ef9c3c6293efccd979ad5a2bd0c0cc8d59b7e))
+* refuse issuing with a status entry that names no list type ([6ee2cf8](https://github.com/cheqd/studio/commit/6ee2cf8e77bc32bebafd044057376133572c23ee))
+* return the credential of a Credo JWT on issued credential reads ([04c6331](https://github.com/cheqd/studio/commit/04c63313656162a64c8053f8ab018c71d9939450))
+* **trust-registry:** page the accreditation list, time-limit resolves ([aa16876](https://github.com/cheqd/studio/commit/aa1687655bfa87e85855626ff0b587a8ccecf9a1))
+* verify credentials from Credo issuers on Credo ([83bb1ae](https://github.com/cheqd/studio/commit/83bb1ae55398b88906d8e296e89483cf87fe2f99))
+
+## [3.21.0-develop.11](https://github.com/cheqd/studio/compare/3.21.0-develop.10...3.21.0-develop.11) (2026-11-26)
+
+### Features
+
+* **admin:** audit every refused non-staff call to an admin route ([a051e38](https://github.com/cheqd/studio/commit/a051e388c833f4cbd14939e4619c57b691643db1))
+
+### Bug Fixes
+
+* **agents:** batch delete revocations and answer 202 when they run long ([1fbcc66](https://github.com/cheqd/studio/commit/1fbcc66a9f34426ca65534b4156fc15cda18bfa0))
+* **agents:** key rotation signer set and fast agent delete ([#928](https://github.com/cheqd/studio/issues/928)) ([295724d](https://github.com/cheqd/studio/commit/295724d215d8c8b47793c4f6804beacbb1af20d7)), closes [#key-2](https://github.com/cheqd/studio/issues/key-2)
+* **agents:** sign key rotations with the keys the cheqd SDK accepts ([cd24c10](https://github.com/cheqd/studio/commit/cd24c104ddd9747f307395e638018447b378d160))
+* **analytics:** say when the ledger index has not caught up ([f8d1011](https://github.com/cheqd/studio/commit/f8d1011ef16e4cb580f9ef3974f906483bbbe357))
+* trust-registry list cache, ledger analytics delay state and admin denial audit ([#927](https://github.com/cheqd/studio/issues/927)) ([e3eaf93](https://github.com/cheqd/studio/commit/e3eaf9349dc0b451c339fbab666d927dffbcc7ed))
+* **trust-registry:** cache accreditation content and stop a full cache ([1324508](https://github.com/cheqd/studio/commit/132450842324ebe65997f2120b09e42348512988))
+
+## [3.21.0-develop.10](https://github.com/cheqd/studio/compare/3.21.0-develop.9...3.21.0-develop.10) (2026-11-26)
+
+### Bug Fixes
+
+* **credentials:** accept a pending offer when its credential is imported ([1cbf293](https://github.com/cheqd/studio/commit/1cbf29354a74327e7a99ad11ddd2296160215d0b))
+* **credentials:** give back the status list index of a failed issue ([9f193a5](https://github.com/cheqd/studio/commit/9f193a53d7786f4626ce150c2f22b0e063bcf90f))
+* **credentials:** import, JSON-LD issue and status list slot fixes ([#926](https://github.com/cheqd/studio/issues/926)) ([0fe47a6](https://github.com/cheqd/studio/commit/0fe47a693d7ed83836758a821badbb8d8285baa1))
+* **credentials:** return the full body of JSON-LD credentials ([392bc98](https://github.com/cheqd/studio/commit/392bc98551f1a26a077d2b606335c1e8ff9c004d))
+* **credo:** answer 400 for JSON-LD attributes no context defines ([e4c4825](https://github.com/cheqd/studio/commit/e4c48250ce1bf94e3f2c50a9add666ca126e8fbf))
+
+## [3.21.0-develop.9](https://github.com/cheqd/studio/compare/3.21.0-develop.8...3.21.0-develop.9) (2026-11-25)
+
+### Bug Fixes
+
+* **credo:** report revoked and suspended when verifying with status ([cd29a7c](https://github.com/cheqd/studio/commit/cd29a7c3bba7890f1fee1a9728ad5585e252539c))
+* **credo:** report revoked and suspended when verifying with status ([#925](https://github.com/cheqd/studio/issues/925)) ([aef1e8e](https://github.com/cheqd/studio/commit/aef1e8ed15a17772d91a5f2dbde289614c57fe30))
+
+## [3.21.0-develop.8](https://github.com/cheqd/studio/compare/3.21.0-develop.7...3.21.0-develop.8) (2026-11-25)
+
+### Bug Fixes
+
+* **credo:** verify the status of StatusList2021 credentials issued on Veramo ([9b0063d](https://github.com/cheqd/studio/commit/9b0063d02ce979ca617181f3b56b6187ad58c865))
+* **credo:** verify the status of StatusList2021 credentials issued on Veramo ([#924](https://github.com/cheqd/studio/issues/924)) ([0791f5f](https://github.com/cheqd/studio/commit/0791f5fdd58d9618161313fc6d6b5ea94cdfc91f))
+
+## [3.21.0-develop.7](https://github.com/cheqd/studio/compare/3.21.0-develop.6...3.21.0-develop.7) (2026-11-24)
+
+### Features
+
+* **admin:** let staff read the flags that apply to one customer ([97a8e9f](https://github.com/cheqd/studio/commit/97a8e9f19073cc1c7f2778a44d49105da05c67ee))
+* Credo release integration of the open release PRs ([#922](https://github.com/cheqd/studio/issues/922)) ([410fd1b](https://github.com/cheqd/studio/commit/410fd1b95444d374e91fa0eaee652510e4353b2b)), closes [#908](https://github.com/cheqd/studio/issues/908) [#909](https://github.com/cheqd/studio/issues/909) [#910](https://github.com/cheqd/studio/issues/910) [#911](https://github.com/cheqd/studio/issues/911) [#912](https://github.com/cheqd/studio/issues/912) [#914](https://github.com/cheqd/studio/issues/914) [#915](https://github.com/cheqd/studio/issues/915) [#888](https://github.com/cheqd/studio/issues/888) [#889](https://github.com/cheqd/studio/issues/889) [#896](https://github.com/cheqd/studio/issues/896) [#890](https://github.com/cheqd/studio/issues/890) [#917](https://github.com/cheqd/studio/issues/917) [#918](https://github.com/cheqd/studio/issues/918) [#919](https://github.com/cheqd/studio/issues/919) [#920](https://github.com/cheqd/studio/issues/920) [#921](https://github.com/cheqd/studio/issues/921) [#917](https://github.com/cheqd/studio/issues/917) [#918](https://github.com/cheqd/studio/issues/918) [#919](https://github.com/cheqd/studio/issues/919) [#920](https://github.com/cheqd/studio/issues/920) [#910](https://github.com/cheqd/studio/issues/910) [#921](https://github.com/cheqd/studio/issues/921) [#910](https://github.com/cheqd/studio/issues/910) [#920](https://github.com/cheqd/studio/issues/920)
+* **flags:** decide who sees the portal's credential screens ([cee4735](https://github.com/cheqd/studio/commit/cee4735ad82924dea83fae911cf4113e30b081de))
+* **operations:** record how each operation's caller authenticated ([66f3d9a](https://github.com/cheqd/studio/commit/66f3d9ad77944c91d934e9aed7c8380f6d33b8fd))
+
+### Bug Fixes
+
+* **auth:** bind M2M clients to audience and allowed customers ([63208f1](https://github.com/cheqd/studio/commit/63208f1db02e91968adeb823a0b50a47f284da0b))
+* **credential:** default issue format to JWT and put VC context first ([be1f85a](https://github.com/cheqd/studio/commit/be1f85a7c0d5f3f59efc9dd4e7f4c110ba4cc952))
+* **credo:** make Bitstring lists pass Veramo's status-list proof check ([ccdae96](https://github.com/cheqd/studio/commit/ccdae96c5a9942918766e9456cf6215a62929e6b))
+* presentation challenge and trust-registry error codes ([#913](https://github.com/cheqd/studio/issues/913)) ([1d312b7](https://github.com/cheqd/studio/commit/1d312b7c1d5675caa52f5df396a687557a508ed6)), closes [#905](https://github.com/cheqd/studio/issues/905) [#904](https://github.com/cheqd/studio/issues/904)
+* route new status lists by DID engine and fix issue defaults ([#907](https://github.com/cheqd/studio/issues/907)) ([d6d2797](https://github.com/cheqd/studio/commit/d6d2797f0510278a007031af8b4de4065cc8cee0))
+* **status-list:** create new lists on the engine that holds their DID ([0a70ce8](https://github.com/cheqd/studio/commit/0a70ce8fc24e2dc19eced12eee05d3116c0dc5cc))
+
+## [3.21.0-develop.6](https://github.com/cheqd/studio/compare/3.21.0-develop.5...3.21.0-develop.6) (2026-11-16)
+
+### Bug Fixes
+
+* encrypt key exports with a password and require fresh sign-in (A-058) ([#895](https://github.com/cheqd/studio/issues/895)) ([62f621c](https://github.com/cheqd/studio/commit/62f621c485f56b94be1b45ef806acc5a743a0bc2))
+
+## [3.21.0-develop.5](https://github.com/cheqd/studio/compare/3.21.0-develop.4...3.21.0-develop.5) (2026-11-16)
+
+### Features
+
+* add advisory lock helper for ledger writes per fee payer ([75d164a](https://github.com/cheqd/studio/commit/75d164a4a543b6b0e22cbf763f20dd479cdbc8d1))
+* **agent:** add agent routes, validation, auth rules and OpenAPI ([73f1fa8](https://github.com/cheqd/studio/commit/73f1fa8e1aa4b78271a2f9cc57af4d0968e5b8ed))
+* **agent:** add agent service, card signing, authority and verification ([564a919](https://github.com/cheqd/studio/commit/564a919120a402d73b2af44758abdf66835a2cd3))
+* **engine:** add optional agent capabilities to IdentityEngine ([4e12702](https://github.com/cheqd/studio/commit/4e12702b53d28d642b8c64a237a8092b6d4baa6e))
+* implement CredoEngine core behind the engine router ([b8b3424](https://github.com/cheqd/studio/commit/b8b342404be2316bd4cb859d52b6041db3a7e596))
+* route new artefacts to Credo, add agents, A2A, staff access policy and analytics (Phase 1) ([#894](https://github.com/cheqd/studio/issues/894)) ([e66baa7](https://github.com/cheqd/studio/commit/e66baa7416f51ba9ebbbc6afe0f24f99e1aa80ec))
+
+### Bug Fixes
+
+* close the merged integration test block and format it ([6fee42b](https://github.com/cheqd/studio/commit/6fee42b5292124b05e971097c9844c4bcbde69a3))
+* **docker:** install wget in the Debian runtime image ([32a9e0b](https://github.com/cheqd/studio/commit/32a9e0bae1a5b9e7b19e10604533dd62af57eca0))
+
+## [3.21.0-develop.4](https://github.com/cheqd/studio/compare/3.21.0-develop.3...3.21.0-develop.4) (2026-11-13)
+
+### Bug Fixes
+
+* make the contract recorder dry run send read-only steps only ([aca5184](https://github.com/cheqd/studio/commit/aca5184fe8fc98df36ece453e804f3d2687729e8))
+
+## [3.21.0-develop.3](https://github.com/cheqd/studio/compare/3.21.0-develop.2...3.21.0-develop.3) (2026-11-13)
+
+### Bug Fixes
+
+* enforce issuer ownership on credential revoke, suspend and reinstate ([#885](https://github.com/cheqd/studio/issues/885)) ([243b1f3](https://github.com/cheqd/studio/commit/243b1f3608a4fcd6d24e60af520dce9907ff3de0))
+
 ## [3.21.0-develop.2](https://github.com/cheqd/studio/compare/3.21.0-develop.1...3.21.0-develop.2) (2026-11-06)
 
 ### Bug Fixes

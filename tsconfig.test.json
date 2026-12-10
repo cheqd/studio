@@ -1,0 +1,16 @@
+{
+	// Type-checks the unit tests (and the source they import) in one pass. Jest only strips types (isolatedModules in
+	// jest.config.cjs), so this is what fails CI on a type error in a test. tsconfig.json excludes tests; the build
+	// (tsconfig.build.json) checks src.
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"noEmit": true,
+		// `moduleResolution: node` does not read a package's `exports`, so its subpaths need naming
+		"paths": {
+			"@kya-os/mcp/cheqd": ["./node_modules/@kya-os/mcp/dist/integrations/cheqd/index.d.ts"],
+			"@kya-os/mcp/*": ["./node_modules/@kya-os/mcp/dist/*/index.d.ts"]
+		}
+	},
+	"include": ["src", "tests/unit"],
+	"exclude": ["node_modules", "dist"]
+}

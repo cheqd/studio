@@ -2,6 +2,7 @@ import type { TPublicKeyEd25519 } from '@cheqd/did-provider-cheqd';
 import type { CustomerEntity } from '../database/entities/customer.entity.js';
 import type { IBooleanResponse } from '../types/shared.js';
 import { IdentityServiceStrategySetup } from './identity/index.js';
+import { RESOLUTION_WITH_METADATA } from '../helpers/did-deactivation.js';
 import { KeyService } from './api/key.js';
 import type { CheqdW3CVerifiableCredential } from './w3c-credential.js';
 import type { CheqdW3CVerifiablePresentation } from './w3c-presentation.js';
@@ -9,14 +10,17 @@ import type { CheqdW3CVerifiablePresentation } from './w3c-presentation.js';
 export async function isCredentialIssuerDidDeactivated(credential: CheqdW3CVerifiableCredential): Promise<boolean> {
 	const identityServiceStrategySetup = new IdentityServiceStrategySetup();
 	const did = typeof credential.issuer === 'string' ? credential.issuer : credential.issuer.id;
-	const body = await identityServiceStrategySetup.agent.resolveDid(did);
+	// With its metadata: without it the resolver returns empty metadata and a deactivated issuer is never seen
+	const body = await identityServiceStrategySetup.agent.resolveDid(did, RESOLUTION_WITH_METADATA);
 
-	return body.didDocumentMetadata.deactivated || false;
+	return body.didDocumentMetadata?.deactivated || false;
 }
 
 export async function isIssuerDidDeactivated(presentation: CheqdW3CVerifiablePresentation): Promise<boolean> {
 	const credentials = presentation.verifiableCredential || [];
-	for (const credential of credentials) {
+	const issuerOf = ({ issuer }: CheqdW3CVerifiableCredential) => (typeof issuer === 'string' ? issuer : issuer.id);
+	// One credential of each issuer: the question is about the DID
+	for (const credential of new Map(credentials.map((item) => [issuerOf(item), item])).values()) {
 		const result = await isCredentialIssuerDidDeactivated(credential);
 		if (result) {
 			return true;

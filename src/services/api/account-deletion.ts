@@ -105,7 +105,9 @@ export async function deleteCustomerAccount(
 		return result;
 	}
 
-	// 4. DB — delete the customer row; FK cascades remove everything else owned by it. If this step doesn't
+	// 4. DB — delete the customer row; FK cascades remove everything else owned by it. The live dependency also
+	// deletes the customer's Credo tenant inside the same transaction, so a Credo failure rolls the DB delete back
+	// and fails this step (see CustomerService.delete). If this step doesn't
 	// actually succeed, the account was never really deleted, so step 3's record is rolled back -- otherwise
 	// a still-intact account would be left permanently blocked from ever getting a free trial.
 	try {

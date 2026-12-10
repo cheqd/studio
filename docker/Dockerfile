@@ -2,16 +2,24 @@
 ###         STAGE 1: Build cheqd studio app                 ###
 ###############################################################
 
-FROM node:22.23.4-alpine3.23 AS builder
+FROM node:22.23.4-bookworm-slim AS builder
 
-# Set working directory
+# Install scripts of dependencies run as an ordinary user, here and in the runner
 WORKDIR /home/node/app
+RUN chown node:node /home/node/app
+USER node
+
+# Installing dependencies: the manifests, the patches the postinstall script applies and the vendored tarballs come
+# first, so a change to the source alone reuses this layer.
+# PUPPETEER_SKIP_DOWNLOAD: npm prepares two git dependencies of the Verida connector by installing their development
+# dependencies, which would otherwise download a Chromium that nothing uses (and that does not exist for arm64)
+COPY --chown=node:node package.json package-lock.json ./
+COPY --chown=node:node patches ./patches
+COPY --chown=node:node vendor ./vendor
+RUN PUPPETEER_SKIP_DOWNLOAD=true npm ci
 
 # Copy source
-COPY . .
-
-# Installing dependencies
-RUN npm ci --force
+COPY --chown=node:node . .
 
 # Build the app
 RUN npm run build
@@ -21,26 +29,36 @@ RUN npm run build
 ###         STAGE 2: Build cheqd studio runner              ###
 ###############################################################
 
-FROM node:22.23.4-alpine3.23 AS runner
+FROM node:22.23.4-bookworm-slim AS runner
 
 # Set Node.js environment
 ENV NODE_ENV=production
 
-# Set working directory
+# Set working directory, owned by the user that installs into it and runs the app
 WORKDIR /home/node/app
+RUN chown node:node /home/node/app
 
 # Install pre-requisites
-RUN apk add --no-cache --upgrade bash ca-certificates && \
-    update-ca-certificates
+# Debian (glibc) rather than Alpine (musl): Askar and AnonCreds ship glibc-only native libraries
+# wget: Alpine's BusyBox provided it, and the compose health check (docker/with-external-db) calls it
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends bash ca-certificates wget && \
+    update-ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+
+# Everything from here on runs as a non-root user, including the install scripts of dependencies
+USER node
 
 # Copy files from builder
 COPY --from=builder --chown=node:node /home/node/app/*.json /home/node/app/*.md ./
 COPY --from=builder --chown=node:node /home/node/app/dist ./dist
 # Dependency patches, applied by the postinstall script during npm ci
 COPY --from=builder --chown=node:node /home/node/app/patches ./patches
+# Vendored Credo fork tarballs, referenced by file: dependencies in package.json
+COPY --from=builder --chown=node:node /home/node/app/vendor ./vendor
 
 # Install production dependencies
-RUN npm ci --force
+RUN PUPPETEER_SKIP_DOWNLOAD=true npm ci && rm -rf ~/.npm
 
 # Base arguments: build-time
 ARG NPM_CONFIG_LOGLEVEL=warn
@@ -125,18 +143,15 @@ ENV STRIPE_ENABLED=${STRIPE_ENABLED}
 ENV STRIPE_TEST_PLAN_ID=${STRIPE_TEST_PLAN_ID}
 ENV STRIPE_BUILD_PLAN_ID=${STRIPE_BUILD_PLAN_ID}
 
-# Set ownership permissions
-RUN chown -R node:node /home/node/app
-
 # Specify default port
 EXPOSE ${PORT}
 
-# Set user and shell
-USER node
+# Set shell
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
 # Secrets (DB credentials, LogTo/Stripe/faucet secrets, private keys, provider API keys)
 # must be injected at runtime, never baked into the image.
 
-# Run the application
-CMD ["npm", "start"]
+# Run the application: what `npm start` runs, without npm in between, so `docker stop` and a DigitalOcean deploy send
+# SIGTERM to Studio itself and it shuts down in order
+CMD ["node", "dist/index.js"]

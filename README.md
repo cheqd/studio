@@ -37,6 +37,13 @@ The application allows configuring the following parameters using environment va
 
 ### Core configuration
 
+#### Production startup guard
+
+When `NODE_ENV=production` (the Docker image default) the application refuses to start unless `ENABLE_AUTHENTICATION`
+and `ENABLE_EXTERNAL_DB` are both exactly `true` and `PORTAL_APP_IDS` is set. For the first two, anything else, including
+`True` or `1`, counts as off. Outside production the check does nothing. For a deliberate exception set
+`ALLOW_INSECURE_PRODUCTION_WITHOUT_AUTHENTICATION=true`; startup then logs a warning naming the reason. See [`docs/deployment-checklist.md`](docs/deployment-checklist.md).
+
 #### Events tracking
 
 1. `LOG_LEVEL`: specifies log level, like 'trace', 'debug', 'info', 'warn' or 'error';
@@ -62,9 +69,31 @@ to `true`, then define below environment variables in `.env` file:
 
 1. `EXTERNAL_DB_CONNECTION_URL`: PostgreSQL database connection URL, e.g.
    `postgres://<user>:<password>@<host>:<port>/<database>`.
-2. `EXTERNAL_DB_ENCRYPTION_KEY`: Secret key used to encrypt the Veramo key-specific database tables. This adds a layer
-   of protection by not storing the database in plaintext.
-3. `EXTERNAL_DB_CERTIFICATE`: Custom CA certificate required to connect to the database (optional).
+2. `EXTERNAL_DB_ENCRYPTION_KEY`: Secret key used to encrypt the private keys held in the database, so that they are not
+   stored in plaintext. Back it up: if it is lost, those keys cannot be read.
+3. `EXTERNAL_DB_CERT`: Custom CA certificate required to connect to the database (optional). Set it to the certificate
+   itself (PEM text), not to a file path.
+4. `EXTERNAL_DB_LOCK_POOL_MAX_PER_CUSTOMER`: Most ledger-lock connections one customer's ledger writes hold at once
+   (Default: `2`, one per network).
+5. `EXTERNAL_DB_LOCK_POOL_RESERVED`: Ledger-lock connections that ledger writes leave free for other work; testnet writes
+   leave twice as many (Default: `2`). See [`docs/deployment-checklist.md`](docs/deployment-checklist.md).
+
+New DIDs and keys are created with the Credo engine, which needs `ENABLE_EXTERNAL_DB` set to `true` and a second database
+on the same Postgres cluster. Without the settings below Studio still starts, but it cannot create DIDs or keys. Create the
+database and its role once, as described in
+[`docs/credo-database-provisioning.md`](docs/credo-database-provisioning.md), then define:
+
+1. `CREDO_DB_USER`: Role that Studio uses to connect to Credo's database.
+2. `CREDO_DB_PASSWORD`: Password for that role.
+3. `CREDO_STORE_KEY`: Key that encrypts Credo's store: 32 bytes, as 64 hex characters or base64. Generate one for each
+   environment with `openssl rand -hex 32`, keep using the same one, and back it up separately from the database. If it is
+   lost, the store cannot be read.
+4. `CREDO_DB_NAME` (optional): Name of Credo's database. It must not be Studio's own database. (Default: `studio_credo`)
+5. `CREDO_DB_MAX_CONNECTIONS`, `CREDO_DB_IDLE_TIMEOUT` and `CREDO_DB_CONNECT_TIMEOUT` (optional): Connection pool size,
+   and timeouts in seconds. (Defaults: `5`, `30` and `10`)
+
+The host, port and TLS settings come from `EXTERNAL_DB_CONNECTION_URL` and `EXTERNAL_DB_CERT`. If any of the first three
+settings is present but the store cannot be opened, Studio stops at start-up and logs the reason.
 
 #### API Authentication using LogTo
 
@@ -74,7 +103,7 @@ like to run the app with API authentication features, the following variables ne
 We use a self-hosted version of [LogTo](https://logto.io/), which supports OpenID Connect. Theoretically, these values
 could also be replaced with [LogTo Cloud](http://cloud.logto.io/) or any other OpenID Connect identity provider.
 
-By default, `ENABLE_AUTHENTICATION` is set to off/`false`. To enable external Veramo KMS database, set
+By default, `ENABLE_AUTHENTICATION` is set to off/`false`. To enable API authentication, set
 `ENABLE_AUTHENTICATION` to `true`, then define below environment variables in `.env` file:
 
 1. **Endpoints**
@@ -90,6 +119,9 @@ By default, `ENABLE_AUTHENTICATION` is set to off/`false`. To enable external Ve
        Studio also accepts as a bearer token, for command-line logins such as `npm run 00:login` in the
        [cheqd SDK quickstart](https://github.com/cheqd/cheqd-sdk-quickstart). The user's scopes still come from their
        roles.
+    4. `PORTAL_APP_IDS`: LogTo application ID of the Studio portal (the value the portal calls `LOGTO_APP_ID`), or a
+       comma-separated list. Studio accepts a portal user's ID token only if it was issued to one of these applications.
+       Required in production.
 3. **Machine-to-machine backend APIs**
     1. `LOGTO_M2M_APP_ID`: Application ID for machine-to-machine application in LogTo. This is used for elevated
        management APIs within LogTo.
@@ -102,19 +134,22 @@ By default, `ENABLE_AUTHENTICATION` is set to off/`false`. To enable external Ve
     2. `LOGTO_WEBHOOK_SECRET`: Webhook secret to authenticate incoming webhook requests from LogTo.
 5. **Miscellaneous**
     1. `COOKIE_SECRET`: Secret for cookie encryption.
-    2. `API_KEY_EXPIRATION` (optional): Expiration time for API keys in days. (Default 30 days)
+    2. `API_KEY_MAX_EXPIRATION_DAYS` (optional): Longest lifetime, in days, that can be requested for an API key.
+       (Default: `730`) A key created without an expiry date lasts 30 days. That default is fixed: setting
+       `API_KEY_EXPIRATION` has no effect.
 
 #### Faucet settings
 
-New accounts are not topped up automatically: people may want to fund an external wallet instead. The Studio
-portal tells a new user, on the dashboard, to request testnet CHEQ from Balances & Faucet (`POST /account/faucet`).
+Studio does not top up an account when it is created: people may want to fund an external wallet instead. Users request
+testnet CHEQ from **Balances and faucet** in the Studio portal, or with `POST /account/faucet`. The portal also makes one
+such request itself for some new users who will not use an SDK, after they complete its Get started questions.
 
 1. `FAUCET_URI`: Faucet service API endpoint (Default: `https://faucet-api.cheqd.network/credit`)
-2. `FAUCET_MONTHLY_LIMIT_CHEQ`: The most `CHEQ` a customer can request through `POST /account/faucet` across all their addresses per calendar month (UTC). Usable with a Studio session or an API key. Requests that would exceed it return `429` with a `Retry-After` header. The initial top-up at account creation counts towards it. (Default: 100,000 CHEQ)
+2. `FAUCET_MONTHLY_LIMIT_CHEQ`: The most `CHEQ` a customer can request through `POST /account/faucet` across all their addresses per calendar month (UTC). Usable with a Studio session or an API key. Requests that would exceed it return `429` with a `Retry-After` header. (Default: 100,000 CHEQ)
 3. `FAUCET_ADDRESS_CAP_CHEQ`: The most `CHEQ` a single testnet address can hold before `POST /account/faucet` stops topping it up. (Default: `FAUCET_MONTHLY_LIMIT_CHEQ`, so there is one figure unless this is set)
 4. `FAUCET_DEFAULT_REQUEST_CHEQ`: The amount of `CHEQ` `POST /account/faucet` sends when the request has no `amount`, so one call with only an address does not use the whole monthly quota. It is lowered to the room under `FAUCET_ADDRESS_CAP_CHEQ` or the quota left if either is smaller. An explicit `amount` is not affected. (Default: 10,000 CHEQ)
 5. `FAUCET_SUBSCRIPTION_CACHE_SECONDS`: How long `POST /account/faucet` caches a customer's Stripe subscription status and plan, so API-key use does not call Stripe on every request. The stored subscription status is still checked on every request, so a cancellation takes effect immediately; a plan change can take this long to be seen. `0` disables the cache. (Default: 60)
-6. `FAUCET_MIN_INTERVAL_SECONDS`: Minimum gap between two `POST /account/faucet` requests from the same customer, so a script cannot hammer the endpoint in a tight loop. A request made too soon returns `429` with a `Retry-After` header and does not reach Stripe, the RPC node or the faucet. `0` disables it. Does not apply to the automatic top-up at account creation. (Default: 10)
+6. `FAUCET_MIN_INTERVAL_SECONDS`: Minimum gap between two `POST /account/faucet` requests from the same customer, so a script cannot hammer the endpoint in a tight loop. A request made too soon returns `429` with a `Retry-After` header and does not reach Stripe, the RPC node or the faucet. `0` disables it. (Default: 10)
 7. `FAUCET_PENDING_TIMEOUT_SECONDS`: How long a faucet quota reservation that has not been confirmed counts towards the quota before it is treated as abandoned (for example because the process died before calling the faucet). Keep it longer than the longest faucet call. A reservation whose faucet call threw (outcome unknown, so tokens may have been sent) always keeps counting. (Default: 600)
 8. `FAUCET_BALANCE_SETTLE_SECONDS`: A faucet transfer takes a few blocks to show up in an address's on-chain balance. For this many seconds, requests already made for the same address are subtracted from the room left under `FAUCET_ADDRESS_CAP_CHEQ`, so simultaneous requests cannot each be allowed the full room. (Default: 20)
 9. `FAUCET_REQUEST_RETENTION_MONTHS`: How many calendar months of faucet request history to keep in the `faucetRequest` table. Only the current month is needed to enforce the quota; older rows are kept for support and deleted after this. The cleanup runs inside normal faucet requests, at most once an hour per process (Studio has no scheduler). `0` keeps everything. To clean up by hand: `DELETE FROM "faucetRequest" WHERE "createdAt" < date_trunc('month', now() AT TIME ZONE 'UTC') - interval '13 months';` (Default: 13)
@@ -123,14 +158,14 @@ portal tells a new user, on the dashboard, to request testnet CHEQ from Balances
 12. `FAUCET_ACCESS_CLIENT_ID`: Cloudflare Access client ID for accessing the Testnet Faucet API
 13. `FAUCET_ACCESS_CLIENT_SECRET`: Cloudflare Access client secret for accessing the Testnet Faucet API
 
-`POST /account/faucet` accepts three kinds of credential: a Studio user session (bearer token), an API key (`x-api-key` header) and a machine-to-machine token (bearer token plus a `customer-id` header selecting the customer). All three are checked against the same rule: the scopes they carry must include `request:faucet:testnet`. A user session and an API key get their scopes from the user's LogTo roles, so the scope comes with the Basic and Build plan roles; a machine-to-machine token carries its scopes in the token, so `request:faucet:testnet` must be granted to the M2M application's role in LogTo. The plan check, address ownership, quota and limits apply identically to all three.
+`POST /account/faucet` accepts three kinds of credential: a Studio user session (bearer token), an API key (`x-api-key` header) and a machine-to-machine token (bearer token plus a `customer-id` header selecting the customer; this path is disabled unless `ENABLE_M2M_CUSTOMER_PATH` is exactly `true`). All three are checked against the same rule: the scopes they carry must include `request:faucet:testnet`. A user session and an API key get their scopes from the user's LogTo roles, so the scope comes with the Basic and Build plan roles; a machine-to-machine token carries its scopes in the token, so `request:faucet:testnet` must be granted to the M2M application's role in LogTo. The plan check, address ownership, quota and limits apply identically to all three.
 
 The faucet quota, limits and handlers have two Postgres-backed test suites that are skipped unless `FAUCET_TEST_DATABASE_URL` points at a disposable database, so a plain `npm run test:unit` and CI are unaffected. Start a database with `docker run -d --rm --name faucet-test-db -e POSTGRES_PASSWORD=pw -e POSTGRES_DB=studio -p 55432:5432 postgres:16`, then:
 
 - the ledger tests (jest): `FAUCET_TEST_DATABASE_URL=postgres://postgres:pw@localhost:55432/studio npm run test:unit -- faucet-request.service`
 - the handler tests (Node's test runner, which needs Node 20 because the controller's dependencies do not load on newer versions): `FAUCET_TEST_DATABASE_URL=postgres://postgres:pw@localhost:55432/studio npx -y -p node@20 node --import tsx --import ./tests/integration/hooks/register.mjs --test tests/integration/faucet-handler.test.ts`
 
-Faucet decisions are logged as one JSON line each, with an `event` name, so a blocked or refunded request can be traced: `faucet.reserved`, `faucet.completed`, `faucet.released` (the faucet reported a failure, quota given back), `faucet.unknown` (the faucet call threw, quota kept), `faucet.quota_exceeded`, `faucet.too_frequent`, `faucet.address_cap_exceeded`, `faucet.reservations_abandoned`, `faucet.bootstrap_topup_skipped`, `faucet.retention_deleted` and the `*_failed` errors. Rejections are warnings and carry the customer, address, amount and the relevant figures (`usedNcheq`, `limitNcheq`, `roomNcheq`, `retryAfterSeconds`); the early checks that run before Stripe are marked `"stage":"precheck"`. A customer's history is also in the `faucetRequest` table: `SELECT "createdAt", address, "amountNcheq", status FROM "faucetRequest" WHERE "customerId" = '<id>' ORDER BY "createdAt" DESC;`.
+Faucet decisions are logged as one JSON line each, with an `event` name, so a blocked or refunded request can be traced: `faucet.reserved`, `faucet.completed`, `faucet.released` (the faucet reported a failure, quota given back), `faucet.unknown` (the faucet call threw, quota kept), `faucet.quota_exceeded`, `faucet.too_frequent`, `faucet.address_cap_exceeded`, `faucet.reservations_abandoned`, `faucet.retention_deleted` and the `*_failed` errors. Rejections are warnings and carry the customer, address, amount and the relevant figures (`usedNcheq`, `limitNcheq`, `roomNcheq`, `retryAfterSeconds`); the early checks that run before Stripe are marked `"stage":"precheck"`. A customer's history is also in the `faucetRequest` table: `SELECT "createdAt", address, "amountNcheq", status FROM "faucetRequest" WHERE "customerId" = '<id>' ORDER BY "createdAt" DESC;`.
 
 Studio exposes `POST /account/faucet` for authenticated Studio users on Basic-or-higher subscriptions. The endpoint accepts optional `address` and `amount` fields; `amount` is expressed in CHEQ. If `address` is omitted, Studio uses the customer's testnet payment account. If `amount` is omitted, Studio sends `FAUCET_DEFAULT_REQUEST_CHEQ` (10,000 `CHEQ` by default), or less if the room under `FAUCET_ADDRESS_CAP_CHEQ` or the monthly quota left is lower; pass `amount` to request more. Requests that exceed the address cap return a `requestMore.mailtoHref` for contacting `product@cheqd.io`.
 
@@ -166,7 +201,7 @@ The app supports 3rd party connectors for credential storage and delivery.
 The app's [Verida Network](https://www.verida.network/) connector can be enabled to deliver generated credentials to
 Verida Wallet.
 
-By default, `ENABLE_VERIDA_CONNECTOR` is set to off/`false`. To enable external Veramo KMS database, set
+By default, `ENABLE_VERIDA_CONNECTOR` is set to off/`false`. To enable the Verida connector, set
 `ENABLE_VERIDA_CONNECTOR` to `true`, then define below environment variables in `.env` file:
 
 1. `VERIDA_PRIVATE_KEY`: Secret key for Verida Network API.
@@ -184,7 +219,9 @@ docker compose -f docker/no-external-db/docker-compose-no-db.yml up --detach
 ```
 
 This standalone service uses an in-memory database with no persistence, and therefore is recommended only if you're
-managing key/secret storage separately.
+managing key/secret storage separately. It cannot create or import DIDs or keys, because the Credo engine needs a Postgres
+database: `POST /did/create` and `POST /key/create` return `405`. To create DIDs, use the set-up with an external database
+below.
 
 The [`no-db.env` file](docker/no-external-db/no-db.env) in the same folder contains all the environment variables
 necessary to configure the service. (See section _Configuration_ above.)
@@ -222,7 +259,7 @@ Then, run the LogTo service to configure the LogTo application API resources, ap
 etc using Docker Compose:
 
 ```bash
-docker compose -f docker/with-external-db/docker-compose-with-db.yml --profile logto up --detach
+docker compose -f docker/with-external-db/docker-compose-with-db.yml --profile external-kms --profile logto up --detach logto
 ```
 
 Configuring LogTo is outside the scope of this guide, and we recommend reading
@@ -235,10 +272,15 @@ described in section above. Depending on whether you are using external Veramo K
 need to have previously provisioned these services as there are environment variables in this file that originate from
 Postgres/LogTo.
 
+The sample file does not include `PORTAL_APP_IDS`, `CREDO_DB_USER`, `CREDO_DB_PASSWORD` or `CREDO_STORE_KEY`, so add them.
+Without `PORTAL_APP_IDS` the app does not start, and without the Credo settings it cannot create DIDs. Create Credo's
+database and role while Postgres is running, before you start the app: see
+[`docs/credo-database-provisioning.md`](docs/credo-database-provisioning.md).
+
 Then, start the service using Docker Compose:
 
 ```bash
-docker compose -f docker/with-external-db/docker-compose-with-db.yml up --detach
+docker compose -f docker/with-external-db/docker-compose-with-db.yml --profile external-kms --profile logto up --detach
 ```
 
 #### Running app or LogTo migrations
@@ -251,13 +293,13 @@ defined in the Compose file.
 For example, to run cheqd Studio app migrations on an existing Postgres database (for external Veramo KMS):
 
 ```bash
-docker compose -f docker/with-external-db/docker-compose-with-db.yml --profile app-setup up --detach
+docker compose -f docker/with-external-db/docker-compose-with-db.yml --profile external-kms --profile logto up --detach app-migrations
 ```
 
 Or to run LogTo migrations on an existing Postgres database:
 
 ```bash
-docker compose -f docker/with-external-db/docker-compose-with-db.yml --profile logto-setup up --detach
+docker compose -f docker/with-external-db/docker-compose-with-db.yml --profile external-kms --profile logto up --detach logto-migrations
 ```
 
 ### Build using Docker

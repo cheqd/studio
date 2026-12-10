@@ -17,14 +17,22 @@ export interface IUserInfoFetcher {
 	): Promise<Response | undefined>;
 }
 
+/**
+ * The code of the answer to a signed-in person who has no Studio account: sign-up has not finished, or was refused. The
+ * status stays 500 because released clients wait on it, and the text of a 500 is hidden, so the code is what tells it
+ * apart from a fault.
+ */
+export const ACCOUNT_NOT_READY = 'account_not_ready';
+
 export class UserInfoHelper {
 	setScopes(scopes: string[], response: Response) {
 		response.locals.scopes = scopes;
 		return;
 	}
 
-	appendScopes(scopes: string[], response: Response) {
-		response.locals.scopes = Array.from(new Set([...response.locals.scopes, ...scopes]));
+	// Logto `auth_time` claim (seconds since epoch): when the user last actively signed in. Used by requireFreshSignIn.
+	setAuthTime(authTime: unknown, response: Response) {
+		response.locals.authTime = typeof authTime === 'number' ? authTime : undefined;
 		return;
 	}
 
@@ -51,6 +59,7 @@ export class UserInfoHelper {
 		if (!entity || !entity.customer) {
 			return response.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
 				error: `Unexpected error: User entity for handling such request is not found in internal storage`,
+				code: ACCOUNT_NOT_READY,
 			});
 		}
 		response.locals.user = entity;

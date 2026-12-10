@@ -1,4 +1,5 @@
 import { StatusCodes } from 'http-status-codes';
+import { currentRequestContext, type AuthMethod } from '../../services/request-context.js';
 import type { AuthRuleRepository } from './routes/auth-rule-repository.js';
 import type { NextFunction, Request, Response } from 'express';
 import type { ValidationErrorResponseBody } from '../../types/shared.js';
@@ -10,6 +11,9 @@ import { PortalUserInfoFetcher } from './user-info-fetcher/portal-token.js';
 import { IdTokenUserInfoFetcher } from './user-info-fetcher/idtoken.js';
 import { M2MCredsTokenUserInfoFetcher } from './user-info-fetcher/m2m-creds-token.js';
 import { APITokenUserInfoFetcher } from './user-info-fetcher/api-token.js';
+import { m2mCustomerPathEnabled } from './m2m-customer-path.js';
+import { scopeRefusal } from './scope-refusal.js';
+import { recordStaffDenial } from '../../controllers/admin/staff-guard.js';
 
 export class APIGuard {
 	private authRuleRepository: AuthRuleRepository;
@@ -40,8 +44,16 @@ export class APIGuard {
 			} satisfies ValidationErrorResponseBody);
 		}
 
+		// The direct customer-id path is disabled unless explicitly enabled. Refuse before any token work.
+		if (!m2mCustomerPathEnabled() && APIGuard.isCustomerPathAttempt(request)) {
+			console.warn('Authentication refused: m2m-customer-path-disabled');
+			return response.status(StatusCodes.UNAUTHORIZED).json({
+				error: 'Unauthorized error: Authentication failed.',
+			} satisfies ValidationErrorResponseBody);
+		}
+
 		// Set user info fetcher
-		this.chooseUserFetcherStrategy(request);
+		const authMethod = this.chooseUserFetcherStrategy(request);
 
 		// There some requests where API guarding is not needed
 		if (!request.user.isAuthenticated && authRule.isAllowedUnauthorized()) {
@@ -53,15 +65,35 @@ export class APIGuard {
 		if (resp) {
 			return resp;
 		}
+		// Authentication succeeded: record how, so operations written for this request say which channel made them
+		const context = currentRequestContext();
+		if (context) context.authMethod = authMethod;
 
 		// Checks if the list of scopes from user enough to make an action
 		if (!authRule.isAllowedUnauthorized() && !authRule.areValidScopes(response.locals.scopes)) {
-			return response.status(StatusCodes.FORBIDDEN).send({
-				error: `Unauthorized error: Your account is not authorized to carry out this action.`,
-			} satisfies ValidationErrorResponseBody);
+			// An authenticated caller without the admin scopes on a staff route: audit it (portal users cannot write
+			// audit entries, so this is how a non-staff hit on /admin is recorded)
+			if (request.path.startsWith('/admin/')) void recordStaffDenial(request, response, 'missing-scope');
+			// Say what would give the scope: for a customer, usually a plan (U-79)
+			const refusal = scopeRefusal(authRule.getScope(), response.locals.scopes ?? [], request.path);
+			return response
+				.status(StatusCodes.FORBIDDEN)
+				.send({ error: refusal.error, code: refusal.code } satisfies ValidationErrorResponseBody);
 		}
 
 		return next();
+	}
+
+	/**
+	 * True when the request carries a `customer-id` header with a Bearer token and no API key, which is what selects
+	 * the direct machine-to-machine customer path.
+	 */
+	private static isCustomerPathAttempt(request: Request): boolean {
+		return Boolean(
+			request.headers['customer-id'] &&
+			!request.headers['x-api-key'] &&
+			APIGuard.extractBearerTokenFromHeaders(request.headers)
+		);
 	}
 
 	/**
@@ -70,7 +102,7 @@ export class APIGuard {
 	 * @param {Request} request - The request object containing the headers.
 	 * @return {void} This function does not return a value.
 	 */
-	private chooseUserFetcherStrategy(request: Request): void {
+	private chooseUserFetcherStrategy(request: Request): AuthMethod {
 		const bearerToken = APIGuard.extractBearerTokenFromHeaders(request.headers) as string;
 		const portalToken = request.headers['id-token'] as string;
 		const m2mCreds = request.headers['customer-id'] as string;
@@ -78,27 +110,29 @@ export class APIGuard {
 
 		if (apiToken) {
 			this.setUserInfoStrategy(new APITokenUserInfoFetcher(apiToken, this.oauthProvider));
-			return;
+			return 'api-key';
 		}
 
-		if (m2mCreds) {
+		// Defence in depth: while the path is disabled this strategy is never chosen, whatever the caller above did
+		if (m2mCreds && m2mCustomerPathEnabled()) {
 			// bearerToken, not m2mCreds: the fetcher verifies this as a JWT, and reads the customer-id header
 			// separately itself. Passing the customer-id string here made every M2M request fail (see #874).
 			this.setUserInfoStrategy(new M2MCredsTokenUserInfoFetcher(bearerToken, this.oauthProvider));
-			return;
+			return 'm2m';
 		}
 
 		if (portalToken && bearerToken) {
 			this.setUserInfoStrategy(new PortalUserInfoFetcher(bearerToken, portalToken, this.oauthProvider));
-			return;
+			return 'portal';
 		}
 
 		if (bearerToken) {
 			this.setUserInfoStrategy(new IdTokenUserInfoFetcher(bearerToken, this.oauthProvider));
-			return;
+			return 'id-token';
 		}
 
 		this.setUserInfoStrategy(new SwaggerUserInfoFetcher(this.oauthProvider));
+		return 'swagger-ui';
 	}
 
 	/**

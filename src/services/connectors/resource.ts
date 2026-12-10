@@ -9,6 +9,7 @@ import { OperationCategoryNameEnum, OperationNameEnum } from '../../types/consta
 import { IResourceTrack, ITrackOperation } from '../../types/track.js';
 import { eventTracker } from '../track/tracker.js';
 import { DefaultResolverUrl, DIDMetadataDereferencingResult } from '@cheqd/did-provider-cheqd';
+import { guardedFetch } from '../../helpers/guarded-fetch.js';
 dotenv.config();
 
 /**
@@ -51,18 +52,16 @@ export class ResourceConnector {
 			version: resourceVersion,
 			alsoKnownAs,
 		};
-		const isPublished = await identityServiceStrategySetup.agent.createResource(
-			did.split(':')[2],
-			resourcePayload,
-			customer
-		);
+		const isPublished = await (
+			await identityServiceStrategySetup.routed('resource', { kind: 'did', id: did })
+		).createResource(did.split(':')[2], resourcePayload, customer);
 		const didUrl = `${did}/resources/${resourcePayload.id}`;
 		if (isPublished) {
 			const url = new URL(
 				`${process.env.RESOLVER_URL || DefaultResolverUrl}${did}?` +
 					`resourceId=${resourcePayload.id}&resourceMetadata=true`
 			);
-			const didDereferencing = (await (await fetch(url)).json()) as DIDMetadataDereferencingResult;
+			const didDereferencing = (await (await guardedFetch(url)).json()) as DIDMetadataDereferencingResult;
 			const resource = didDereferencing.contentMetadata.linkedResourceMetadata[0];
 
 			// track resource creation
