@@ -16,3 +16,16 @@ export function isValidSource(value: unknown): value is string {
 export function sourceOrUndefined(value: unknown): string | undefined {
 	return isValidSource(value) ? value : undefined;
 }
+
+/**
+ * How long after an account is created `POST /account/source` may still record where it came from. The portal reports
+ * the landing link's source on the first page load after sign-up, which can run before the Logto webhook has created the
+ * customer, so it retries; a day covers that with room to spare. After the window, or once a source is stored, the
+ * account's source never changes: it is first-touch attribution of the sign-up, not of a later visit.
+ */
+export const SOURCE_RECORD_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** The earliest creation time of an account whose source can still be recorded at `now`. */
+export function sourceRecordableSince(now: Date): Date {
+	return new Date(now.getTime() - SOURCE_RECORD_WINDOW_MS);
+}
