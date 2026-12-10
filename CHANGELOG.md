@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.22.0-develop.2](https://github.com/cheqd/studio/compare/3.22.0-develop.1...3.22.0-develop.2) (2026-12-10)
+
+### Features
+
+* **account:** record a new account's source after sign-up ([#868](https://github.com/cheqd/studio/issues/868)) ([f641aec](https://github.com/cheqd/studio/commit/f641aec0b13724e052df18d2157caba1b71d3051))
+* **account:** record a new account's source after sign-up ([#868](https://github.com/cheqd/studio/issues/868)) ([#973](https://github.com/cheqd/studio/issues/973)) ([618551f](https://github.com/cheqd/studio/commit/618551f1a20c5ca0e0a99b97e2b6f60c99fff156)), closes [cheqd/studio-portal#353](https://github.com/cheqd/studio-portal/issues/353) [cheqd/product-docs#97](https://github.com/cheqd/product-docs/issues/97)
+
 ## [3.22.0-develop.1](https://github.com/cheqd/studio/compare/3.21.4...3.22.0-develop.1) (2026-12-10)
 
 ### Features
