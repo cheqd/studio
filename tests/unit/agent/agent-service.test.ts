@@ -617,7 +617,7 @@ describe('authority grants', () => {
 			).toBe(403);
 		});
 
-		it('is issued, labelled untested, with a status entry that a revocation sets when the flag is on', async () => {
+		it('is issued, with no trial label, and a status entry that a revocation sets when the flag is on', async () => {
 			kyaOs = true;
 			const { agent } = await setup();
 			await giveAgentOwnKey(service, customerA, agent.agentId);
@@ -626,7 +626,7 @@ describe('authority grants', () => {
 				scopes: ['read'],
 				expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
 			});
-			expect(issued.label).toBe('untested');
+			expect(issued).not.toHaveProperty('label');
 			expect(issued.grant).toMatchObject({ statusIndex: 0, claims: { scopes: ['read'] } });
 			const [list] = [...world.bitstringLists.keys()];
 			expect(world.bitstringLists.get(list as string)?.bits[0]).toBe(0);

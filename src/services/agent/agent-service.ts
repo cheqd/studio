@@ -119,8 +119,6 @@ export interface GrantInput {
 export interface IssuedAuthority {
 	grant: AuthorityGrantWithStatus;
 	credential: { format: 'sd-jwt-vc' | 'jwt'; value: unknown };
-	/** `untested` for KYA-OS delegations, absent otherwise. */
-	label?: 'untested';
 }
 
 export interface IssuedPaymentAddressBinding {
@@ -1081,7 +1079,6 @@ export class AgentService {
 				grant: replaced,
 				credential: replacement.credential,
 				replaced: { from: previousExpiry, to: expiresAt },
-				...(grant.grantType === 'delegation' ? { label: 'untested' as const } : {}),
 			};
 		} finally {
 			this.inFlight.delete(lock);
@@ -2178,7 +2175,7 @@ export class AgentService {
 		return key;
 	}
 
-	/** KYA-OS delegation, only reachable with `ENABLE_KYA_OS_DELEGATIONS=true`. The UI must show its label. */
+	/** KYA-OS delegation, only reachable with `ENABLE_KYA_OS_DELEGATIONS=true`. */
 	private async issueDelegation(
 		customer: CustomerEntity,
 		engine: IdentityEngine,
@@ -2212,7 +2209,7 @@ export class AgentService {
 			claims: { scopes, subjectDid: own.didKey },
 			...signed,
 		});
-		return { grant: { ...grant, issuerDid }, credential: signed.credential, label: 'untested' };
+		return { grant: { ...grant, issuerDid }, credential: signed.credential };
 	}
 }
 
