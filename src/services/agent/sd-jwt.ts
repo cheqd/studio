@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { SDJwtInstance } from '@sd-jwt/core';
-import { sha256Hasher } from '@cheqd/agent-identity-ap2';
+import { sha256Hasher } from '@cheqd/agent-toolkit-ap2';
 import { fromString, toString } from 'uint8arrays';
 import type { EngineSigningAlg } from '../identity/engine/types.js';
 

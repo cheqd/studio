@@ -59,8 +59,8 @@
 	],
 	"dependencies": {
 		"@a2a-js/sdk": "1.3.0",
-		"@cheqd/agent-identity": "file:vendor/agent-toolkit/cheqd-agent-identity-0.0.0-1f59549.tgz",
-		"@cheqd/agent-identity-ap2": "file:vendor/agent-toolkit/cheqd-agent-identity-ap2-0.0.0-1f59549.tgz",
+		"@cheqd/agent-toolkit": "file:vendor/agent-toolkit/cheqd-agent-toolkit-0.0.0-f36862e.tgz",
+		"@cheqd/agent-toolkit-ap2": "file:vendor/agent-toolkit/cheqd-agent-toolkit-ap2-0.0.0-f36862e.tgz",
 		"@cheqd/did-provider-cheqd": "^4.8.0",
 		"@cheqd/sdk": "^5.5.0",
 		"@cheqd/ts-proto": "^4.2.0",

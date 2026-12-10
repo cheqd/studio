@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from '@jest/globals';
 import { SDJwtInstance } from '@sd-jwt/core';
-import { jwkVerifier, sha256Hasher } from '@cheqd/agent-identity-ap2';
+import { jwkVerifier, sha256Hasher } from '@cheqd/agent-toolkit-ap2';
 import { AgentService } from '../../../src/services/agent/agent-service.js';
 import { AgentServiceError } from '../../../src/services/agent/agent-errors.js';
 import { decodeSdJwtUnverified } from '../../../src/services/agent/sd-jwt.js';
