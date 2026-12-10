@@ -442,6 +442,12 @@ export class FakeOwnKeyStore implements AgentOwnKeyStore {
 		return this.keys.filter((key) => key.customerId === customerId && key.agentId === agentId && !key.replacedAt);
 	}
 
+	async allKeys(customerId: string, agentId: string) {
+		return this.keys
+			.filter((key) => key.customerId === customerId && key.agentId === agentId)
+			.sort((a, b) => a.provedAt.getTime() - b.provedAt.getTime());
+	}
+
 	async addKey(key: NewOwnKey, purpose: OwnKeyPurpose) {
 		const current = (await this.currentKeys(key.customerId, key.agentId)).find((k) => k.type === key.type);
 		if (purpose === 'register' && current) throw ownKeyExists(key.type);
