@@ -602,6 +602,18 @@
 			"note": "Quota is per customer."
 		},
 		{
+			"method": "POST",
+			"path": "/account/source",
+			"openapi": true,
+			"classification": "tenant",
+			"tenantScoped": true,
+			"resourceIds": [],
+			"sample": "/account/source",
+			"unauthenticated": "must-refuse",
+			"coveredBy": ["self-scoped-writes.test.ts"],
+			"note": "Labels the caller's own new account, once."
+		},
+		{
 			"method": "GET",
 			"path": "/account",
 			"openapi": true,
@@ -1197,6 +1209,42 @@
 			"tenantScoped": true,
 			"resourceIds": ["agentId"],
 			"sample": "/agents/00000000-0000-4000-8000-000000000000/keys",
+			"unauthenticated": "must-refuse",
+			"coveredBy": ["cases-agents.ts"],
+			"note": ""
+		},
+		{
+			"method": "GET",
+			"path": "/agents/:agentId/own-keys",
+			"openapi": true,
+			"classification": "tenant",
+			"tenantScoped": true,
+			"resourceIds": ["agentId"],
+			"sample": "/agents/00000000-0000-4000-8000-000000000000/own-keys",
+			"unauthenticated": "must-refuse",
+			"coveredBy": ["cases-agents.ts"],
+			"note": ""
+		},
+		{
+			"method": "POST",
+			"path": "/agents/:agentId/own-keys",
+			"openapi": true,
+			"classification": "tenant",
+			"tenantScoped": true,
+			"resourceIds": ["agentId"],
+			"sample": "/agents/00000000-0000-4000-8000-000000000000/own-keys",
+			"unauthenticated": "must-refuse",
+			"coveredBy": ["cases-agents.ts"],
+			"note": ""
+		},
+		{
+			"method": "POST",
+			"path": "/agents/:agentId/own-keys/challenge",
+			"openapi": true,
+			"classification": "tenant",
+			"tenantScoped": true,
+			"resourceIds": ["agentId"],
+			"sample": "/agents/00000000-0000-4000-8000-000000000000/own-keys/challenge",
 			"unauthenticated": "must-refuse",
 			"coveredBy": ["cases-agents.ts"],
 			"note": ""

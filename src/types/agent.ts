@@ -17,7 +17,8 @@ export const AGENT_SETTABLE_STATUSES = ['active', 'suspended'] as const;
  *  - `acts-for`    an SD-JWT VC that says the agent acts for the issuing organisation (real, needs the Credo engine);
  *  - `tool-scope`  an SD-JWT VC listing the tools the agent may call (real, needs the Credo engine);
  *  - `mandate`     an AP2 open mandate as an SD-JWT VC, single hop only (real, needs the Credo engine);
- *  - `delegation`  a KYA-OS delegation credential. GATED behind `ENABLE_KYA_OS_DELEGATIONS`, UNTESTED (gate T9).
+ *  - `delegation`  a KYA-OS delegation credential (VC-JWT) on a Bitstring revocation list. Off unless
+ *                  `ENABLE_KYA_OS_DELEGATIONS` is `true`.
  */
 export const GRANT_TYPES = ['acts-for', 'tool-scope', 'mandate', 'delegation'] as const;
 export type GrantType = (typeof GRANT_TYPES)[number];
@@ -142,7 +143,14 @@ export interface AuthorityGrantWithStatus extends AuthorityGrantRecord {
 	statusListUri?: string | null;
 }
 
-export interface TokenStatusListRecord {
+/**
+ * The kinds of status list behind agent credentials. SD-JWT VCs use a Token Status List; a KYA-OS delegation uses a
+ * Bitstring list its verifier can read and check, kept under a name of its own so the credential endpoints, which
+ * write Studio's enveloped Bitstring lists, never pick it up.
+ */
+export type AgentStatusListFormat = 'TokenStatusList' | 'SignedBitstringStatusList';
+
+export interface AgentStatusListRecord {
 	registryId: string;
 	uri: string;
 	issuerDid: string;

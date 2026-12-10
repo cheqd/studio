@@ -7,12 +7,12 @@
 # edited, committed, tagged or published in the toolkit repository.
 #
 # The only change to the exported copy is its package versions: `0.0.0` becomes `0.0.0-<sha>` (and the
-# `@cheqd/agent-identity` dependency of the AP2 package follows), so the commit is visible in the tarball name.
+# `@cheqd/agent-toolkit` dependency of the AP2 package follows), so the commit is visible in the tarball name.
 #
 # Afterwards, record the full commit and the new sha256 of each tarball in vendor/manifest.json, which CI checks.
 #
 # Usage: scripts/vendor-agent-toolkit.sh <path-to-agent-toolkit-checkout> <commit>
-# Example: scripts/vendor-agent-toolkit.sh ../agent-toolkit a831d48
+# Example: scripts/vendor-agent-toolkit.sh ../agent-toolkit f36862e
 set -euo pipefail
 
 TOOLKIT_REPO="${1:?path to the agent-toolkit checkout}"
@@ -38,8 +38,8 @@ for pkg in "${PACKAGES[@]}"; do
 		const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
 		manifest.version = process.argv[2];
 		manifest.cheqdToolkitCommit = process.argv[3];
-		if (manifest.dependencies && manifest.dependencies["@cheqd/agent-identity"]) {
-			manifest.dependencies["@cheqd/agent-identity"] = process.argv[2];
+		if (manifest.dependencies && manifest.dependencies["@cheqd/agent-toolkit"]) {
+			manifest.dependencies["@cheqd/agent-toolkit"] = process.argv[2];
 		}
 		fs.writeFileSync(file, JSON.stringify(manifest, null, 2) + "\n");
 	' "packages/${pkg}/package.json" "$VERSION" "$COMMIT"
@@ -48,7 +48,8 @@ done
 npx tsc --build
 
 mkdir -p "$OUT_DIR"
-rm -f "$OUT_DIR"/cheqd-agent-identity*.tgz
+# Before the toolkit renamed its packages (ebb8feb), they were @cheqd/agent-identity*
+rm -f "$OUT_DIR"/cheqd-agent-identity*.tgz "$OUT_DIR"/cheqd-agent-toolkit*.tgz
 for pkg in "${PACKAGES[@]}"; do
 	(cd "packages/${pkg}" && npm pack --pack-destination "$OUT_DIR" --silent)
 done

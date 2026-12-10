@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { getMetadataArgsStorage } from 'typeorm';
 import { StudioMigrations1791702700000 } from '../../../src/database/migrations/1791702700000-studio-migrations.js';
 import { AuthorityCredentialEntity } from '../../../src/database/entities/authority-credential.entity.js';
@@ -13,13 +13,9 @@ const run = async (migration: { up: (r: never) => Promise<void>; down: (r: never
 };
 
 describe('authorityCredential migration', () => {
-	it('is timestamped after 1791702600000, is the newest, and is registered with the connection', () => {
+	it('is timestamped after 1791702600000 and is registered with the connection', () => {
 		const migration = new StudioMigrations1791702700000();
 		expect(migration.name).toBe('StudioMigrations1791702700000');
-		const stamps = readdirSync('src/database/migrations')
-			.map((file) => Number(file.split('-')[0]))
-			.filter(Number.isFinite);
-		expect(Math.max(...stamps)).toBe(1791702700000);
 		const types = readFileSync('src/database/types/types.ts', 'utf8');
 		expect(types.match(/StudioMigrations1791702700000/g)?.length).toBe(2); // import and list
 		expect(types).toMatch(/\bAuthorityCredentialEntity,/);

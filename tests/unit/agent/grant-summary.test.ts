@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { summariseGrant } from '../../../src/services/agent/grant-summary.js';
+import { boundKeyOf, summariseGrant } from '../../../src/services/agent/grant-summary.js';
 import type { MandatePolicySummary } from '../../../src/types/agent.js';
 
 const mandate = (change: Partial<MandatePolicySummary> = {}): MandatePolicySummary => ({
@@ -109,5 +109,37 @@ describe('summariseGrant', () => {
 
 	it('answers a generic line for an unknown type', () => {
 		expect(summariseGrant({ grantType: 'something-new' })).toBe('Authority grant');
+	});
+});
+
+describe('boundKeyOf', () => {
+	const ed = 'did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK';
+	const p256 = 'did:key:zDnaerDaTF5BXEavCrfRZEk316dpbLsfPDZ3WJ5hRTPFU2169';
+
+	it('names the key the agent holds for a delegation, and none for one whose subject is the agent’s DID', () => {
+		expect(boundKeyOf({ grantType: 'delegation', claims: { scopes: ['r'], subjectDid: ed } })).toEqual({
+			didKey: ed,
+			heldBy: 'agent',
+		});
+		expect(boundKeyOf({ grantType: 'delegation', claims: { scopes: ['r'] } })).toBeNull();
+		expect(boundKeyOf({ grantType: 'delegation', claims: null })).toBeNull();
+		expect(boundKeyOf({ grantType: 'delegation', claims: { subjectDid: 'did:cheqd:testnet:abc' } })).toBeNull();
+	});
+
+	it('names the agent’s own key for a mandate bound to it, and the key Studio holds otherwise', () => {
+		expect(boundKeyOf({ grantType: 'mandate', claims: { holderKey: p256 } })).toEqual({
+			didKey: p256,
+			heldBy: 'agent',
+		});
+		expect(boundKeyOf({ grantType: 'mandate', claims: { constraints: [] } })).toEqual({
+			didKey: null,
+			heldBy: 'studio',
+		});
+		expect(boundKeyOf({ grantType: 'mandate' })).toEqual({ didKey: null, heldBy: 'studio' });
+	});
+
+	it('is null for grants not bound to a key', () => {
+		expect(boundKeyOf({ grantType: 'acts-for' })).toBeNull();
+		expect(boundKeyOf({ grantType: 'tool-scope', claims: { tools: ['t'], holderKey: p256 } })).toBeNull();
 	});
 });

@@ -15,13 +15,14 @@ import type {
 	AgentEventType,
 	AgentNetwork,
 	AgentRecord,
+	AgentStatusListFormat,
+	AgentStatusListRecord,
 	AuthoritySummary,
 	AuthorityGrantWithStatus,
 	GrantType,
 	PaymentAddressBindingRecord,
 	PaymentAddressBindingWithStatus,
 	StoredAuthorityCredential,
-	TokenStatusListRecord,
 } from '../../types/agent.js';
 import { AGENT_SETTABLE_STATUSES, CAPABILITY_NAMES, VCT, defaultCapabilities } from '../../types/agent.js';
 import type { IdentityEngine } from '../identity/engine/identity-engine.js';
@@ -36,11 +37,11 @@ import {
 import { viewKeys } from './agent-key-view.js';
 import type { AgentKeyView, KeyHistory } from './agent-key-view.js';
 import type { AgentKeyType } from './agent-keys.js';
-import { summariseGrant } from './grant-summary.js';
+import { boundKeyOf, summariseGrant } from './grant-summary.js';
 import { AGENT_CARD_RESOURCE_TYPE, buildAgentCard, signAgentCard } from './agent-card.js';
 import type { AgentCardActsFor, AgentCardInput } from './agent-card.js';
 import { assertionKeys, didSigner, engineMethod, requireCapabilities, resolveDidKeys } from './agent-engine.js';
-import type { AgentEngineProvider } from './agent-engine.js';
+import type { AgentCapability, AgentEngineProvider } from './agent-engine.js';
 import {
 	actsForExists,
 	actsForMissing,
@@ -50,6 +51,9 @@ import {
 	bindingAlreadyRevoked,
 	conflict,
 	grantAlreadyRevoked,
+	agentKeyReplaced,
+	agentKeyRequired,
+	issuerKeyUnsupported,
 	issuerNotOnAgentEngine,
 	credentialNotStored,
 	featureDisabled,
@@ -62,6 +66,17 @@ import {
 import type { AgentPatch, AgentStore } from './agent-store.js';
 import { validateOpenMandateRequest } from './ap2-mandate.js';
 import { parseCaip10 } from './caip10.js';
+import { issueDelegationJwt } from './kya-os-delegation.js';
+import {
+	CHALLENGE_LIFETIME_MS,
+	KEY_PROOF_TYPE,
+	OWN_KEY_PURPOSES,
+	OWN_KEY_TYPES,
+	keyProofRefused,
+	verifyKeyProof,
+} from './agent-own-keys.js';
+import type { KeyProofClaims, OwnKeyPurpose, OwnKeyType } from './agent-own-keys.js';
+import type { OwnKeyRecord, ReplacedOwnKey } from './agent-own-key-store.js';
 import { buildSettlementView, summariseMandate } from './settlement.js';
 import type { SettlementView } from './settlement.js';
 import { issueSdJwtVc } from './sd-jwt.js';
@@ -104,8 +119,6 @@ export interface GrantInput {
 export interface IssuedAuthority {
 	grant: AuthorityGrantWithStatus;
 	credential: { format: 'sd-jwt-vc' | 'jwt'; value: unknown };
-	/** `untested` for KYA-OS delegations (gate T9), absent otherwise. */
-	label?: 'untested';
 }
 
 export interface IssuedPaymentAddressBinding {
@@ -125,6 +138,8 @@ export interface AgentServiceOptions {
 	issuerEngine?: (did: string) => Promise<unknown>;
 	/** KYA-OS delegations are off unless this is true (env `ENABLE_KYA_OS_DELEGATIONS`). */
 	kyaOsDelegationsEnabled?: () => boolean;
+	/** Studio's address, which a key proof names as its audience. Defaults to `APPLICATION_BASE_URL`. */
+	studioAddress?: () => string;
 	/**
 	 * Runs `work` while no other instance runs work under the same key. Ledger writes run inside it, so it must not hold a
 	 * connection of the main pool. Defaults to a queue in this process.
@@ -206,6 +221,15 @@ const STATUS_VALID = 0;
 const STATUS_REVOKED = 1;
 const STATUS_SUSPENDED = 2;
 
+/** The engine method that revokes an entry on each kind of list. */
+const REVOKE_METHOD = {
+	TokenStatusList: 'setTokenStatus',
+	SignedBitstringStatusList: 'revokeOnBitstringList',
+} as const satisfies Record<AgentStatusListFormat, AgentCapability>;
+/** Only KYA-OS delegations are on Bitstring lists; every SD-JWT VC is on a Token Status List. */
+const statusFormatOf = (item: object): AgentStatusListFormat =>
+	'grantType' in item && item.grantType === 'delegation' ? 'SignedBitstringStatusList' : 'TokenStatusList';
+
 /** Merges the labels an owner sent over a base. Unknown names and non-booleans are a 400, never ignored. */
 function mergeCapabilities(base: AgentCapabilities, input: unknown): AgentCapabilities {
 	if (input === undefined) return base;
@@ -223,14 +247,27 @@ function mergeCapabilities(base: AgentCapabilities, input: unknown): AgentCapabi
 	return merged;
 }
 
+interface StatusListRef {
+	issuerDid: string;
+	uri: string;
+	format: AgentStatusListFormat;
+}
+
 /** Where a grant or binding is on the ledger, if it has a status list entry at all. */
 const statusEntryOf = (item: {
 	issuerDid?: string | null;
 	statusListUri?: string | null;
 	statusIndex?: number | null;
-}): { onLedger?: { issuerDid: string; uri: string; index: number } } =>
+}): { onLedger?: StatusListRef & { index: number } } =>
 	item.statusListUri && item.issuerDid && item.statusIndex !== null && item.statusIndex !== undefined
-		? { onLedger: { issuerDid: item.issuerDid, uri: item.statusListUri, index: item.statusIndex } }
+		? {
+				onLedger: {
+					issuerDid: item.issuerDid,
+					uri: item.statusListUri,
+					index: item.statusIndex,
+					format: statusFormatOf(item),
+				},
+			}
 		: {};
 
 /** The keys a DID document lists for authentication or assertion. */
@@ -268,6 +305,7 @@ export class AgentService {
 	private readonly engineFor: AgentEngineProvider;
 	private readonly issuerEngine?: (did: string) => Promise<unknown>;
 	private readonly kyaOsEnabled: () => boolean;
+	private readonly studioAddress: () => string;
 	private readonly withLock: NonNullable<AgentServiceOptions['withLock']>;
 	private readonly now: () => Date;
 	private readonly newId: () => string;
@@ -285,6 +323,8 @@ export class AgentService {
 		this.engineFor = options.engineFor;
 		this.issuerEngine = options.issuerEngine;
 		this.kyaOsEnabled = options.kyaOsDelegationsEnabled ?? (() => process.env.ENABLE_KYA_OS_DELEGATIONS === 'true');
+		this.studioAddress =
+			options.studioAddress ?? (() => process.env.APPLICATION_BASE_URL || 'http://localhost:3000');
 		this.withLock = options.withLock ?? ((key, work) => withPayerLock(IN_PROCESS, key, work));
 		this.now = options.now ?? (() => new Date());
 		this.newId = options.newId ?? uuidv4;
@@ -526,8 +566,11 @@ export class AgentService {
 		const grants = await this.store.listLiveGrants(customer.customerId, agentId);
 		const bindings = await this.store.listLiveBindings(customer.customerId, agentId);
 		// Refused before anything is written, as before: a 501 leaves the agent and its grants untouched
-		if ([...grants, ...bindings].some((item) => statusEntryOf(item).onLedger))
-			requireCapabilities(await this.engineFor(customer), 'setTokenStatus');
+		const listed = [...grants, ...bindings].flatMap((item) => statusEntryOf(item).onLedger ?? []);
+		if (listed.length > 0) {
+			const methods = new Set(listed.map((entry) => REVOKE_METHOD[entry.format]));
+			requireCapabilities(await this.engineFor(customer), ...methods);
+		}
 
 		const progress: RemovalProgress = {
 			grants: grants.map((grant) => ({ id: grant.id, grantType: grant.grantType, revoked: !!grant.revokedAt })),
@@ -568,7 +611,7 @@ export class AgentService {
 
 	/**
 	 * Revokes the agent's live grants and bindings, then soft-deletes it. Entries on the same status list are revoked
-	 * in one ledger write (one `setTokenStatus` with every index), so a typical agent (grants from one organisation
+	 * in one ledger write (one `revokeEntries` with every index), so a typical agent (grants from one organisation
 	 * DID, bindings on the agent's own list) needs two writes instead of one per credential. Lists are written one
 	 * after another: every write goes through the same payer's lock, so running them at once would only queue them.
 	 * The agent is deleted only once everything is revoked; a failure leaves it in place, with whatever was revoked
@@ -654,14 +697,14 @@ export class AgentService {
 			}
 		}
 		if (byList.size === 0) return;
-		const setStatus = engineMethod(await this.engineFor(customer), 'setTokenStatus');
+		const engine = await this.engineFor(customer);
 		for (const list of byList.values()) {
 			const onLedger = list.flatMap((entry) => entry.onLedger ?? []);
-			await setStatus(
-				onLedger[0].issuerDid,
-				onLedger[0].uri,
-				onLedger.map(({ index }) => ({ index, status: STATUS_REVOKED })),
-				customer
+			await this.revokeEntries(
+				engine,
+				customer,
+				onLedger[0],
+				onLedger.map(({ index }) => index)
 			);
 			for (const entry of list) await entry.markRevoked();
 		}
@@ -759,6 +802,7 @@ export class AgentService {
 			expiresAt: grant.expiresAt ?? null,
 			revokedAt: grant.revokedAt ?? null,
 			hasCredential: stored.has(grant.id),
+			boundKey: boundKeyOf(grant),
 		}));
 	}
 
@@ -806,11 +850,7 @@ export class AgentService {
 		const agent = await this.owned(customer, agentId);
 		if (agent.status !== 'active') throw conflict(`The agent is ${agent.status}`);
 
-		if (input.grantType === 'delegation' && !this.kyaOsEnabled()) {
-			throw featureDisabled(
-				'KYA-OS delegations are switched off (ENABLE_KYA_OS_DELEGATIONS). They are untested until gate T9 passes.'
-			);
-		}
+		if (input.grantType === 'delegation') this.requireDelegationsEnabled();
 		const issuerDid = input.issuerDid ?? agent.actsForDid ?? undefined;
 		if (!issuerDid) throw badRequest('issuerDid is required when the agent has no actsForDid');
 		await this.requireOwnedDid(customer, issuerDid);
@@ -840,16 +880,17 @@ export class AgentService {
 
 		// The claims first, so a bad request costs nothing: no key is used and no list index is taken.
 		const agentDid = await resolveDidKeys(engine, agent.did);
-		const agentKey = agentDid.keys.find((key) => key.alg === 'ES256');
+		// The agent's own P-256 key when it has one, so it can present the mandate without a key Studio holds
+		const ownP256 = input.grantType === 'mandate' ? await this.ownKey(customer, agentId, 'P-256') : undefined;
+		const agentKey = ownP256 ?? agentDid.keys.find((key) => key.alg === 'ES256');
 		const { vct, specific } = this.claimsFor(input, agentKey?.jwk);
 		// Already validated by claimsFor. Kept so the settlement view needs no copy of the signed mandate.
 		const mandate = input.grantType === 'mandate' ? validateOpenMandateRequest(input.mandate) : undefined;
 		const policySummary = mandate?.ok ? (summariseMandate(mandate.mandate) ?? undefined) : undefined;
-		const claimsToKeep = this.claimsToKeep(
-			input.grantType,
-			specific,
-			mandate?.ok ? mandate.mandate.type : undefined
-		);
+		const kept = this.claimsToKeep(input.grantType, specific, mandate?.ok ? mandate.mandate.type : undefined);
+		// Which of the agent's own keys the mandate names, so that replacing the key lists it
+		const claimsToKeep = ownP256 ? { ...kept, holderKey: ownP256.didKey } : kept;
+		const holderKey = ownP256?.didKey ? { type: 'P-256', didKey: ownP256.didKey } : undefined;
 		const issuer = await resolveDidKeys(engine, issuerDid);
 		if (issuer.deactivated) throw conflict('The issuer DID is deactivated');
 		const issuerKey = assertionKeys(issuer)[0];
@@ -881,6 +922,7 @@ export class AgentService {
 			expiresAt,
 			policySummary,
 			claims: claimsToKeep,
+			holderKey,
 			credential: { format: 'sd-jwt-vc', value: compact },
 		});
 		await this.record(customer, agentId, 'authority-granted', ctx, {
@@ -911,7 +953,7 @@ export class AgentService {
 
 	/**
 	 * Changes a grant's expiry without revoking it. Grants are signed credentials, so this issues a replacement
-	 * with the new expiry and, in the same operation, revokes the old one on its Token Status List; the grant keeps
+	 * with the new expiry and, in the same operation, revokes the old one on its status list; the grant keeps
 	 * its id. Order: the replacement is signed first, then the old entry is revoked on the ledger, then Studio's
 	 * record is switched over, so a failure at any step leaves the old credential as the only valid one (or, if the
 	 * last step fails, neither valid: it fails closed, and re-granting fixes it).
@@ -921,7 +963,8 @@ export class AgentService {
 	 * credential to revoke.
 	 *
 	 * Not possible for grants whose claims Studio did not keep (made before this was built; `acts-for` has none to
-	 * keep) or for KYA-OS delegations (no status list entry, so the old credential cannot be superseded): 409.
+	 * keep) or for KYA-OS delegations made before they had a status list entry: 409. A delegation is refused with a
+	 * 403 while delegations are switched off, because the change would issue a new one.
 	 */
 	async changeGrantExpiry(
 		customerIn: CustomerEntity | undefined,
@@ -946,64 +989,78 @@ export class AgentService {
 		if (expiresAt <= now) throw badRequest('expiresAt must be in the future');
 		this.assertWithinMaxLifetime(expiresAt, now);
 
-		if (grant.grantType === 'delegation') {
+		if (grant.grantType === 'delegation') this.requireDelegationsEnabled();
+		if (!grant.issuerDid || !grant.statusListUri || grant.statusIndex === null || grant.statusIndex === undefined) {
 			throw conflict(
-				'KYA-OS delegations carry no status list entry, so a replacement cannot supersede the old credential. Revoke it and grant again.'
+				'This grant has no status list entry, so its credential cannot be superseded. Revoke it and grant again.'
 			);
 		}
-		if (!grant.issuerDid || !grant.statusListUri || grant.statusIndex === null || grant.statusIndex === undefined) {
-			throw conflict('This grant has no status list entry, so its credential cannot be superseded');
-		}
-		const stored = (grant.claims ?? {}) as Record<string, unknown>;
-		const needsClaims = grant.grantType === 'tool-scope' || grant.grantType === 'mandate';
+		let stored = (grant.claims ?? {}) as Record<string, unknown>;
+		const needsClaims = grant.grantType !== 'acts-for';
 		if (needsClaims && Object.keys(stored).length === 0) {
 			throw conflict(
 				'This grant was made before expiry changes were supported and its claims were not kept. Revoke it and grant again.'
 			);
 		}
 
+		if (grant.grantType === 'mandate') stored = { ...stored, mandateId: this.mandateId(stored, grant) };
+		let delegationSubject: { didKey: string; agentDid: string } | undefined;
+		if (grant.grantType === 'delegation') {
+			// The replacement names the key the delegation names. One the agent has since replaced is not extended
+			const own = await this.ownKey(customer, agentId, 'Ed25519');
+			if (typeof stored.subjectDid !== 'string' || stored.subjectDid !== own?.didKey) throw agentKeyReplaced();
+			delegationSubject = { didKey: stored.subjectDid, agentDid: agent.did };
+		}
 		const previousExpiry = grant.expiresAt ?? null;
 		const lock = `grant:${grantId}`;
 		if (this.inFlight.has(lock)) throw conflict('A change to this grant is already in progress');
 		this.inFlight.add(lock);
 		try {
 			const engine = await this.engineFor(customer);
-			requireCapabilities(engine, 'signWithDidKey', 'createTokenStatusList', 'setTokenStatus');
-			const { vct, specific } = await this.claimsForReissue(engine, agent, grant.grantType, stored);
-			const issuer = await resolveDidKeys(engine, grant.issuerDid);
-			if (issuer.deactivated) throw conflict('The issuer DID is deactivated');
-			const issuerKey = assertionKeys(issuer)[0];
-			if (!issuerKey) throw upstreamFailure(`The issuer DID ${grant.issuerDid} has no usable key`);
+			const replacement =
+				grant.grantType === 'delegation'
+					? await this.signDelegation(
+							customer,
+							engine,
+							delegationSubject as { didKey: string; agentDid: string },
+							grant.issuerDid,
+							stored.scopes as string[],
+							now,
+							expiresAt
+						)
+					: await this.signReplacement(
+							customer,
+							engine,
+							agent,
+							grant.grantType,
+							grant.issuerDid,
+							stored,
+							now,
+							expiresAt
+						);
 
-			const { list, index } = await this.takeStatusIndex(customer, engine, grant.issuerDid);
-			const claims: Record<string, unknown> = {
-				iss: grant.issuerDid,
-				sub: agent.did,
-				vct,
-				...specific,
-				iat: Math.floor(now.getTime() / 1000),
-				exp: Math.floor(expiresAt.getTime() / 1000),
-				status: { status_list: { idx: index, uri: list.uri } },
-			};
-			const compact = await issueSdJwtVc(didSigner(engine, customer, grant.issuerDid, issuerKey), claims);
-
-			await engineMethod(engine, 'setTokenStatus')(
-				grant.issuerDid,
-				grant.statusListUri,
-				[{ index: grant.statusIndex, status: STATUS_REVOKED }],
-				customer
+			// The key may have been replaced while the replacement was signed: then the old credential is left as it is. The
+			// store checks again when it writes, under the lock a key change takes
+			if (
+				delegationSubject &&
+				(await this.ownKey(customer, agentId, 'Ed25519'))?.didKey !== delegationSubject.didKey
+			)
+				throw agentKeyReplaced();
+			await this.revokeEntries(
+				engine,
+				customer,
+				{ issuerDid: grant.issuerDid, uri: grant.statusListUri, format: statusFormatOf(grant) },
+				[grant.statusIndex]
 			);
 			const replaced = await this.store.replaceGrantCredential(customer.customerId, agentId, grantId, {
 				replaces: grant,
 				issuerDid: grant.issuerDid,
-				subjectDid: agent.did,
-				format: 'sd-jwt-vc',
-				vct,
-				statusListId: list.registryId,
-				statusIndex: index,
-				statusUri: list.uri,
+				subjectDid: delegationSubject?.didKey ?? agent.did,
 				expiresAt,
-				credential: { format: 'sd-jwt-vc', value: compact },
+				...(grant.grantType === 'mandate'
+					? { claims: { ...stored, holderKey: replacement.holderKey?.didKey ?? undefined } }
+					: {}),
+				...replacement,
 			});
 			if (!replaced) {
 				const now = await this.store.getGrant(customer.customerId, agentId, grantId);
@@ -1020,7 +1077,7 @@ export class AgentService {
 			});
 			return {
 				grant: replaced,
-				credential: { format: 'sd-jwt-vc', value: compact },
+				credential: replacement.credential,
 				replaced: { from: previousExpiry, to: expiresAt },
 			};
 		} finally {
@@ -1206,6 +1263,112 @@ export class AgentService {
 			if (!added) throw upstreamFailure('The new key is not in the updated DID document');
 			return added;
 		});
+	}
+
+	// --- Keys the agent holds itself -------------------------------------------------------------------------
+
+	/**
+	 * A single-use challenge for the agent to sign with a key it holds, to register (`register`) or replace (`replace`) its
+	 * key of that type. The answer gives the exact claims to sign; the proof is a compact JWS with `typ`
+	 * `studio-agent-key-proof+jwt` and the public key in its header. Valid for 5 minutes.
+	 */
+	async ownKeyChallenge(
+		customerIn: CustomerEntity | undefined,
+		agentId: string,
+		input: { type?: unknown; purpose?: unknown }
+	) {
+		const customer = requireCustomer(customerIn);
+		await this.owned(customer, agentId);
+		if (!OWN_KEY_TYPES.includes(input.type as OwnKeyType)) throw badRequest('type must be Ed25519 or P-256');
+		if (!OWN_KEY_PURPOSES.includes(input.purpose as OwnKeyPurpose))
+			throw badRequest('purpose must be register or replace');
+		const now = this.now();
+		const challenge = await this.store.ownKeys.createChallenge(customer.customerId, agentId, {
+			keyType: input.type as OwnKeyType,
+			purpose: input.purpose as OwnKeyPurpose,
+			expiresAt: new Date(now.getTime() + CHALLENGE_LIFETIME_MS),
+			now,
+		});
+		const claims: KeyProofClaims = {
+			aud: this.studioAddress(),
+			acct: customer.customerId,
+			sub: agentId,
+			purpose: challenge.purpose,
+			nonce: challenge.id,
+			iat: Math.floor(now.getTime() / 1000),
+		};
+		return {
+			type: challenge.keyType,
+			typ: KEY_PROOF_TYPE,
+			alg: challenge.keyType === 'Ed25519' ? 'EdDSA' : 'ES256',
+			claims,
+			expiresAt: challenge.expiresAt,
+		};
+	}
+
+	/**
+	 * Registers the public key in a proof made for a challenge from `ownKeyChallenge`. Studio never receives the private
+	 * key. Replacing a key does not move what names the old one: KYA-OS delegations name it as their subject, so the owner
+	 * revokes them and grants again; mandates bound to it are revoked and granted again, or have their expiry changed.
+	 */
+	async registerOwnKey(
+		customerIn: CustomerEntity | undefined,
+		agentId: string,
+		input: { proof?: unknown },
+		ctx: CallContext = {}
+	): Promise<OwnKeyView & { replaced?: ReplacedOwnKey }> {
+		const customer = requireCustomer(customerIn);
+		await this.owned(customer, agentId);
+		const proved = verifyKeyProof(input.proof);
+		const { claims } = proved;
+		const now = this.now();
+		if (claims.aud !== this.studioAddress()) throw keyProofRefused('it was made for another service');
+		if (claims.acct !== customer.customerId || claims.sub !== agentId)
+			throw keyProofRefused('it was made for another account or agent');
+		if (Math.abs(claims.iat - now.getTime() / 1000) > CHALLENGE_LIFETIME_MS / 1000)
+			throw keyProofRefused('`iat` is not the time of the challenge');
+		const challenge = await this.store.ownKeys.useChallenge(customer.customerId, agentId, claims.nonce, now);
+		if (!challenge) throw keyProofRefused('its challenge is unknown, used or expired. Ask for a new one');
+		if (challenge.keyType !== proved.type || challenge.purpose !== claims.purpose)
+			throw keyProofRefused('it does not match its challenge');
+		const { key, replaced } = await this.store.ownKeys.addKey(
+			{
+				customerId: customer.customerId,
+				agentId,
+				type: proved.type,
+				jwk: proved.jwk,
+				thumbprint: proved.thumbprint,
+				didKey: proved.didKey,
+				provedAt: now,
+			},
+			claims.purpose
+		);
+		const detail = { keyId: key.didKey ?? key.id, keyType: key.type, heldBy: 'agent' };
+		await this.record(customer, agentId, 'key-added', ctx, detail);
+		await this.audit(customer, ctx, 'agent.own-key.registered', { agentId, ...detail, purpose: claims.purpose });
+		return { ...ownKeyView(key), ...(replaced ? { replaced } : {}) };
+	}
+
+	/**
+	 * The keys the agent holds itself and has proved: those in use, at most one of each type, or with
+	 * `includeReplaced` every key it has registered, oldest first, a replaced one with its `replacedAt`.
+	 */
+	async listOwnKeys(
+		customerIn: CustomerEntity | undefined,
+		agentId: string,
+		options: { includeReplaced?: boolean } = {}
+	): Promise<OwnKeyView[]> {
+		const customer = requireCustomer(customerIn);
+		await this.owned(customer, agentId);
+		const keys = options.includeReplaced
+			? await this.store.ownKeys.allKeys(customer.customerId, agentId)
+			: await this.store.ownKeys.currentKeys(customer.customerId, agentId);
+		return keys.map(ownKeyView);
+	}
+
+	/** The agent's own key of a type, if it has one. */
+	private async ownKey(customer: CustomerEntity, agentId: string, type: OwnKeyType) {
+		return (await this.store.ownKeys.currentKeys(customer.customerId, agentId)).find((key) => key.type === type);
 	}
 
 	// --- Activity -----------------------------------------------------------------------------------------
@@ -1645,25 +1808,44 @@ export class AgentService {
 		return undefined;
 	}
 
+	/**
+	 * What a verifier counts a mandate's payments under, kept when the mandate is replaced so that its budget does not
+	 * start again: the status list entry of the first credential, which names that credential and no other.
+	 */
+	private mandateId(stored: Record<string, unknown>, grant: AuthorityGrantWithStatus): string {
+		return typeof stored.mandateId === 'string' ? stored.mandateId : `${grant.statusListUri}#${grant.statusIndex}`;
+	}
+
 	/** The vct and claims for a replacement credential, from what was kept; a mandate is rebound to the agent's current P-256 key. */
 	private async claimsForReissue(
 		engine: IdentityEngine,
 		agent: AgentRecord,
 		grantType: string,
 		stored: Record<string, unknown>
-	): Promise<{ vct: string; specific: Record<string, unknown> }> {
+	): Promise<{ vct: string; specific: Record<string, unknown>; holderKey?: { type: string; didKey: string } }> {
 		switch (grantType) {
 			case 'acts-for':
 				return { vct: VCT.actsFor, specific: {} };
 			case 'tool-scope':
 				return { vct: VCT.toolScope, specific: { tools: stored.tools } };
 			case 'mandate': {
-				const resolved = await resolveDidKeys(engine, agent.did);
-				const key = resolved.keys.find((candidate) => candidate.alg === 'ES256');
+				// Bound to the agent's current P-256 key: its own, if it has one
+				const own = await this.ownKey(
+					{ customerId: agent.customerId } as CustomerEntity,
+					agent.agentId,
+					'P-256'
+				);
+				const resolved = own ? undefined : await resolveDidKeys(engine, agent.did);
+				const key = own ?? resolved?.keys.find((candidate) => candidate.alg === 'ES256');
 				if (!key) throw upstreamFailure('The agent DID has no P-256 key to bind the mandate to');
 				return {
 					vct: stored.mandateType === 'checkout' ? VCT.checkoutOpenMandate : VCT.paymentOpenMandate,
-					specific: { constraints: stored.constraints, cnf: { jwk: key.jwk } },
+					specific: {
+						constraints: stored.constraints,
+						cnf: { jwk: key.jwk },
+						mandate_id: stored.mandateId,
+					},
+					...(own?.didKey ? { holderKey: { type: 'P-256', didKey: own.didKey } } : {}),
 				};
 			}
 			default:
@@ -1733,23 +1915,33 @@ export class AgentService {
 		}
 	}
 
-	/** Next free index of an open Token Status List of the issuer; opens a new list when there is none or it is full. */
+	/** Next free index of an open status list of the issuer; opens a new list when there is none or it is full. */
 	private async takeStatusIndex(
 		customer: CustomerEntity,
 		engine: IdentityEngine,
 		issuerDid: string,
-		listNamePrefix = 'agent-authority'
-	): Promise<{ list: TokenStatusListRecord; index: number }> {
+		listNamePrefix = 'agent-authority',
+		format: AgentStatusListFormat = 'TokenStatusList'
+	): Promise<{ list: AgentStatusListRecord; index: number }> {
 		for (let attempt = 0; attempt < 2; attempt++) {
-			let list = await this.store.findOpenStatusList(customer.customerId, issuerDid);
+			let list = await this.store.findOpenStatusList(customer.customerId, issuerDid, format);
 			if (!list) {
 				const name = `${listNamePrefix}-${this.newId().slice(0, 8)}`;
-				const created = await engineMethod(engine, 'createTokenStatusList')(
-					issuerDid,
-					{ name, bits: 2, size: this.statusListSize },
-					customer
-				);
+				const created =
+					format === 'TokenStatusList'
+						? await engineMethod(engine, 'createTokenStatusList')(
+								issuerDid,
+								{ name, bits: 2, size: this.statusListSize },
+								customer
+							)
+						: await engineMethod(engine, 'createBitstringRevocationList')(
+								issuerDid,
+								// A W3C list has a minimum size, whatever the Token Status Lists use
+								{ name, size: Math.max(this.statusListSize, DEFAULT_STATUS_LIST_SIZE) },
+								customer
+							);
 				list = await this.store.createStatusList({
+					format,
 					customerId: customer.customerId,
 					issuerDid,
 					uri: created.uri,
@@ -1757,10 +1949,32 @@ export class AgentService {
 					size: created.size,
 				});
 			}
+			// A list that was already there may have been signed by a key the issuer has since replaced
+			else if (format === 'SignedBitstringStatusList')
+				await engineMethod(engine, 'refreshBitstringList')(issuerDid, list.uri, customer);
 			const index = await this.store.reserveStatusIndex(customer.customerId, list.registryId);
 			if (index !== null) return { list, index };
 		}
 		throw conflict('No status list index is available; try again');
+	}
+
+	/** Revokes entries of one status list in a single ledger write, whichever kind of list it is. */
+	private async revokeEntries(
+		engine: IdentityEngine,
+		customer: CustomerEntity,
+		list: StatusListRef,
+		indexes: number[]
+	): Promise<void> {
+		if (list.format === 'SignedBitstringStatusList') {
+			await engineMethod(engine, 'revokeOnBitstringList')(list.issuerDid, list.uri, indexes, customer);
+			return;
+		}
+		await engineMethod(engine, 'setTokenStatus')(
+			list.issuerDid,
+			list.uri,
+			indexes.map((index) => ({ index, status: STATUS_REVOKED })),
+			customer
+		);
 	}
 
 	/**
@@ -1776,12 +1990,7 @@ export class AgentService {
 		for (let round = 0; round < MAX_REVOCATION_ROUNDS; round++) {
 			const { onLedger } = statusEntryOf(current);
 			if (onLedger) {
-				await engineMethod(await this.engineFor(customer), 'setTokenStatus')(
-					onLedger.issuerDid,
-					onLedger.uri,
-					[{ index: onLedger.index, status: STATUS_REVOKED }],
-					customer
-				);
+				await this.revokeEntries(await this.engineFor(customer), customer, onLedger, [onLedger.index]);
 			}
 			const marked = await this.store.markGrantRevoked(customer.customerId, grant.agentId, grant.id, current);
 			if (!marked) throw notFound('Authority grant');
@@ -1856,11 +2065,117 @@ export class AgentService {
 		}
 	}
 
-	/**
-	 * KYA-OS delegation. GATED and UNTESTED: it is only reachable with `ENABLE_KYA_OS_DELEGATIONS=true`, it has
-	 * not been exercised against @kya-os/mcp's verifier (gate T9), and it carries no status list entry, so
-	 * revocation is recorded in Studio only and does not reach a verifier. The UI must show it as untested.
-	 */
+	/** The SD-JWT VC that replaces a grant's credential when its expiry changes, with an index of its own. */
+	private async signReplacement(
+		customer: CustomerEntity,
+		engine: IdentityEngine,
+		agent: AgentRecord,
+		grantType: string,
+		issuerDid: string,
+		stored: Record<string, unknown>,
+		now: Date,
+		expiresAt: Date
+	) {
+		requireCapabilities(engine, 'signWithDidKey', 'createTokenStatusList', 'setTokenStatus');
+		const { vct, specific, holderKey } = await this.claimsForReissue(engine, agent, grantType, stored);
+		const issuer = await resolveDidKeys(engine, issuerDid);
+		if (issuer.deactivated) throw conflict('The issuer DID is deactivated');
+		const issuerKey = assertionKeys(issuer)[0];
+		if (!issuerKey) throw upstreamFailure(`The issuer DID ${issuerDid} has no usable key`);
+
+		const { list, index } = await this.takeStatusIndex(customer, engine, issuerDid);
+		const claims: Record<string, unknown> = {
+			iss: issuerDid,
+			sub: agent.did,
+			vct,
+			...specific,
+			iat: Math.floor(now.getTime() / 1000),
+			exp: Math.floor(expiresAt.getTime() / 1000),
+			status: { status_list: { idx: index, uri: list.uri } },
+		};
+		const value = await issueSdJwtVc(didSigner(engine, customer, issuerDid, issuerKey), claims);
+		return {
+			format: 'sd-jwt-vc' as const,
+			vct,
+			statusListId: list.registryId,
+			statusIndex: index,
+			statusUri: list.uri,
+			credential: { format: 'sd-jwt-vc' as const, value },
+			holderKey,
+		};
+	}
+
+	private requireDelegationsEnabled(): void {
+		if (!this.kyaOsEnabled()) {
+			throw featureDisabled(
+				'KYA-OS delegations are not available on this service yet. Use a tool-scope grant to limit what an agent may do.'
+			);
+		}
+	}
+
+	/** A signed KYA-OS delegation with an index of its own on one of the issuer's Bitstring revocation lists. */
+	private async signDelegation(
+		customer: CustomerEntity,
+		engine: IdentityEngine,
+		subject: { didKey: string; agentDid: string },
+		issuerDid: string,
+		scopes: string[],
+		now: Date,
+		expiresAt: Date
+	) {
+		requireCapabilities(
+			engine,
+			'signWithDidKey',
+			'ed25519AssertionKey',
+			'createBitstringRevocationList',
+			'refreshBitstringList',
+			'revokeOnBitstringList'
+		);
+		// The key first: an issuer KYA-OS would refuse costs no ledger write and no index
+		await this.delegationKey(customer, engine, issuerDid);
+		const statusFormat = 'SignedBitstringStatusList' as const;
+		const { list, index } = await this.takeStatusIndex(
+			customer,
+			engine,
+			issuerDid,
+			'agent-delegation',
+			statusFormat
+		);
+		// Read again: taking the index can wait on a key change, and KYA-OS refuses a key that is no longer listed
+		const key = await this.delegationKey(customer, engine, issuerDid);
+		const value = await issueDelegationJwt(didSigner(engine, customer, issuerDid, key), {
+			id: this.newId(),
+			issuerDid,
+			subjectDid: subject.didKey,
+			agentDid: subject.agentDid,
+			scopes,
+			issuedAt: now,
+			expiresAt,
+			status: { uri: list.uri, index },
+		});
+		return {
+			format: 'jwt' as const,
+			vct: 'DelegationCredential',
+			statusListId: list.registryId,
+			statusIndex: index,
+			statusUri: list.uri,
+			statusFormat,
+			credential: { format: 'jwt' as const, value },
+			holderKey: { type: 'Ed25519', didKey: subject.didKey },
+		};
+	}
+
+	/** The key of the issuer, as the ledger has it now, that a delegation can be signed with. */
+	private async delegationKey(customer: CustomerEntity, engine: IdentityEngine, issuerDid: string) {
+		const issuer = await resolveDidKeys(engine, issuerDid, true);
+		if (issuer.deactivated) throw conflict('The issuer DID is deactivated');
+		const kid = await engineMethod(engine, 'ed25519AssertionKey')(issuerDid, customer);
+		const key = issuer.keys.find((candidate) => candidate.kid === kid);
+		if (!key) throw issuerKeyUnsupported(issuerDid);
+		return key;
+	}
+
+	/** KYA-OS delegation, only reachable with `ENABLE_KYA_OS_DELEGATIONS=true`. */
 	private async issueDelegation(
 		customer: CustomerEntity,
 		engine: IdentityEngine,
@@ -1878,30 +2193,42 @@ export class AgentService {
 		) {
 			throw badRequest('scopes must be a list of 1 to 50 scope names (1 to 128 characters each)');
 		}
-		const credential = await engine.createCredential(
-			{
-				'@context': ['https://www.w3.org/ns/credentials/v2'],
-				type: ['VerifiableCredential', 'DelegationCredential'],
-				issuer: { id: issuerDid },
-				issuanceDate: this.now().toISOString(),
-				...(expiresAt ? { expirationDate: expiresAt.toISOString() } : {}),
-				credentialSubject: { id: agent.did, delegation: { scopes, issuerDid, subjectDid: agent.did } },
-			},
-			'jwt',
-			null,
-			customer
-		);
+		if (!expiresAt) throw badRequest('expiresAt is required for a KYA-OS delegation');
+		// KYA-OS checks who presents a delegation only when its subject is an Ed25519 did:key: the agent's own key
+		const own = await this.ownKey(customer, agent.agentId, 'Ed25519');
+		if (!own?.didKey) throw agentKeyRequired();
+		const subject = { didKey: own.didKey, agentDid: agent.did };
+		const signed = await this.signDelegation(customer, engine, subject, issuerDid, scopes, this.now(), expiresAt);
 		const grant = await this.store.createGrant({
 			agentId: agent.agentId,
 			customerId: customer.customerId,
 			grantType: 'delegation',
 			issuerDid,
-			subjectDid: agent.did,
-			format: 'jwt',
-			vct: 'DelegationCredential',
+			subjectDid: own.didKey,
 			expiresAt,
-			credential: { format: 'jwt', value: credential },
+			claims: { scopes, subjectDid: own.didKey },
+			...signed,
 		});
-		return { grant, credential: { format: 'jwt', value: credential }, label: 'untested' };
+		return { grant: { ...grant, issuerDid }, credential: signed.credential };
 	}
 }
+
+export interface OwnKeyView {
+	type: OwnKeyType;
+	/** The did:key of the key. For an Ed25519 key, the subject of the agent's KYA-OS delegations. */
+	didKey?: string;
+	publicKeyJwk: Record<string, unknown>;
+	thumbprint: string;
+	provedAt: Date;
+	/** When another key of its type took its place. Only a replaced key has it. */
+	replacedAt?: Date;
+}
+
+const ownKeyView = (key: OwnKeyRecord): OwnKeyView => ({
+	type: key.type,
+	...(key.didKey ? { didKey: key.didKey } : {}),
+	publicKeyJwk: key.jwk,
+	thumbprint: key.thumbprint,
+	provedAt: key.provedAt,
+	...(key.replacedAt ? { replacedAt: key.replacedAt } : {}),
+});

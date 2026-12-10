@@ -344,6 +344,7 @@ class App {
 		// Account API
 		app.post('/account/create', AccountController.createValidator, new AccountController().create);
 		app.post('/account/faucet', AccountController.faucetValidator, new AccountController().requestFaucetTokens);
+		app.post('/account/source', AccountController.sourceValidator, new AccountController().recordSource);
 		app.get('/account', new AccountController().get);
 		app.get('/account/idtoken', new AccountController().getIdToken);
 		app.get('/account/analytics', new AccountController().getAnalytics);
@@ -405,6 +406,13 @@ class App {
 		app.get('/agents/:agentId/keys', AgentController.idValidator, agents.listKeys);
 		app.post('/agents/:agentId/keys', AgentController.addKeyValidator, agents.addKey);
 		app.post('/agents/:agentId/keys/rotate', AgentController.rotateKeyValidator, agents.rotateKey);
+		app.get('/agents/:agentId/own-keys', AgentController.listOwnKeysValidator, agents.listOwnKeys);
+		app.post(
+			'/agents/:agentId/own-keys/challenge',
+			AgentController.ownKeyChallengeValidator,
+			agents.ownKeyChallenge
+		);
+		app.post('/agents/:agentId/own-keys', AgentController.registerOwnKeyValidator, agents.registerOwnKey);
 		app.get('/agents/:agentId/activity', AgentController.activityValidator, agents.activity);
 		// x402, Proposed: payment addresses and the read-only settlement view
 		app.get('/agents/:agentId/payment-addresses', AgentController.idValidator, agents.listPaymentAddresses);

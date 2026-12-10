@@ -7,7 +7,15 @@ import type { ResolvedAgentKey } from './agent-keys.js';
 import type { DidSigner } from './sd-jwt.js';
 
 /** The optional `IdentityEngine` methods the agent endpoints use, by name. */
-export type AgentCapability = 'signWithDidKey' | 'createTokenStatusList' | 'setTokenStatus' | 'getTokenStatus';
+export type AgentCapability =
+	| 'signWithDidKey'
+	| 'createTokenStatusList'
+	| 'setTokenStatus'
+	| 'getTokenStatus'
+	| 'createBitstringRevocationList'
+	| 'refreshBitstringList'
+	| 'ed25519AssertionKey'
+	| 'revokeOnBitstringList';
 
 /** Picks the engine for a customer. The default (see `agent-service.ts`) goes through the `EngineRouter`. */
 export type AgentEngineProvider = (customer: CustomerEntity) => Promise<IdentityEngine>;

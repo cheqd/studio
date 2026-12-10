@@ -27,6 +27,7 @@ import type {
 	EngineResourcePayload,
 	EngineSignRequest,
 	EngineSignedInput,
+	EngineBitstringRevocationList,
 	EngineStatusListOptions,
 	EngineStatusOptions,
 	EngineStatusResult,
@@ -287,4 +288,19 @@ export interface IdentityEngine {
 	 * when the list is unreachable or its signature does not check out.
 	 */
 	getTokenStatus?(listUri: string, index: number): Promise<EngineTokenStatusReading>;
+	/**
+	 * Create a Bitstring revocation list under one of the customer's DIDs, signed with its Ed25519 key, for verifiers
+	 * that read W3C lists rather than Token Status Lists (KYA-OS). At least 131,072 entries.
+	 */
+	createBitstringRevocationList?(
+		did: string,
+		options: { name: string; size?: number },
+		customer: CustomerEntity
+	): Promise<EngineBitstringRevocationList>;
+	/** Sign such a list again if its proof is by a key the DID no longer lists, so credentials on it can be verified. */
+	refreshBitstringList?(did: string, listUri: string, customer: CustomerEntity): Promise<void>;
+	/** The Ed25519 key under the DID's `assertionMethod` that this customer holds, as a DID URL, or undefined. */
+	ed25519AssertionKey?(did: string, customer: CustomerEntity): Promise<string | undefined>;
+	/** Revoke entries of such a list, then sign and publish it again. Revocation is final: no entry is ever cleared. */
+	revokeOnBitstringList?(did: string, listUri: string, indexes: number[], customer: CustomerEntity): Promise<void>;
 }

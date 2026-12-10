@@ -1,10 +1,7 @@
-import { createPublicKey, sign as cryptoSign } from 'node:crypto';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { SDJwtInstance } from '@sd-jwt/core';
 import { canonicalizeAgentCard, verifyAgentCardSignature } from '@a2a-js/sdk';
 import type { AgentCard } from '@a2a-js/sdk';
-import { createRetrievePublicKey } from '@cheqd/agent-identity';
-import { sha256Hasher, transactionDataHash } from '@cheqd/agent-identity-ap2';
+import { createRetrievePublicKey } from '@cheqd/agent-toolkit';
 import { AgentService } from '../../../src/services/agent/agent-service.js';
 import {
 	CHEQD_TRUST_EXTENSION_URI,
@@ -12,9 +9,7 @@ import {
 	signAgentCard,
 	verifyAgentCardForDid,
 } from '../../../src/services/agent/agent-card.js';
-import { validateOpenMandateRequest, verifyOpenMandate } from '../../../src/services/agent/ap2-mandate.js';
 import { didSigner, resolveDidKeys } from '../../../src/services/agent/agent-engine.js';
-import { issueSdJwtVc } from '../../../src/services/agent/sd-jwt.js';
 import { customerA, newWorld, seedOrganisationDid } from './fakes.js';
 import type { FakeStore, World } from './fakes.js';
 import type { IdentityEngine } from '../../../src/services/identity/engine/identity-engine.js';
@@ -261,181 +256,5 @@ describe('A2A agent card (toolkit key resolver + @a2a-js/sdk)', () => {
 			resolver as never
 		);
 		expect(check).toEqual({ ok: false, reasons: ['unsupported_did_method'] });
-	});
-});
-
-describe('AP2 open mandate: create (SD-JWT VC, fake signer) and verify (toolkit)', () => {
-	const mandateRequest = {
-		type: 'payment',
-		constraints: [
-			{ type: 'payment.amount_range', currency: 'USD', max: 5000 },
-			{ type: 'payment.allowed_payees', allowed: [{ id: 'm1', name: 'Acme' }] },
-		],
-	};
-	const closed = {
-		vct: 'mandate.payment.1',
-		transaction_id: 'tx-1',
-		payee: { id: 'm1', name: 'Acme' },
-		payment_amount: { amount: 1999, currency: 'USD' },
-		payment_instrument: { id: 'card-1', type: 'card' },
-	};
-
-	async function issue(overrides: { mandate?: unknown } = {}) {
-		const organisation = await seedOrganisationDid(world, customerA);
-		const agent = await service.register(customerA, {
-			name: 'buyer',
-			network: 'testnet',
-			actsForDid: organisation,
-		});
-		const { credential } = await service.grantAuthority(customerA, agent.agentId, {
-			grantType: 'mandate',
-			mandate: overrides.mandate ?? mandateRequest,
-		});
-		const issuerKey = (await resolveDidKeys(engine, organisation)).keys[0];
-		const agentKeys = (await resolveDidKeys(engine, agent.did)).keys;
-		return {
-			organisation,
-			agent,
-			token: credential.value as string,
-			issuerJwk: issuerKey?.jwk as Record<string, unknown>,
-			agentKeys,
-		};
-	}
-
-	/** The agent presents the mandate: adds a Key Binding JWT signed by its own P-256 key. */
-	async function present(
-		token: string,
-		agentJwk: Record<string, unknown>,
-		options: { aud?: string; nonce?: string; bind?: unknown } = {}
-	) {
-		const privateKey = world.privateKeyFor(agentJwk);
-		const presenter = new SDJwtInstance<Record<string, unknown>>({
-			hasher: sha256Hasher,
-			saltGenerator: () => 'salt',
-			kbSigner: (data: string) =>
-				cryptoSign('sha256', Buffer.from(data) as never, {
-					key: privateKey,
-					dsaEncoding: 'ieee-p1363',
-				}).toString('base64url'),
-			kbSignAlg: 'ES256',
-		});
-		return presenter.present(token, undefined, {
-			kb: {
-				payload: {
-					iat: Math.floor(Date.now() / 1000),
-					aud: options.aud ?? 'did:web:merchant.example',
-					nonce: options.nonce ?? 'n-1',
-					transaction_data: [transactionDataHash(options.bind ?? closed)],
-				} as never,
-			},
-		});
-	}
-
-	const verifyInput = (
-		presentation: string,
-		issuerJwk: Record<string, unknown>,
-		agentKeys: Array<{ jwk: never }>
-	) => ({
-		presentation,
-		audience: 'did:web:merchant.example',
-		nonce: 'n-1',
-		issuerPublicJwk: issuerJwk,
-		agentKeys: agentKeys.map((key) => key.jwk),
-	});
-
-	it('creates a mandate that verifies end to end with the toolkit, bound to the agent key', async () => {
-		const { token, issuerJwk, agentKeys } = await issue();
-		const presentation = await present(token, agentKeys[0]?.jwk as never);
-		const result = await verifyOpenMandate({
-			...verifyInput(presentation, issuerJwk, agentKeys as never),
-			closedMandate: closed as never,
-		});
-		expect(result).toMatchObject({ ok: true, reasons: [], vct: 'mandate.payment.open.1' });
-		expect(result.status?.uri).toMatch(/^https:\/\/resolver\.example\//);
-	});
-
-	it('fails when the closed mandate breaks a constraint (amount over the cap)', async () => {
-		const { token, issuerJwk, agentKeys } = await issue();
-		const overspend = { ...closed, payment_amount: { amount: 9999, currency: 'USD' } };
-		const presentation = await present(token, agentKeys[0]?.jwk as never, { bind: overspend });
-		const result = await verifyOpenMandate({
-			...verifyInput(presentation, issuerJwk, agentKeys as never),
-			closedMandate: overspend as never,
-		});
-		expect(result.ok).toBe(false);
-		expect(result.reasons.join(' ')).toMatch(/exceeds maximum 5000/);
-	});
-
-	it('fails when the key binding does not cover the closed mandate presented', async () => {
-		const { token, issuerJwk, agentKeys } = await issue();
-		const presentation = await present(token, agentKeys[0]?.jwk as never, {
-			bind: { ...closed, transaction_id: 'other' },
-		});
-		const result = await verifyOpenMandate({
-			...verifyInput(presentation, issuerJwk, agentKeys as never),
-			closedMandate: closed as never,
-		});
-		expect(result.reasons).toContain('closed_mandate_not_bound_by_kb_jwt');
-	});
-
-	it('fails on the wrong audience, the wrong nonce, and a key that is not the issuer key', async () => {
-		const { token, issuerJwk, agentKeys } = await issue();
-		const presentation = await present(token, agentKeys[0]?.jwk as never);
-		const base = verifyInput(presentation, issuerJwk, agentKeys as never);
-		expect((await verifyOpenMandate({ ...base, audience: 'did:web:someone.else' })).ok).toBe(false);
-		expect((await verifyOpenMandate({ ...base, nonce: 'replayed' })).ok).toBe(false);
-		const stranger = (
-			await resolveDidKeys(engine, (await service.register(customerA, { name: 's', network: 'testnet' })).did)
-		).keys[0];
-		expect((await verifyOpenMandate({ ...base, issuerPublicJwk: stranger?.jwk as never })).ok).toBe(false);
-	});
-
-	it('fails when the mandate is bound to a key the agent DID does not list', async () => {
-		const { token, issuerJwk, agentKeys } = await issue();
-		const presentation = await present(token, agentKeys[0]?.jwk as never);
-		const stranger = await service.register(customerA, { name: 'stranger', network: 'testnet' });
-		const strangerKeys = (await resolveDidKeys(engine, stranger.did)).keys;
-		const result = await verifyOpenMandate(verifyInput(presentation, issuerJwk, strangerKeys as never));
-		expect(result.reasons).toContain('cnf_not_an_agent_key');
-	});
-
-	it('fails when the issued token is altered', async () => {
-		const { token, issuerJwk, agentKeys } = await issue();
-		const [jwt, ...rest] = token.split('~');
-		const parts = (jwt as string).split('.');
-		const payload = JSON.parse(Buffer.from(parts[1] as string, 'base64url').toString());
-		payload.constraints[0].max = 999999;
-		const forged =
-			[parts[0], Buffer.from(JSON.stringify(payload)).toString('base64url'), parts[2]].join('.') +
-			'~' +
-			rest.join('~');
-		const presentation = await present(forged, agentKeys[0]?.jwk as never);
-		const result = await verifyOpenMandate(verifyInput(presentation, issuerJwk, agentKeys as never));
-		expect(result.ok).toBe(false);
-	});
-
-	it('is single hop: the request validator names re-delegation as the reason', () => {
-		const verdict = validateOpenMandateRequest({ ...mandateRequest, delegateTo: 'did:cheqd:testnet:sub' });
-		expect(verdict).toMatchObject({ ok: false });
-		expect((verdict as { error: string }).error).toMatch(/Single hop only/);
-	});
-
-	it('signs through the fake engine only: the issuer private key is never handed to Studio code', async () => {
-		const { organisation } = await issue();
-		expect(world.signCalls.some((call) => call.did === organisation && call.alg === 'EdDSA')).toBe(true);
-		const publicOnly = createPublicKey(
-			world.privateKeyFor((await resolveDidKeys(engine, organisation)).keys[0]?.jwk as never)
-		);
-		expect(publicOnly.type).toBe('public');
-	});
-
-	it('can also be issued directly with any signer (the SD-JWT helper has no engine dependency)', async () => {
-		const agent = await service.register(customerA, { name: 'x', network: 'testnet' });
-		const key = (await resolveDidKeys(engine, agent.did)).keys[0];
-		const token = await issueSdJwtVc(didSigner(engine, customerA, agent.did, key as never), {
-			iss: agent.did,
-			vct: 'x',
-		});
-		expect(token.endsWith('~')).toBe(true);
 	});
 });

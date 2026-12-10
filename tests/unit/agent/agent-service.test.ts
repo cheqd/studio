@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from '@jest/globals';
 import { SDJwtInstance } from '@sd-jwt/core';
-import { jwkVerifier, sha256Hasher } from '@cheqd/agent-identity-ap2';
+import { jwkVerifier, sha256Hasher } from '@cheqd/agent-toolkit-ap2';
 import { AgentService } from '../../../src/services/agent/agent-service.js';
 import { AgentServiceError } from '../../../src/services/agent/agent-errors.js';
 import { decodeSdJwtUnverified } from '../../../src/services/agent/sd-jwt.js';
@@ -8,6 +8,7 @@ import { keysFromDidDocument } from '../../../src/services/agent/agent-keys.js';
 import { customerA, customerB, newWorld, seedOrganisationDid } from './fakes.js';
 import type { FakeStore, World } from './fakes.js';
 import type { IdentityEngine } from '../../../src/services/identity/engine/identity-engine.js';
+import { giveAgentOwnKey } from '../../helpers/agent-own-key.js';
 
 let world: World;
 let store: FakeStore;
@@ -606,7 +607,7 @@ describe('authority grants', () => {
 		});
 	});
 
-	describe('KYA-OS delegation (gated, untested)', () => {
+	describe('KYA-OS delegation (off by default)', () => {
 		it('is refused while the flag is off', async () => {
 			const { agent } = await setup();
 			expect(
@@ -616,17 +617,22 @@ describe('authority grants', () => {
 			).toBe(403);
 		});
 
-		it('is issued, labelled untested, with no status entry when the flag is on', async () => {
+		it('is issued, with no trial label, and a status entry that a revocation sets when the flag is on', async () => {
 			kyaOs = true;
 			const { agent } = await setup();
+			await giveAgentOwnKey(service, customerA, agent.agentId);
 			const issued = await service.grantAuthority(customerA, agent.agentId, {
 				grantType: 'delegation',
 				scopes: ['read'],
+				expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
 			});
-			expect(issued.label).toBe('untested');
-			expect(issued.grant.statusListId).toBeNull();
+			expect(issued).not.toHaveProperty('label');
+			expect(issued.grant).toMatchObject({ statusIndex: 0, claims: { scopes: ['read'] } });
+			const [list] = [...world.bitstringLists.keys()];
+			expect(world.bitstringLists.get(list as string)?.bits[0]).toBe(0);
 			const revoked = await service.revokeAuthority(customerA, agent.agentId, issued.grant.id);
 			expect(revoked.revokedAt).toBeInstanceOf(Date);
+			expect(world.bitstringLists.get(list as string)?.bits[0]).toBe(0x80);
 		});
 	});
 });

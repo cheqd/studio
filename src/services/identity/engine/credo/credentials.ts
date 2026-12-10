@@ -107,6 +107,8 @@ export interface CredoCredentialsDependencies {
 	ensureTenant: (customerId: string) => Promise<string>;
 	/** Dereferences a DID URL through the resolver, as the engine's `resolve` does. */
 	resolveUrl: (didUrl: string) => Promise<Response>;
+	/** Reads an entry on a signed Bitstring revocation list; null for an entry on any other list. */
+	checkRevocationList?: (issuer: string, entry: JsonObject) => Promise<LegacyStatusOutcome | null>;
 	/** Where a credential's status entry points and how the list is read: needed to issue with a status entry. */
 	statusEntries?: { resolverUrl: string; readStatusList: ReadStatusList };
 }
@@ -117,6 +119,7 @@ export class CredoCredentials {
 	private readonly signer: CredoSigner;
 	private readonly ensureTenant: CredoCredentialsDependencies['ensureTenant'];
 	private readonly resolveUrl: CredoCredentialsDependencies['resolveUrl'];
+	private readonly checkRevocationList: CredoCredentialsDependencies['checkRevocationList'];
 	private readonly statusEntries: CredoCredentialsDependencies['statusEntries'];
 
 	constructor(dependencies: CredoCredentialsDependencies) {
@@ -125,6 +128,7 @@ export class CredoCredentials {
 		this.signer = dependencies.signer;
 		this.ensureTenant = dependencies.ensureTenant;
 		this.resolveUrl = dependencies.resolveUrl;
+		this.checkRevocationList = dependencies.checkRevocationList;
 		this.statusEntries = dependencies.statusEntries;
 	}
 
@@ -438,9 +442,18 @@ export class CredoCredentials {
 			if (legacy.length === 0) continue;
 
 			try {
+				const enveloped: JsonObject[] = [];
+				for (const entry of legacy) {
+					// Studio's enveloped lists always state a size; the signed ones are one bit and state none
+					const signed = entry.type === 'BitstringStatusListEntry' && entry.statusSize === undefined;
+					const outcome = signed ? await this.checkRevocationList?.(subject.issuer, entry) : undefined;
+					if (outcome) all.push(outcome);
+					else enveloped.push(entry);
+				}
+				if (enveloped.length === 0) continue;
 				all.push(
 					...(await this.runtime.withTenant(tenantId, (session) =>
-						session.checkLegacyCredentialStatus({ issuer: subject.issuer, credentialStatus: legacy })
+						session.checkLegacyCredentialStatus({ issuer: subject.issuer, credentialStatus: enveloped })
 					))
 				);
 			} catch (error) {

@@ -1,6 +1,8 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { giveAgentOwnKey } from '../helpers/agent-own-key.js';
 import { createECDH, randomBytes, randomUUID } from 'node:crypto';
+import { kyaOsRelyingParty } from '../helpers/kya-os-verifier.js';
 import { createTestDatabase, type TestDatabase } from './helpers/credo-database.js';
 
 /**
@@ -96,7 +98,7 @@ describe('agent key rotation through the Credo engine (ledger in memory)', { ski
 		fake.resolveLatestResource = async (_did: string, _collection: string, name: string) => {
 			const metadata = resources.filter((resource) => resource.name === name).at(-1);
 			if (!metadata) throw new Error('not found');
-			return { resource: { data: metadata.data }, metadata };
+			return { resource: { data: metadata.data }, metadata: { ...metadata, mediaType: 'application/json' } };
 		};
 		fake.resolveCollectionResources = async () => ({ resources: [] });
 
@@ -189,6 +191,67 @@ describe('agent key rotation through the Credo engine (ledger in memory)', { ski
 			`SELECT "metadata"->'lastWritten' AS "last" FROM "statusRegistry"`
 		);
 		assert.deepEqual([last.resourceId, last.builtOn], [resources.at(-1)?.id, resources.at(-2)?.created.getTime()]);
+	});
+
+	it("signs an organisation's list of delegations with its new key, and KYA-OS reads it", async () => {
+		const { AgentService } = await import('../../src/services/agent/agent-service.js');
+		const { TypeormAgentStore } = await import('../../src/services/agent/agent-store.js');
+		const { documentWithNewKey } = await import('../../src/services/agent/agent-keys.js');
+		const engine = studio.engine;
+		const agents = new AgentService({
+			store: new TypeormAgentStore(),
+			engineFor: async () => engine,
+			kyaOsDelegationsEnabled: () => true,
+		});
+		const resolver = 'https://resolver.cheqd.net/1.0/identifiers/';
+		const serve = (async (input: unknown) => {
+			const url = new URL(String(input));
+			const name = url.searchParams.get('resourceName');
+			const text = name
+				? new TextDecoder().decode(resources.filter((resource) => resource.name === name).at(-1)?.data)
+				: JSON.stringify(ledger.get(decodeURIComponent(url.pathname.split('/').at(-1) as string))?.didDocument);
+			return new Response(text, { headers: { 'content-type': 'application/json' } });
+		}) as typeof fetch;
+		const verify = async (jwt: string) => {
+			const result = await kyaOsRelyingParty(serve, resolver).verifier.verifyDelegationJwt(jwt);
+			const { verified } = await engine.verifyCredential(jwt, { verifyStatus: true }, alice);
+			return [result.valid, result.code, verified];
+		};
+		const { did } = await engine.createDid('testnet', { id: '' }, alice);
+		const delegate = async () => {
+			const { agentId } = await agents.register(alice, { name: 'd', network: 'testnet', actsForDid: did });
+			await giveAgentOwnKey(agents, alice, agentId);
+			const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+			const grant = { grantType: 'delegation' as const, scopes: ['read'], expiresAt };
+			const issued = await agents.grantAuthority(alice, agentId, grant);
+			const revoke = () => agents.revokeAuthority(alice, agentId, issued.grant.id);
+			return { jwt: issued.credential.value as string, revoke };
+		};
+		const signer = () =>
+			JSON.parse(new TextDecoder().decode(resources.at(-1)?.data)).proof.verificationMethod.split('#')[1];
+
+		const first = await delegate();
+		assert.deepEqual([signer(), await verify(first.jwt)], ['key-2', [true, undefined, true]]);
+		await first.revoke();
+		assert.deepEqual(await verify(first.jwt), [false, 'delegation_revoked', false]);
+
+		const { publicKeyHex } = await engine.createKey('Ed25519', alice);
+		const { didDocument } = await engine.resolveDid(did, { fresh: true });
+		const key = { fragment: 'key-3', type: 'Ed25519' as const, publicKeyHex };
+		await engine.updateDid(documentWithNewKey(didDocument, key, `${did}#key-2`), alice);
+		assert.equal(signer(), 'key-3');
+		const [second, third, fourth] = [await delegate(), await delegate(), await delegate()];
+		await second.revoke();
+		await third.revoke();
+		assert.deepEqual(await verify(second.jwt), [false, 'delegation_revoked', false]);
+		assert.deepEqual(await verify(third.jwt), [false, 'delegation_revoked', false]);
+		assert.deepEqual(await verify(fourth.jwt), [true, undefined, true]);
+		const [{ last }] = await db.query<{ last: { resourceId: string; builtOn: number } }>(
+			`SELECT "metadata"->'lastWritten' AS "last" FROM "statusRegistry" WHERE "issuerId" = $1`,
+			[did]
+		);
+		const lists = resources.filter((resource) => resource.name.startsWith('agent-delegation'));
+		assert.deepEqual([last.resourceId, last.builtOn], [lists.at(-1)?.id, lists.at(-2)?.created.getTime()]);
 	});
 
 	it('finishes a rotation that landed with its answer lost, and loses no key', async () => {

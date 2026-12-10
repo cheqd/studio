@@ -66,6 +66,18 @@ export const agentCases: Case[] = [
 		{ expiresAt: tomorrow() }
 	),
 	agentCase('POST /agents/:agentId/keys', 'add a key to an agent', owned, () => '/keys', { type: 'Ed25519' }),
+	agentCase('GET /agents/:agentId/own-keys', 'list the keys an agent holds itself', owned, () => '/own-keys'),
+	agentCase(
+		'POST /agents/:agentId/own-keys/challenge',
+		'ask for a challenge to prove an agent’s key',
+		owned,
+		() => '/own-keys/challenge',
+		{ type: 'Ed25519', purpose: 'register' }
+	),
+	// A proof for another account's agent is refused before it is read: the control gets past ownership to the proof check
+	agentCase('POST /agents/:agentId/own-keys', 'register a key an agent holds itself', owned, () => '/own-keys', {
+		proof: 'e30.e30.e30',
+	}),
 	agentCase('POST /agents/:agentId/keys/rotate', 'rotate an agent’s key', owned, () => '/keys/rotate', {
 		keyId: '#key-1',
 		confirm: true,
