@@ -1,7 +1,7 @@
 import { sign as cryptoSign } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
 import { SDJwtInstance } from '@sd-jwt/core';
-import { sha256Hasher, transactionDataHash } from '@cheqd/agent-identity-ap2';
+import { sha256Hasher, transactionDataHash } from '@cheqd/agent-toolkit-ap2';
 
 export const AUDIENCE = 'did:web:merchant.example';
 

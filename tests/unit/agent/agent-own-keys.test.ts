@@ -3,8 +3,8 @@ import { createPublicKey, generateKeyPairSync, verify as cryptoVerify } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import { FileNonceCacheProvider } from '@cheqd/agent-identity';
-import { createMandateConsumptionStore } from '@cheqd/agent-identity-ap2';
+import { FileNonceCacheProvider } from '@cheqd/agent-toolkit';
+import { createMandateConsumptionStore } from '@cheqd/agent-toolkit-ap2';
 import { AgentService } from '../../../src/services/agent/agent-service.js';
 import { resolveDidKeys } from '../../../src/services/agent/agent-engine.js';
 import { isStrongEd25519Point, KEY_PROOF_TYPE, signKeyProof } from '../../../src/services/agent/agent-own-keys.js';
