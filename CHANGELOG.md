@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.22.0-develop.4](https://github.com/cheqd/studio/compare/3.22.0-develop.3...3.22.0-develop.4) (2026-12-10)
+
+### Features
+
+* **agents:** drop the untested label from KYA-OS delegations ([7649050](https://github.com/cheqd/studio/commit/764905037020c08b19545d59538ac05c7da9a6fc))
+* **agents:** drop the untested label from KYA-OS delegations ([#983](https://github.com/cheqd/studio/issues/983)) ([33d6cbd](https://github.com/cheqd/studio/commit/33d6cbd64556c8f2d68d34787364a07b9ae2ab2a)), closes [cheqd/studio-portal#359](https://github.com/cheqd/studio-portal/issues/359)
+
 ## [3.22.0-develop.3](https://github.com/cheqd/studio/compare/3.22.0-develop.2...3.22.0-develop.3) (2026-12-10)
 
 ### Features
