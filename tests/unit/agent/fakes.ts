@@ -1,4 +1,12 @@
 import { ECDH, createPublicKey, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
+import { agentKeyReplaced, keyInUse, noOwnKey, ownKeyExists } from '../../../src/services/agent/agent-errors.js';
+import type {
+	AgentOwnKeyStore,
+	KeyChallengeRecord,
+	NewOwnKey,
+	OwnKeyRecord,
+} from '../../../src/services/agent/agent-own-key-store.js';
+import type { OwnKeyPurpose, OwnKeyType } from '../../../src/services/agent/agent-own-keys.js';
 import type { KeyObject } from 'node:crypto';
 import { v4 as uuidv4 } from 'uuid';
 import type { CustomerEntity } from '../../../src/database/entities/customer.entity.js';
@@ -399,7 +407,77 @@ export async function seedOrganisationDid(world: World, customer: CustomerEntity
 	return did;
 }
 
+/** The in-memory twin of `TypeormAgentOwnKeyStore`. */
+export class FakeOwnKeyStore implements AgentOwnKeyStore {
+	/** The agent's grants, for the list of what names a replaced key. Set by `FakeStore`. */
+	grants: () => AuthorityGrantWithStatus[] = () => [];
+
+	challenges = new Map<string, KeyChallengeRecord & { customerId: string; agentId: string; usedAt?: Date }>();
+	keys: (OwnKeyRecord & { customerId: string })[] = [];
+
+	async createChallenge(
+		customerId: string,
+		agentId: string,
+		challenge: { keyType: OwnKeyType; purpose: OwnKeyPurpose; expiresAt: Date }
+	) {
+		const record = {
+			id: uuidv4(),
+			keyType: challenge.keyType,
+			purpose: challenge.purpose,
+			expiresAt: challenge.expiresAt,
+		};
+		this.challenges.set(record.id, { ...record, customerId, agentId });
+		return record;
+	}
+
+	async useChallenge(customerId: string, agentId: string, id: string, now: Date) {
+		const found = this.challenges.get(id);
+		if (!found || found.customerId !== customerId || found.agentId !== agentId || found.usedAt) return null;
+		if (found.expiresAt <= now) return null;
+		found.usedAt = now;
+		return { id, keyType: found.keyType, purpose: found.purpose, expiresAt: found.expiresAt };
+	}
+
+	async currentKeys(customerId: string, agentId: string) {
+		return this.keys.filter((key) => key.customerId === customerId && key.agentId === agentId && !key.replacedAt);
+	}
+
+	async addKey(key: NewOwnKey, purpose: OwnKeyPurpose) {
+		const current = (await this.currentKeys(key.customerId, key.agentId)).find((k) => k.type === key.type);
+		if (purpose === 'register' && current) throw ownKeyExists(key.type);
+		if (purpose === 'replace' && !current) throw noOwnKey(key.type);
+		if (this.keys.some((k) => k.thumbprint === key.thumbprint)) throw keyInUse();
+		const record = { ...key, id: uuidv4() };
+		if (!current) {
+			this.keys.push(record);
+			return { key: record };
+		}
+		current.replacedAt = key.provedAt;
+		this.keys.push(record);
+		const old = current.didKey as string;
+		const liveGrants = this.grants()
+			.filter(
+				(grant) =>
+					grant.agentId === key.agentId &&
+					!grant.revokedAt &&
+					(!grant.expiresAt || grant.expiresAt > key.provedAt) &&
+					((grant.claims as Record<string, unknown> | null)?.subjectDid === old ||
+						(grant.claims as Record<string, unknown> | null)?.holderKey === old)
+			)
+			.map((grant) => ({ grantId: grant.id, grantType: grant.grantType as 'delegation' | 'mandate' }));
+		return { key: record, replaced: { didKey: old, liveGrants } };
+	}
+}
+
 export class FakeStore implements AgentStore {
+	readonly ownKeys = new FakeOwnKeyStore();
+	/** As the TypeORM store: the key a credential names must still be the agent's when the row is written. */
+	private async assertHolderKey(customerId: string, agentId: string, holderKey?: { type: string; didKey: string }) {
+		if (!holderKey) return;
+		const current = await this.ownKeys.currentKeys(customerId, agentId);
+		if (!current.some((key) => key.type === holderKey.type && key.didKey === holderKey.didKey))
+			throw agentKeyReplaced();
+	}
 	agents = new Map<string, AgentRecord>();
 	cards: AgentCardRecord[] = [];
 	grants = new Map<string, AuthorityGrantWithStatus>();
@@ -424,7 +502,9 @@ export class FakeStore implements AgentStore {
 	/** Every customerId a tenant-scoped method was called with, to prove nothing runs unscoped. */
 	calls: Array<{ method: string; customerId: string | undefined }> = [];
 
-	constructor(private readonly world: World) {}
+	constructor(private readonly world: World) {
+		this.ownKeys.grants = () => [...this.grants.values()];
+	}
 
 	private note(method: string, customerId: string | undefined) {
 		this.calls.push({ method, customerId });
@@ -597,6 +677,7 @@ export class FakeStore implements AgentStore {
 	async createGrant(input: NewGrant): Promise<AuthorityGrantRecord> {
 		this.note('createGrant', input.customerId);
 		if (!this.ownAgent(input.customerId, input.agentId)) throw notFound();
+		await this.assertHolderKey(input.customerId, input.agentId, input.holderKey);
 		// Same rule as the TypeORM store, which enforces it under a row lock: one live acts-for grant per agent.
 		if (
 			input.grantType === 'acts-for' &&
@@ -640,6 +721,7 @@ export class FakeStore implements AgentStore {
 	}
 	async replaceGrantCredential(customerId: string, agentId: string, grantId: string, replacement: GrantReplacement) {
 		this.note('replaceGrantCredential', customerId);
+		await this.assertHolderKey(customerId, agentId, replacement.holderKey);
 		const grant = this.grantAt(customerId, agentId, grantId, replacement.replaces);
 		if (!grant) return null;
 		grant.issuedCredentialId = uuidv4();

@@ -8,6 +8,9 @@ export interface DelegationInput {
 	/** Identifies both the credential (`urn:uuid:<id>`) and the delegation inside it. */
 	id: string;
 	issuerDid: string;
+	/** The key the agent holds itself, as an Ed25519 did:key: the subject KYA-OS binds to whoever presents it. */
+	subjectDid: string;
+	/** The agent registered in Studio, so a relying party can find its card. Not checked by KYA-OS. */
 	agentDid: string;
 	scopes: string[];
 	issuedAt: Date;
@@ -51,20 +54,21 @@ export async function issueDelegationJwt(signer: DidSigner, input: DelegationInp
 		issuanceDate: iso(nbf),
 		expirationDate: iso(exp),
 		credentialSubject: {
-			id: input.agentDid,
+			id: input.subjectDid,
 			delegation: {
 				id: input.id,
 				issuerDid: input.issuerDid,
-				subjectDid: input.agentDid,
+				subjectDid: input.subjectDid,
 				constraints: { scopes: input.scopes, notAfter: exp },
 				status: 'active',
+				metadata: { agentDid: input.agentDid },
 			},
 		},
 		credentialStatus: bitstringStatusEntry(input.status),
 	};
 	const payload = {
 		iss: input.issuerDid,
-		sub: input.agentDid,
+		sub: input.subjectDid,
 		jti: credentialId,
 		nbf,
 		exp,

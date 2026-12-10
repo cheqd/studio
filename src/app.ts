@@ -405,6 +405,13 @@ class App {
 		app.get('/agents/:agentId/keys', AgentController.idValidator, agents.listKeys);
 		app.post('/agents/:agentId/keys', AgentController.addKeyValidator, agents.addKey);
 		app.post('/agents/:agentId/keys/rotate', AgentController.rotateKeyValidator, agents.rotateKey);
+		app.get('/agents/:agentId/own-keys', AgentController.idValidator, agents.listOwnKeys);
+		app.post(
+			'/agents/:agentId/own-keys/challenge',
+			AgentController.ownKeyChallengeValidator,
+			agents.ownKeyChallenge
+		);
+		app.post('/agents/:agentId/own-keys', AgentController.registerOwnKeyValidator, agents.registerOwnKey);
 		app.get('/agents/:agentId/activity', AgentController.activityValidator, agents.activity);
 		// x402, Proposed: payment addresses and the read-only settlement view
 		app.get('/agents/:agentId/payment-addresses', AgentController.idValidator, agents.listPaymentAddresses);

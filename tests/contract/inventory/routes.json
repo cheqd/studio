@@ -1,5 +1,5 @@
 {
-	"generatedFrom": "28457c6",
+	"generatedFrom": "aaf53fb",
 	"generatedBy": "npx tsx tests/contract/scripts/generate-inventory.ts",
 	"routes": [
 		{
@@ -865,6 +865,48 @@
 			"scopes": ["update:agent"],
 			"tier": 2,
 			"sideEffect": "ledger-fee",
+			"sensitive": false,
+			"stripeOnly": false,
+			"inRouteTable": true,
+			"inOpenApi": true
+		},
+		{
+			"id": "GET /agents/:agentId/own-keys",
+			"method": "GET",
+			"path": "/agents/:agentId/own-keys",
+			"surface": "api",
+			"auth": "scoped",
+			"scopes": ["read:agent"],
+			"tier": 2,
+			"sideEffect": "read-only",
+			"sensitive": false,
+			"stripeOnly": false,
+			"inRouteTable": true,
+			"inOpenApi": true
+		},
+		{
+			"id": "POST /agents/:agentId/own-keys",
+			"method": "POST",
+			"path": "/agents/:agentId/own-keys",
+			"surface": "api",
+			"auth": "scoped",
+			"scopes": ["update:agent"],
+			"tier": 2,
+			"sideEffect": "state-database",
+			"sensitive": false,
+			"stripeOnly": false,
+			"inRouteTable": true,
+			"inOpenApi": true
+		},
+		{
+			"id": "POST /agents/:agentId/own-keys/challenge",
+			"method": "POST",
+			"path": "/agents/:agentId/own-keys/challenge",
+			"surface": "api",
+			"auth": "scoped",
+			"scopes": ["update:agent"],
+			"tier": 2,
+			"sideEffect": "state-database",
 			"sensitive": false,
 			"stripeOnly": false,
 			"inRouteTable": true,

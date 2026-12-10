@@ -1,18 +1,14 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
-import {
-	DELEGATION_CREDENTIAL_CONTEXT,
-	generateRequestProof,
-	toHolderBindingRequest,
-	wrapDelegationAsVC,
-} from '@kya-os/mcp';
-import { ProofVerifier } from '@kya-os/mcp/proof';
-import { MemoryNonceCacheProvider, NodeCryptoProvider, SystemClockProvider } from '@kya-os/mcp/providers';
+import { DELEGATION_CREDENTIAL_CONTEXT, generateRequestProof, wrapDelegationAsVC } from '@kya-os/mcp';
+import { NodeCryptoProvider } from '@kya-os/mcp/providers';
 import { AgentService } from '../../../src/services/agent/agent-service.js';
 import { didSigner, resolveDidKeys } from '../../../src/services/agent/agent-engine.js';
 import { ed25519MultibaseFromPublicKeyHex } from '../../../src/services/agent/agent-keys.js';
 import { issueDelegationJwt } from '../../../src/services/agent/kya-os-delegation.js';
 import type { IdentityEngine } from '../../../src/services/identity/engine/identity-engine.js';
+import { giveAgentOwnKey, makeAgentKey } from '../../helpers/agent-own-key.js';
+import { ed25519DidKey } from '../../../src/services/agent/agent-own-keys.js';
 import { jwtPart, kyaOsRelyingParty, kyaOsTool, tamperJwt } from '../../helpers/kya-os-verifier.js';
 import { RESOLVER_URL, customerA, newWorld, seedOrganisationDid } from './fakes.js';
 import type { FakeStore, World } from './fakes.js';
@@ -56,12 +52,13 @@ const inDays = (days: number) => new Date(Date.now() + days * 24 * 60 * 60 * 100
 async function delegate(options: { expiresAt?: string; organisation?: string } = {}) {
 	const organisation = options.organisation ?? (await seedOrganisationDid(world, customerA));
 	const agent = await service.register(customerA, { name: 'a', network: 'testnet', actsForDid: organisation });
+	const own = await giveAgentOwnKey(service, customerA, agent.agentId);
 	const issued = await service.grantAuthority(customerA, agent.agentId, {
 		grantType: 'delegation',
 		scopes: ['read:invoices', 'tool:search'],
 		expiresAt: options.expiresAt ?? inDays(1),
 	});
-	return { organisation, agent, issued, jwt: issued.credential.value as string };
+	return { organisation, agent, own, issued, jwt: issued.credential.value as string };
 }
 
 const codeOf = async (work: Promise<unknown>) =>
@@ -130,7 +127,7 @@ describe('the delegation Studio issues, read by @kya-os/mcp', () => {
 	});
 
 	it('has the members the library itself writes, and no others', async () => {
-		const { organisation, agent, issued, jwt } = await delegate({ expiresAt: inDays(1) });
+		const { organisation, own, issued, jwt } = await delegate({ expiresAt: inDays(1) });
 		const { vc, ...claims } = jwtPart(jwt, 1);
 		const { delegation } = vc.credentialSubject;
 		const theirs = wrapDelegationAsVC(
@@ -141,7 +138,7 @@ describe('the delegation Studio issues, read by @kya-os/mcp', () => {
 		delete theirs.credentialSubject.delegation.scopes;
 		expect(vc).toEqual(theirs);
 		expect(vc['@context'][1]).toBe(DELEGATION_CREDENTIAL_CONTEXT);
-		expect(claims).toMatchObject({ iss: organisation, sub: agent.did, jti: vc.id });
+		expect(claims).toMatchObject({ iss: organisation, sub: own.didKey, jti: vc.id });
 		expect(jwtPart(jwt, 0)).toEqual({ alg: 'EdDSA', typ: 'JWT', kid: `${organisation}#key-1` });
 		expect(claims.exp).toBe(Math.floor((issued.grant.expiresAt as Date).getTime() / 1000));
 	});
@@ -272,7 +269,7 @@ describe('what @kya-os/mcp refuses', () => {
 	});
 
 	it('another agent using the delegation as the parent of one of its own', async () => {
-		const { jwt, agent } = await delegate();
+		const { jwt, own } = await delegate();
 		const thief = await service.register(customerA, { name: 'thief', network: 'testnet' });
 		const root = jwtPart(jwt, 1).vc;
 		const child = jwtPart(jwt, 1).vc;
@@ -289,63 +286,92 @@ describe('what @kya-os/mcp refuses', () => {
 		});
 		expect(await open(child)).toMatchObject({
 			error: 'delegation_invalid',
-			reason: expect.stringContaining(`parent subject is ${agent.did}`),
+			reason: expect.stringContaining(`parent subject is ${own.didKey}`),
 		});
 	});
 });
 
 /**
- * The credential names its agent, but nothing in it proves who is presenting it. `@kya-os/mcp` 1.23.0 binds the
- * caller to the delegation's subject only for did:key subjects, so for a did:cheqd agent the relying party has to ask
- * for a request proof and check it against the subject's DID document itself.
+ * A delegation names the agent's own Ed25519 key as a did:key, which `@kya-os/mcp` binds to whoever presents it: with
+ * `holderBinding: 'enforce'` its gate wants a request proof signed by that key, for this call and this server.
  */
-describe('a genuine delegation presented by another agent', () => {
+describe('who presents a delegation, checked by the library’s gate', () => {
 	const crypto = new NodeCryptoProvider();
-	const audience = 'did:web:server.example';
-	const call = { toolName: 'search', args: { q: 'x' } };
+	const call = { q: 'x' };
+	const proof = (by: { identity: (did: string) => object }, did: string, audience: string, args: object = call) =>
+		generateRequestProof({
+			identity: by.identity(did) as never,
+			crypto,
+			audience,
+			toolName: 'tool',
+			args: args as never,
+		});
 
-	async function requestProof(did: string) {
-		const key = (await resolveDidKeys(engine, did)).keys.find((k) => k.alg === 'EdDSA');
-		const jwk = world.privateKeyFor(key?.jwk as never).export({ format: 'jwk' }) as { d: string; x: string };
-		const base64 = (value: string) => Buffer.from(value, 'base64url').toString('base64');
-		const identity = { did, kid: key?.kid as string, privateKey: base64(jwk.d), publicKey: base64(jwk.x) };
-		return generateRequestProof({ identity: identity as never, crypto, audience, ...call });
-	}
+	it('names the agent’s own key, and the agent registered in Studio beside it', async () => {
+		const { agent, own, jwt } = await delegate();
+		const { vc, sub } = jwtPart(jwt, 1);
+		expect([sub, vc.credentialSubject.id, vc.credentialSubject.delegation.subjectDid]).toEqual([
+			own.didKey,
+			own.didKey,
+			own.didKey,
+		]);
+		expect(vc.credentialSubject.delegation.metadata).toEqual({ agentDid: agent.did });
+		expect(own.didKey).toMatch(/^did:key:z6Mk/);
+	});
 
-	it('is let through by the library’s gate, whose holder binding skips did:cheqd subjects', async () => {
-		const { jwt, organisation } = await delegate();
+	it('allows the agent, and refuses no proof, a replay, another key, another call, another server and a revocation', async () => {
+		const { organisation, agent, own, issued, jwt } = await delegate();
 		const open = await kyaOsTool(party, 'read:invoices', {
 			trustedRootIssuers: [organisation],
 			holderBinding: 'enforce',
 		});
-		// No proof of possession at all. If a later release refuses this, the API text can stop warning about it
-		expect(await open(jwt)).toBe('allowed');
+		const thief = makeAgentKey('Ed25519');
+		const thiefDid = ed25519DidKey(thief.jwk);
+		const good = await proof(own, own.didKey, open.audience);
+		const stolen = await proof(thief, thiefDid, open.audience);
+		const outcome = async (args: object) => {
+			const answer = await open(jwt, { ...call, ...args });
+			return typeof answer === 'string' ? answer : answer.error;
+		};
+		expect(await outcome({})).toBe('holder_binding_failed');
+		expect(await outcome({ _kyaos_proof: good })).toBe('allowed');
+		expect(await outcome({ _kyaos_proof: good })).toBe('holder_binding_failed');
+		expect(await outcome({ _kyaos_proof: stolen })).toBe('holder_binding_failed');
+		const posing = { ...stolen, meta: { ...stolen.meta, did: own.didKey, kid: good.meta.kid } };
+		expect(await outcome({ _kyaos_proof: posing })).toBe('holder_binding_failed');
+		expect(await outcome({ q: 'y', _kyaos_proof: await proof(own, own.didKey, open.audience) })).toBe(
+			'holder_binding_failed'
+		);
+		expect(await outcome({ _kyaos_proof: await proof(own, own.didKey, 'did:web:another.example') })).toBe(
+			'holder_binding_failed'
+		);
+		await service.revokeAuthority(customerA, agent.agentId, issued.grant.id);
+		expect(await outcome({ _kyaos_proof: await proof(own, own.didKey, open.audience) })).toBe('delegation_invalid');
 	});
 
-	it('is refused when the relying party checks a request proof against the subject’s DID document', async () => {
-		const { agent, jwt } = await delegate();
-		const thief = await service.register(customerA, { name: 'thief', network: 'testnet' });
-		const subject = jwtPart(jwt, 1).vc.credentialSubject.id;
-		const proofs = new ProofVerifier({
-			cryptoProvider: crypto,
-			clockProvider: new SystemClockProvider(),
-			nonceCacheProvider: new MemoryNonceCacheProvider(),
-			fetchProvider: {} as never,
+	it('is not checked by a server that leaves holder binding off, which is the library’s default', async () => {
+		const { organisation, jwt } = await delegate();
+		const open = await kyaOsTool(party, 'read:invoices', { trustedRootIssuers: [organisation] });
+		expect(await open(jwt, call)).toBe('allowed');
+	});
+
+	it('needs a key the agent holds itself, and refuses to extend one that names a replaced key', async () => {
+		const organisation = await seedOrganisationDid(world, customerA);
+		const agent = await service.register(customerA, { name: 'a', network: 'testnet', actsForDid: organisation });
+		const grant = { grantType: 'delegation' as const, scopes: ['read'], expiresAt: inDays(1) };
+		expect(await codeOf(service.grantAuthority(customerA, agent.agentId, grant))).toBe('409 agent_key_required');
+		expect(world.bitstringLists.size).toBe(0);
+		const first = await giveAgentOwnKey(service, customerA, agent.agentId);
+		const issued = await service.grantAuthority(customerA, agent.agentId, grant);
+		const changed = await service.changeGrantExpiry(customerA, agent.agentId, issued.grant.id, {
+			expiresAt: inDays(2),
 		});
-		const key = (await resolveDidKeys(engine, subject)).keys.find((k) => k.alg === 'EdDSA');
-		const verify = async (proof: Awaited<ReturnType<typeof requestProof>>) =>
-			proofs.verifyProof(
-				proof,
-				{ ...key?.jwk, kid: key?.kid } as never,
-				{ request: toHolderBindingRequest(call.toolName, call.args) },
-				{ expectedDid: subject, expectedAudience: audience }
-			);
-		expect(await verify(await requestProof(agent.did))).toMatchObject({ valid: true });
-		const stolen = await requestProof(thief.did);
-		expect((await verify(stolen)).valid).toBe(false);
-		// Claiming to be the subject does not help: the signature is not by the subject's key
-		const claimed = { ...stolen, meta: { ...stolen.meta, did: subject, kid: key?.kid as string } };
-		expect((await verify(claimed)).valid).toBe(false);
+		expect(jwtPart(changed.credential.value as string, 1).sub).toBe(first.didKey);
+		const second = await giveAgentOwnKey(service, customerA, agent.agentId, 'Ed25519', 'replace');
+		const again = service.changeGrantExpiry(customerA, agent.agentId, issued.grant.id, { expiresAt: inDays(3) });
+		expect(await codeOf(again)).toBe('409 agent_key_replaced');
+		const next = await service.grantAuthority(customerA, agent.agentId, grant);
+		expect(jwtPart(next.credential.value as string, 1).sub).toBe(second.didKey);
 	});
 });
 

@@ -5,13 +5,14 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import { DelegationCredentialVerifier, generateRequestProof, toHolderBindingRequest } from '@kya-os/mcp';
-import { ProofVerifier } from '@kya-os/mcp/proof';
-import { MemoryNonceCacheProvider, NodeCryptoProvider, SystemClockProvider } from '@kya-os/mcp/providers';
+import { DelegationCredentialVerifier, generateRequestProof } from '@kya-os/mcp';
+import { NodeCryptoProvider } from '@kya-os/mcp/providers';
 import { FileNonceCacheProvider, createLedgerAnchoredStatusListResolver } from '@cheqd/agent-identity';
 import { createMandateConsumptionStore } from '@cheqd/agent-identity-ap2';
 import { AUDIENCE, presentMandate } from '../helpers/ap2-presentation.js';
 import { jwtPart, kyaOsRelyingParty, kyaOsTool, tamperJwt } from '../helpers/kya-os-verifier.js';
+import { giveAgentOwnKey, makeAgentKey, type AgentHeldKey } from '../helpers/agent-own-key.js';
+import { ed25519DidKey } from '../../src/services/agent/agent-own-keys.js';
 import { createTestDatabase, type TestDatabase } from './helpers/credo-database.js';
 
 /**
@@ -24,12 +25,14 @@ import { createTestDatabase, type TestDatabase } from './helpers/credo-database.
  *   CREDO_LIVE_PAYER_PRIVATE_KEY    64 hex characters: the private key of a FUNDED testnet account (secp256k1)
  *   CREDO_LIVE_TESTNET_RPC_URL      optional, defaults to https://rpc.cheqd.network:443
  *   CREDO_LIVE_RESOLVER_URL         optional, defaults to https://resolver.cheqd.net/1.0/identifiers/
+ *   AGENT_LIVE_ENVELOPED            optional, `1` to also run the case of Studio's enveloped Bitstring lists (2 more
+ *                                   transactions). It does not change with agent keys
  *   AP2_VECTORS_OUT                 optional: write the AP2 presentations made here to this file, as the vectors that
  *                                   tests/unit/agent/ap2-vectors.test.ts replays. Public keys and signed tokens only
  *
  *   npx tsx --import ./tests/integration/hooks/register-credo.mjs --test tests/integration/agent-interop-live.test.ts
  *
- * 15 transactions, 3 of them new DIDs. In December 2026 a run cost about 17,400 testnet CHEQ.
+ * About 14 transactions, 2 of them new DIDs. In December 2026 a run cost about 13,400 testnet CHEQ.
  */
 const adminUrl = process.env.CREDO_TEST_DATABASE_URL;
 const payerKey = process.env.CREDO_LIVE_PAYER_PRIVATE_KEY;
@@ -50,7 +53,7 @@ describe('agent credentials on cheqd testnet, read by KYA-OS and AP2 verifiers (
 	const alice = { customerId: randomUUID() } as never;
 	let organisation = '';
 	let agent: { agentId: string; did: string };
-	let other: { agentId: string; did: string };
+	let own: Awaited<ReturnType<typeof giveAgentOwnKey>>;
 	let directory = '';
 	const party = kyaOsRelyingParty(fetch, resolverUrl);
 
@@ -141,8 +144,9 @@ describe('agent credentials on cheqd testnet, read by KYA-OS and AP2 verifiers (
 		directory = await mkdtemp(join(tmpdir(), 'agent-live-'));
 		organisation = (await studio.engine.createDid('testnet', { id: '' }, alice)).did;
 		agent = await service.register(alice, { name: 'live', network: 'testnet', actsForDid: organisation });
-		other = await service.register(alice, { name: 'other', network: 'testnet', actsForDid: organisation });
-		console.log(`organisation ${organisation}\nagent ${agent.did}\nother agent ${other.did}`);
+		// The key a delegation names: the agent makes it and proves it, and Studio never holds it
+		own = await giveAgentOwnKey(service, alice, agent.agentId);
+		console.log(`organisation ${organisation}\nagent ${agent.did}`);
 		await publicKeys(organisation);
 	});
 
@@ -211,7 +215,10 @@ describe('agent credentials on cheqd testnet, read by KYA-OS and AP2 verifiers (
 				p.vc.credentialSubject.delegation.constraints.scopes.push('admin')
 			);
 			const subject = tamperJwt(jwt, (p: any) => {
-				p.sub = p.vc.credentialSubject.id = p.vc.credentialSubject.delegation.subjectDid = other.did;
+				p.sub =
+					p.vc.credentialSubject.id =
+					p.vc.credentialSubject.delegation.subjectDid =
+						ed25519DidKey(makeAgentKey('Ed25519').jwk);
 			});
 			for (const forged of [scope, subject]) {
 				const result = await verify(forged);
@@ -219,39 +226,43 @@ describe('agent credentials on cheqd testnet, read by KYA-OS and AP2 verifiers (
 			}
 		});
 
-		it('presented by another agent: the relying party’s request proof check refuses it, the library’s gate does not', async () => {
+		it('is bound to the agent’s own key: the library’s gate allows the agent and refuses anyone else', async () => {
 			const crypto = new NodeCryptoProvider();
-			const call = { toolName: 'tool', args: {} };
-			const proofBy = async (did: string) => {
-				const { kid, jwk } = await privateJwk(did, 'EdDSA');
-				const base64 = (value: string) => Buffer.from(value, 'base64url').toString('base64');
-				const identity = { did, kid, privateKey: base64(jwk.d), publicKey: base64(jwk.x) };
-				return generateRequestProof({ identity: identity as never, crypto, audience: AUDIENCE, ...call });
-			};
-			const subject = jwtPart(jwt, 1).vc.credentialSubject.id;
-			const key = (await publicKeys(subject)).find((candidate) => candidate.alg === 'EdDSA');
-			const proofs = new ProofVerifier({
-				cryptoProvider: crypto,
-				clockProvider: new SystemClockProvider(),
-				nonceCacheProvider: new MemoryNonceCacheProvider(),
-				fetchProvider: {} as never,
-			});
-			const check = async (did: string) =>
-				(
-					await proofs.verifyProof(
-						await proofBy(did),
-						{ ...key?.jwk, kid: key?.kid } as never,
-						{ request: toHolderBindingRequest(call.toolName, call.args) },
-						{ expectedDid: subject, expectedAudience: AUDIENCE }
-					)
-				).valid;
-			assert.deepEqual([await check(agent.did), await check(other.did)], [true, false]);
-
+			const call = { q: 'invoices' };
 			const open = await kyaOsTool(party, 'read:invoices', {
 				trustedRootIssuers: [organisation],
 				holderBinding: 'enforce',
 			});
-			assert.equal(await open(jwt), 'allowed', 'holder binding covers did:key subjects only in 1.23.0');
+			const proofBy = (key: AgentHeldKey, did: string, args: object = call) =>
+				generateRequestProof({
+					identity: key.identity(did) as never,
+					crypto,
+					audience: open.audience,
+					toolName: 'tool',
+					args: args as never,
+				});
+			const thief = makeAgentKey('Ed25519');
+			const good = await proofBy(own, own.didKey);
+			const outcome = async (args: object) => {
+				const answer = await open(jwt, { ...call, ...args });
+				return typeof answer === 'string' ? answer : answer.error;
+			};
+			const outcomes = [
+				await outcome({}),
+				await outcome({ _kyaos_proof: good }),
+				await outcome({ _kyaos_proof: good }),
+				await outcome({ _kyaos_proof: await proofBy(thief, ed25519DidKey(thief.jwk)) }),
+				await outcome({ q: 'other', _kyaos_proof: await proofBy(own, own.didKey) }),
+			];
+			console.log(`holder binding: ${outcomes.join(', ')}`);
+			assert.deepEqual(outcomes, [
+				'holder_binding_failed',
+				'allowed',
+				'holder_binding_failed',
+				'holder_binding_failed',
+				'holder_binding_failed',
+			]);
+			assert.equal(jwtPart(jwt, 1).vc.credentialSubject.delegation.metadata.agentDid, agent.did);
 		});
 
 		it('is replaced by an expiry change: the new one is accepted, the old one refused as revoked', async () => {
@@ -272,8 +283,18 @@ describe('agent credentials on cheqd testnet, read by KYA-OS and AP2 verifiers (
 				(value) => !value.valid
 			);
 			assert.deepEqual([result.code, result.statusOutcome], ['delegation_revoked', 'revoked']);
-			const open = await kyaOsTool(party, 'read:invoices', { trustedRootIssuers: [organisation] });
-			assert.equal(((await open(jwt)) as { error: string }).error, 'delegation_invalid');
+			const open = await kyaOsTool(party, 'read:invoices', {
+				trustedRootIssuers: [organisation],
+				holderBinding: 'enforce',
+			});
+			const proof = await generateRequestProof({
+				identity: own.identity(own.didKey) as never,
+				crypto: new NodeCryptoProvider(),
+				audience: open.audience,
+				toolName: 'tool',
+				args: {},
+			});
+			assert.equal(((await open(jwt, { _kyaos_proof: proof })) as { error: string }).error, 'delegation_invalid');
 			const inStudio = await studio.engine.verifyCredential(jwt, { verifyStatus: true }, alice);
 			assert.deepEqual([inStudio.verified, inStudio.error?.errorCode], [false, 'revoked']);
 		});
@@ -294,68 +315,77 @@ describe('agent credentials on cheqd testnet, read by KYA-OS and AP2 verifiers (
 		 * ledger-anchored check can, until the list is first updated: it asks the resolver for the list's metadata, gets
 		 * every version and refuses anything but one. It fails closed, for credentials that were not revoked too.
 		 */
-		it('an enveloped Studio list is read by the toolkit’s ledger-anchored check only until its first update', async () => {
-			const name = `enveloped-${randomUUID().slice(0, 8)}`;
-			await studio.engine.createUnencryptedBitstringStatusList(
-				organisation,
-				{ name, resourceType: 'BitstringStatusListCredential', version: '1.0' },
-				{ statusPurpose: 'revocation', size: 1 },
-				alice
-			);
-			const uri = `${resolverUrl}${organisation}?resourceName=${name}&resourceType=BitstringStatusListCredential`;
-			const key = (await publicKeys(organisation)).find((candidate) => candidate.alg === 'EdDSA');
-			const signer = modules.didSigner(studio.engine, alice, organisation, key);
-			const [revokedLater, neverRevoked] = await Promise.all(
-				[5, 6].map((index) =>
-					modules.issueDelegationJwt(signer, {
-						id: randomUUID(),
-						issuerDid: organisation,
-						agentDid: agent.did,
-						scopes: ['read:invoices'],
-						issuedAt: new Date(),
-						expiresAt: new Date(inDays(1)),
-						status: { uri, index },
-					})
-				)
-			);
-			const anchored = new DelegationCredentialVerifier({
-				didResolver: party.didResolver,
-				statusListResolver: createLedgerAnchoredStatusListResolver({
-					expectedIssuerDid: organisation,
-					resolvers: [resolverUrl.replace(/\/$/, '')],
-					fetch: async (url) => {
-						const response = await fetch(url);
-						return { status: response.status, body: new Uint8Array(await response.arrayBuffer()) };
-					},
-					primitives: {
-						sha256Hex: (bytes) => createHash('sha256').update(bytes).digest('hex'),
-						gunzip: (bytes, maxOutputLength) => new Uint8Array(gunzipSync(bytes, { maxOutputLength })),
-						decodeUtf8: (bytes) => new TextDecoder().decode(bytes),
-					},
-				}) as never,
-			});
-			const read = (jwt: string) => anchored.verifyDelegationJwt(jwt);
-			const first = await until(
-				() => read(revokedLater),
-				(result) => result.valid
-			);
-			assert.equal(first.valid, true, first.reason);
-			const strict = await verify(revokedLater);
-			assert.deepEqual([strict.valid, strict.statusOutcome], [false, 'status_unresolvable']);
-			await studio.engine.updateUnencryptedStatusList(
-				organisation,
-				'BitstringStatusList',
-				{ indices: [5], statusListName: name, statusAction: 1 },
-				alice
-			);
-			for (const jwt of [revokedLater, neverRevoked]) {
-				const result = await until(
-					() => read(jwt),
-					(value) => !value.valid
+		it(
+			'an enveloped Studio list is read by the toolkit’s ledger-anchored check only until its first update',
+			{
+				skip:
+					process.env.AGENT_LIVE_ENVELOPED === '1'
+						? false
+						: 'set AGENT_LIVE_ENVELOPED=1 (2 more transactions)',
+			},
+			async () => {
+				const name = `enveloped-${randomUUID().slice(0, 8)}`;
+				await studio.engine.createUnencryptedBitstringStatusList(
+					organisation,
+					{ name, resourceType: 'BitstringStatusListCredential', version: '1.0' },
+					{ statusPurpose: 'revocation', size: 1 },
+					alice
 				);
-				assert.deepEqual([result.valid, result.statusOutcome], [false, 'status_unresolvable']);
+				const uri = `${resolverUrl}${organisation}?resourceName=${name}&resourceType=BitstringStatusListCredential`;
+				const key = (await publicKeys(organisation)).find((candidate) => candidate.alg === 'EdDSA');
+				const signer = modules.didSigner(studio.engine, alice, organisation, key);
+				const [revokedLater, neverRevoked] = await Promise.all(
+					[5, 6].map((index) =>
+						modules.issueDelegationJwt(signer, {
+							id: randomUUID(),
+							issuerDid: organisation,
+							agentDid: agent.did,
+							scopes: ['read:invoices'],
+							issuedAt: new Date(),
+							expiresAt: new Date(inDays(1)),
+							status: { uri, index },
+						})
+					)
+				);
+				const anchored = new DelegationCredentialVerifier({
+					didResolver: party.didResolver,
+					statusListResolver: createLedgerAnchoredStatusListResolver({
+						expectedIssuerDid: organisation,
+						resolvers: [resolverUrl.replace(/\/$/, '')],
+						fetch: async (url) => {
+							const response = await fetch(url);
+							return { status: response.status, body: new Uint8Array(await response.arrayBuffer()) };
+						},
+						primitives: {
+							sha256Hex: (bytes) => createHash('sha256').update(bytes).digest('hex'),
+							gunzip: (bytes, maxOutputLength) => new Uint8Array(gunzipSync(bytes, { maxOutputLength })),
+							decodeUtf8: (bytes) => new TextDecoder().decode(bytes),
+						},
+					}) as never,
+				});
+				const read = (jwt: string) => anchored.verifyDelegationJwt(jwt);
+				const first = await until(
+					() => read(revokedLater),
+					(result) => result.valid
+				);
+				assert.equal(first.valid, true, first.reason);
+				const strict = await verify(revokedLater);
+				assert.deepEqual([strict.valid, strict.statusOutcome], [false, 'status_unresolvable']);
+				await studio.engine.updateUnencryptedStatusList(
+					organisation,
+					'BitstringStatusList',
+					{ indices: [5], statusListName: name, statusAction: 1 },
+					alice
+				);
+				for (const jwt of [revokedLater, neverRevoked]) {
+					const result = await until(
+						() => read(jwt),
+						(value) => !value.valid
+					);
+					assert.deepEqual([result.valid, result.statusOutcome], [false, 'status_unresolvable']);
+				}
 			}
-		});
+		);
 
 		it('is still accepted and refused correctly after the issuer’s key is replaced and the list updated again', async () => {
 			// The library keeps the result of a signature check for a minute, so each check here is by a new relying party
@@ -524,6 +554,67 @@ describe('agent credentials on cheqd testnet, read by KYA-OS and AP2 verifiers (
 				const file = { audience: AUDIENCE, issuerPublicJwk, agentKeys, vectors };
 				await writeFile(process.env.AP2_VECTORS_OUT, `${JSON.stringify(file, null, '\t')}\n`);
 			}
+		});
+
+		it('binds a mandate to the agent’s own P-256 key, which the agent alone presents', async () => {
+			const p256 = await giveAgentOwnKey(service, alice, agent.agentId, 'P-256');
+			const issued = await service.grantAuthority(alice, agent.agentId, {
+				grantType: 'mandate',
+				expiresAt: inDays(1),
+				mandate: {
+					type: 'payment',
+					constraints: [
+						{ type: 'payment.amount_range', currency: 'USD', max: 5000 },
+						{ type: 'payment.allowed_payees', allowed: [{ id: 'm1', name: 'Example Shop' }] },
+					],
+				},
+			});
+			const token = issued.credential.value as string;
+			const payload = jwtPart(token.split('~')[0], 1);
+			assert.deepEqual(payload.cnf.jwk, p256.jwk);
+			const issuerPublicJwk = (await publicKeys(organisation)).find(
+				(key) => key.kid === jwtPart(token.split('~')[0], 0).kid
+			)?.jwk;
+			const nonces = new FileNonceCacheProvider({ directory: join(directory, 'own-nonces') });
+			const consumption = createMandateConsumptionStore({ directory: join(directory, 'own-uses') });
+			const transaction = closed(100);
+			const pay = async (key: ReturnType<typeof createPrivateKey>, nonce: string) => {
+				const presentation = await presentMandate(token, key, { nonce, bind: transaction });
+				return (
+					await modules.verifyOpenMandate({
+						presentation,
+						audience: AUDIENCE,
+						nonce,
+						issuerPublicJwk,
+						agentKeys: [payload.cnf.jwk],
+						closedMandate: transaction,
+						consumeNonce: (value: string) => nonces.consume(value, 300),
+						readStatus: (uri: string, index: number) => studio.engine.getTokenStatus(uri, index),
+						consumption,
+					})
+				).reasons as string[];
+			};
+			const { uri, idx } = payload.status.status_list;
+			await until(
+				() => studio.engine.getTokenStatus(uri, idx) as Promise<{ verified: boolean }>,
+				(value) => value.verified
+			);
+			const studioHeld = createPrivateKey({
+				key: (await privateJwk(agent.did, 'ES256')).jwk as never,
+				format: 'jwk',
+			});
+			const byStudioKey = await pay(studioHeld, 'own-1');
+			assert.ok(byStudioKey.length > 0, 'a Key Binding JWT by the key in the agent’s DID is refused');
+			assert.deepEqual(await pay(p256.privateKey, 'own-2'), []);
+			await service.revokeAuthority(alice, agent.agentId, issued.grant.id);
+			await until(
+				() => studio.engine.getTokenStatus(uri, idx) as Promise<{ status: number }>,
+				(value) => value.status === 1
+			);
+			assert.deepEqual(await pay(p256.privateKey, 'own-3'), ['mandate_revoked']);
+			console.log(
+				`own P-256 key: studio-held refused (${byStudioKey.join('; ')}), own accepted, revoked refused`
+			);
 		});
 	});
 });

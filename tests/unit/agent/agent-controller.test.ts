@@ -358,7 +358,17 @@ describe('cards and authority over HTTP', () => {
 		);
 		for (const grant of grants) {
 			expect(Object.keys(grant).sort()).toEqual(
-				['createdAt', 'expiresAt', 'grantType', 'hasCredential', 'id', 'revokedAt', 'status', 'summary'].sort()
+				[
+					'boundKey',
+					'createdAt',
+					'expiresAt',
+					'grantType',
+					'hasCredential',
+					'id',
+					'revokedAt',
+					'status',
+					'summary',
+				].sort()
 			);
 		}
 		// Only the flag: the credential itself is served by its own owner-only route
