@@ -176,6 +176,24 @@ describe('POST /account/create and POST /account/faucet', () => {
 		expect(rows).toEqual([]);
 	});
 
+	it('[POST /account/source] labels the caller’s account, never the customerId named in the request', async () => {
+		const sourceOf = async (customerId: string) =>
+			(await h.query('SELECT "source" FROM "customer" WHERE "customerId" = $1', [customerId]))[0]?.source ?? null;
+		const victimSource = await sourceOf(h.tenantA.customerId);
+		const before = await h.snapshot(h.tenantA);
+		const f = forged();
+		const res = await h.request('POST', '/account/source', {
+			as: h.tenantB,
+			body: { source: 'isolation-probe', ...f.body },
+			query: f.query,
+			headers: f.headers,
+		});
+		expect(res.status).toBeLessThan(500);
+		expect(await sourceOf(h.tenantA.customerId)).toBe(victimSource);
+		await expectVictimUntouched(before);
+		expectNoLeak(res, h.tenantA, { body: f.body, query: f.query, headers: f.headers });
+	});
+
 	it('[GET /account/idtoken] returns the caller’s own token material only', async () => {
 		const before = await h.snapshot(h.tenantA);
 		const f = forged();
