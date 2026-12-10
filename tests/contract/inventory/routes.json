@@ -1,5 +1,5 @@
 {
-	"generatedFrom": "aaf53fb",
+	"generatedFrom": "928db0b3",
 	"generatedBy": "npx tsx tests/contract/scripts/generate-inventory.ts",
 	"routes": [
 		{
@@ -179,6 +179,20 @@
 			"scopes": ["read:account"],
 			"tier": 2,
 			"sideEffect": "read-only",
+			"sensitive": false,
+			"stripeOnly": false,
+			"inRouteTable": true,
+			"inOpenApi": true
+		},
+		{
+			"id": "POST /account/source",
+			"method": "POST",
+			"path": "/account/source",
+			"surface": "api",
+			"auth": "scoped",
+			"scopes": ["read:account"],
+			"tier": 2,
+			"sideEffect": "state-database",
 			"sensitive": false,
 			"stripeOnly": false,
 			"inRouteTable": true,
