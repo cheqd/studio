@@ -199,15 +199,15 @@ What a relying party using `@kya-os/mcp` (checked with 1.23.0) has to configure:
   `enforce` each call needs a request proof (`_kyaos_proof`) signed by the key the delegation names, for that call and
   that server; `tests/unit/agent/kya-os-delegation.test.ts` shows it.
 
-With agent-toolkit's core package there are two ways to check these lists:
+With agent-toolkit's core package (`@cheqd/agent-toolkit`) there are two ways to check these lists:
 
 - `createCheqdStatusChecker`, the proof-checked path above wired to the toolkit's did:cheqd resolver. It checks the
   list's `eddsa-jcs-2022` proof against the organisation's key before reading a bit. Use this one.
 - `createLedgerAnchoredStatusListResolver`, which reads the latest version of the list from cheqd resolvers the relying
   party chooses and checks it against the ledger's checksum, without checking the list's own proof. It reads these lists
   from cheqd/agent-toolkit#69 on. Before that it read only the envelope `/credential-status` writes, and refused any list
-  that had been updated once, so revoking a single delegation made every delegation on the list fail. Studio's vendored
-  copy (1f59549) predates the fix. Use it as a second check beside the proof-checked path, with `minAgreement` of two or
+  that had been updated once, so revoking a single delegation made every delegation on the list fail. Studio vendors
+  f36862e, which has the fix. Use it as a second check beside the proof-checked path, with `minAgreement` of two or
   more so that one resolver is not trusted alone.
 
 Studio never issues a re-delegation. Whether the agent may re-delegate is the relying party's decision
