@@ -1,5 +1,26 @@
 # Changelog
 
+## [3.22.0-develop.1](https://github.com/cheqd/studio/compare/3.21.4...3.22.0-develop.1) (2026-12-10)
+
+### Features
+
+* **agents:** add tables for keys agents hold themselves ([5dd61e5](https://github.com/cheqd/studio/commit/5dd61e56150f2bf72c1e8ea21b230e9055a55232))
+* **agents:** complete the AP2 open mandate check ([bc737ae](https://github.com/cheqd/studio/commit/bc737aea16ba4f14cbf984341657e96f99ff472c))
+* **agents:** issue delegations KYA-OS accepts, and complete the AP2 mandate check ([#954](https://github.com/cheqd/studio/issues/954)) ([05f7294](https://github.com/cheqd/studio/commit/05f7294d92d43bcfb7cb0e64d9d215d9335e692d))
+* **agents:** issue KYA-OS delegations its verifier accepts ([fc15a46](https://github.com/cheqd/studio/commit/fc15a46722677f4d6b1f2b67b6697848ce41d1ce))
+* **agents:** let an agent register its own keys and be bound to them ([b539b8e](https://github.com/cheqd/studio/commit/b539b8ef23041b06f126d59fc4332175dfaef45b))
+* **agents:** say which key each listed grant is bound to ([ac95deb](https://github.com/cheqd/studio/commit/ac95deb8425207368ae1b315daf4e3f35e8dfbd8))
+* **credentials:** add signed Bitstring revocation lists ([50c42a1](https://github.com/cheqd/studio/commit/50c42a15005515de418f08dc96aea67a1770abe1))
+* let agents register their own keys for delegations and mandates ([#969](https://github.com/cheqd/studio/issues/969)) ([f8ca1d6](https://github.com/cheqd/studio/commit/f8ca1d6830236587a76c850e30768fa72d9390a2)), closes [#954](https://github.com/cheqd/studio/issues/954)
+
+### Bug Fixes
+
+* **agents:** close gaps in the AP2 open mandate check ([43ab6f3](https://github.com/cheqd/studio/commit/43ab6f379c7606630419a47158761eb678bcd676))
+* **agents:** keep delegation status lists intact and verifiable ([b36ae0a](https://github.com/cheqd/studio/commit/b36ae0a6335b936fc4fe69a82790f667be05a674))
+* **agents:** keep delegations usable through an issuer key change ([e48ccef](https://github.com/cheqd/studio/commit/e48ccefc79eb14e908e8aa7f3c883ffc0227dd3e))
+* **agents:** keep grants off a replaced agent key and list what names it ([92ddb4a](https://github.com/cheqd/studio/commit/92ddb4a441f3065e2d8ad0f36862d73b0e27d2dd))
+* **agents:** read an agent's key in one spelling and refuse weak ones ([3252299](https://github.com/cheqd/studio/commit/3252299df590ffc285e400c08ee462611dcd9df2))
+
 ## [3.21.4](https://github.com/cheqd/studio/compare/3.21.3...3.21.4) (2026-12-09)
 
 ### Bug Fixes
