@@ -72,7 +72,7 @@ import {
 	remainingQuota,
 	secondsUntilReset,
 } from '../../helpers/faucet-quota.js';
-import { isValidSource, sourceOrUndefined } from '../../helpers/source.js';
+import { isValidSource, sourceOrUndefined, sourceRecordableSince } from '../../helpers/source.js';
 import { deleteCustomerAccount, describeAccountDeletionFailure } from '../../services/api/account-deletion.js';
 import { liveAccountDeletionDeps } from '../../services/api/account-deletion-live-deps.js';
 
@@ -93,6 +93,16 @@ export class AccountController {
 		check('name').optional().isString().withMessage('name should be a valid string'),
 		check('source')
 			.optional()
+			.custom((value: unknown) => isValidSource(value))
+			.withMessage(SOURCE_MESSAGE),
+	];
+
+	public static sourceValidator = [
+		requireJsonBody,
+		check('source')
+			.exists()
+			.withMessage('source is required')
+			.bail()
 			.custom((value: unknown) => isValidSource(value))
 			.withMessage(SOURCE_MESSAGE),
 	];
@@ -629,6 +639,73 @@ export class AccountController {
 			return response.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
 				error: `Internal Error: ${(error as Error)?.message || error}`,
 			});
+		}
+	}
+
+	/**
+	 * @openapi
+	 *
+	 * /account/source:
+	 *   post:
+	 *     tags: [Account]
+	 *     summary: Record where the authenticated account came from.
+	 *     description: Stores a label for the link or tool that brought a new account to Studio, for reporting. The portal sends it on the first page load after sign-up, because accounts are created by the sign-up webhook, which cannot carry it. It is stored only when the account has no source yet and was created in the last 24 hours; otherwise nothing changes and `recorded` is false. Requires the `read:account` scope, so no new scope is needed; the call can only label the caller's own new account, once.
+	 *     requestBody:
+	 *       content:
+	 *         application/json:
+	 *           schema:
+	 *             type: object
+	 *             required: [source]
+	 *             properties:
+	 *               source:
+	 *                 type: string
+	 *                 pattern: '^[a-z0-9][a-z0-9-]{0,31}$'
+	 *                 maxLength: 32
+	 *                 description: Where the account came from, for example `docs-credo` or `agent-quickstart`. Lower-case letters, digits and hyphens only; anything else is rejected with 400.
+	 *     responses:
+	 *       200:
+	 *         description: The request was processed. `recorded` says whether this call stored the source; `source` is the account's source afterwards, or null.
+	 *         content:
+	 *           application/json:
+	 *             schema:
+	 *               type: object
+	 *               properties:
+	 *                 recorded:
+	 *                   type: boolean
+	 *                 source:
+	 *                   type: string
+	 *                   nullable: true
+	 *       400:
+	 *         $ref: '#/components/schemas/InvalidRequest'
+	 *       401:
+	 *         $ref: '#/components/schemas/UnauthorizedError'
+	 *       500:
+	 *         $ref: '#/components/schemas/InternalError'
+	 */
+	@validate
+	public async recordSource(request: Request, response: Response) {
+		if (!response.locals.customer) {
+			return response.status(StatusCodes.UNAUTHORIZED).json({
+				error: 'Unauthorized error: Studio customer context was not found.',
+			} satisfies UnsuccessfulResponseBody);
+		}
+		const customer = response.locals.customer as CustomerEntity;
+		const source = request.body.source as string;
+
+		try {
+			const recorded = await CustomerService.instance.recordSource(
+				customer.customerId,
+				source,
+				sourceRecordableSince(new Date())
+			);
+			return response.status(StatusCodes.OK).json({
+				recorded,
+				source: recorded ? source : (customer.source ?? null),
+			});
+		} catch (error) {
+			return response.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
+				error: `Internal Error: ${(error as Error)?.message || error}`,
+			} satisfies UnsuccessfulResponseBody);
 		}
 	}
 

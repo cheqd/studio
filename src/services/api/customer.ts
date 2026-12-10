@@ -6,6 +6,7 @@ import { IdentityServiceStrategySetup } from '../identity/index.js';
 
 import * as dotenv from 'dotenv';
 import { PaymentAccountService } from './payment-account.js';
+import { recordCustomerSource } from './customer-source.js';
 import { CheqdNetwork } from '@cheqd/sdk';
 import { v4 as uuidv4 } from 'uuid';
 import type { UpdateCustomerEntity } from '../../types/customer.js';
@@ -75,6 +76,11 @@ export class CustomerService {
 			existingCustomer.paymentProviderId = paymentProviderId;
 		}
 		return await this.customerRepository.save(existingCustomer);
+	}
+
+	/** Stores the account's source once, within the record window (see recordCustomerSource). */
+	public async recordSource(customerId: string, source: string, createdSince: Date): Promise<boolean> {
+		return recordCustomerSource(this.customerRepository, customerId, source, createdSince);
 	}
 
 	public async get(customerId?: string) {

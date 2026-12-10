@@ -602,6 +602,18 @@
 			"note": "Quota is per customer."
 		},
 		{
+			"method": "POST",
+			"path": "/account/source",
+			"openapi": true,
+			"classification": "tenant",
+			"tenantScoped": true,
+			"resourceIds": [],
+			"sample": "/account/source",
+			"unauthenticated": "must-refuse",
+			"coveredBy": ["self-scoped-writes.test.ts"],
+			"note": "Labels the caller's own new account, once."
+		},
+		{
 			"method": "GET",
 			"path": "/account",
 			"openapi": true,
