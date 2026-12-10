@@ -193,14 +193,22 @@ What a relying party using `@kya-os/mcp` (checked with 1.23.0) has to configure:
 
 - its did:cheqd resolver (`cheqdResolver` from `@kya-os/mcp/cheqd`) and the organisation DID in `trustedRootIssuers`;
 - a `statusListResolver` built from `createRevocationChecker` and `createStatusListProofVerifier`
-  (`@kya-os/mcp/card`). The library's `CheqdStatusListResolver` reads StatusList2021 lists only and refuses these;
+  (`@kya-os/mcp/card`). The library's `CheqdStatusListResolver` reads StatusList2021 lists only and refuses these
+  (still so at 1.28.0; decentralized-identity/kya-os-mcp#385 asks for Bitstring Status List support);
 - `holderBinding: 'enforce'`. The library's default is `off`, which accepts the delegation from anyone who has it. With
   `enforce` each call needs a request proof (`_kyaos_proof`) signed by the key the delegation names, for that call and
   that server; `tests/unit/agent/kya-os-delegation.test.ts` shows it.
 
-The toolkit's ledger-anchored check (`createLedgerAnchoredStatusListResolver`) does not read these lists: it expects the
-envelope `/credential-status` writes. At 1f59549 it also refuses any list that has been updated once, so it cannot stand
-in for the proof-checked path.
+With agent-toolkit's core package there are two ways to check these lists:
+
+- `createCheqdStatusChecker`, the proof-checked path above wired to the toolkit's did:cheqd resolver. It checks the
+  list's `eddsa-jcs-2022` proof against the organisation's key before reading a bit. Use this one.
+- `createLedgerAnchoredStatusListResolver`, which reads the latest version of the list from cheqd resolvers the relying
+  party chooses and checks it against the ledger's checksum, without checking the list's own proof. It reads these lists
+  from cheqd/agent-toolkit#69 on. Before that it read only the envelope `/credential-status` writes, and refused any list
+  that had been updated once, so revoking a single delegation made every delegation on the list fail. Studio's vendored
+  copy (1f59549) predates the fix. Use it as a second check beside the proof-checked path, with `minAgreement` of two or
+  more so that one resolver is not trusted alone.
 
 Studio never issues a re-delegation. Whether the agent may re-delegate is the relying party's decision
 (`maxChainLength`).
