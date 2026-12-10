@@ -28,6 +28,8 @@ import { DeletedAccountRecordEntity } from '../entities/deleted-account-record.e
 import { FeatureFlagEntity } from '../entities/feature-flag.entity.js';
 import { AgentEntity } from '../entities/agent.entity.js';
 import { AgentCardEntity } from '../entities/agent-card.entity.js';
+import { AgentOwnKeyEntity } from '../entities/agent-own-key.entity.js';
+import { AgentKeyChallengeEntity } from '../entities/agent-key-challenge.entity.js';
 import { AgentEventEntity } from '../entities/agent-event.entity.js';
 import { AuthorityGrantEntity } from '../entities/authority-grant.entity.js';
 import { PaymentAddressBindingEntity } from '../entities/payment-address-binding.entity.js';
@@ -105,6 +107,7 @@ import { StudioMigrations1791702500100 } from '../migrations/1791702500100-studi
 import { StudioMigrations1791702500200 } from '../migrations/1791702500200-studio-migrations.js';
 import { StudioMigrations1791702500300 } from '../migrations/1791702500300-studio-migrations.js';
 import { StudioMigrations1791702700000 } from '../migrations/1791702700000-studio-migrations.js';
+import { StudioMigrations1791702800000 } from '../migrations/1791702800000-studio-migrations.js';
 dotenv.config();
 
 const { EXTERNAL_DB_CONNECTION_URL, EXTERNAL_DB_CERT } = process.env;
@@ -263,6 +266,8 @@ export class Postgres implements AbstractDatabase {
 				StudioMigrations1791702500300,
 				// Add authorityCredential (stored authority credentials, owner download)
 				StudioMigrations1791702700000,
+				// Add agentOwnKey and agentKeyChallenge (keys agents hold themselves)
+				StudioMigrations1791702800000,
 			],
 			entities: [
 				...Entities,
@@ -293,6 +298,8 @@ export class Postgres implements AbstractDatabase {
 				AuthorityGrantEntity,
 				PaymentAddressBindingEntity,
 				AuthorityCredentialEntity,
+				AgentOwnKeyEntity,
+				AgentKeyChallengeEntity,
 				AdminAuditLogEntity,
 				EngineDiffEntity,
 				EngineMigrationEntity,

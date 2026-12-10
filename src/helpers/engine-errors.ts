@@ -17,6 +17,8 @@ import {
 	CredoOwnershipError,
 	CredoTenantMissingError,
 	CredoUndefinedTermsError,
+	DelegationKeyMissingError,
+	ManagedStatusListError,
 	NotImplementedByEngineError,
 } from '../services/identity/engine/credo/errors.js';
 
@@ -57,6 +59,8 @@ export interface MappedEngineError {
  *   CredoExtraSignersNotSupported                 -> 400 (publicKeyHexs on a Credo DID)
  *   CredoUndefinedTerms                           -> 400 (JSON-LD attributes no @context defines)
  *   UnusableStatusList                            -> 400 (a list that cannot be issued against)
+ *   ManagedStatusList                             -> 409 (the name of a list kept for delegations)
+ *   DelegationKeyMissing                          -> 409 (no key to sign the list of delegations with)
  *   StatusListIndex                               -> 400 (a position other than the next one)
  *   JSON-LD context that cannot be loaded         -> 400, naming it when the library does
  *   CredoConfigurationError                       -> 503, without the variable names (they are logged)
@@ -108,6 +112,9 @@ export function mapEngineError(error: unknown, options: { log?: boolean } = {}):
 	}
 	if (error instanceof UnusableStatusListError || error instanceof StatusListIndexError) {
 		return { status: StatusCodes.BAD_REQUEST, code: error.code, error: error.message };
+	}
+	if (error instanceof ManagedStatusListError || error instanceof DelegationKeyMissingError) {
+		return { status: StatusCodes.CONFLICT, code: error.code, error: error.message };
 	}
 	const context = unloadableContext(error);
 	if (context) return { status: StatusCodes.BAD_REQUEST, code: 'context_unavailable', error: context };

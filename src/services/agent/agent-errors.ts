@@ -48,6 +48,39 @@ export const issuerNotOnAgentEngine = (did: string) =>
 		'issuer_engine_unsupported',
 		`The identifier ${did} was created before Studio moved to Credo, so it cannot sign agent credentials. Use an organisation identifier created since then, or create a new one.`
 	);
+/** KYA-OS verifies EdDSA only, and only with a key the issuer lists for assertions. */
+export const issuerKeyUnsupported = (did: string) =>
+	new AgentServiceError(
+		StatusCodes.CONFLICT,
+		'issuer_key_unsupported',
+		`A KYA-OS delegation must be signed with an Ed25519 key listed under assertionMethod, and ${did} has none. Add one to its DID document, or use another organisation identifier.`
+	);
+/** A KYA-OS delegation names a key the agent holds itself, because KYA-OS checks who presents it for a did:key only. */
+export const agentKeyRequired = () =>
+	new AgentServiceError(
+		StatusCodes.CONFLICT,
+		'agent_key_required',
+		'A KYA-OS delegation names an Ed25519 key the agent holds itself. Register one with POST /agents/{agentId}/own-keys, then grant again.'
+	);
+/** The delegation names an agent key that has since been replaced. */
+export const agentKeyReplaced = () =>
+	new AgentServiceError(
+		StatusCodes.CONFLICT,
+		'agent_key_replaced',
+		'This delegation names a key the agent no longer uses, so its expiry cannot be changed. Revoke it and grant again.'
+	);
+/** A key the agent holds itself is registered once, for one agent. */
+export const keyInUse = () =>
+	new AgentServiceError(
+		StatusCodes.CONFLICT,
+		'key_in_use',
+		'This key has been registered before, for this agent or another. Make a new key for each agent, and a new one to replace it'
+	);
+export const ownKeyExists = (type: string) =>
+	conflict(`The agent already has a ${type} key of its own. Ask for a challenge to replace it`);
+export const noOwnKey = (type: string) =>
+	conflict(`The agent has no ${type} key of its own to replace. Ask for a challenge to register one`);
+
 /** U-101: a card asked to show who the agent acts for, while the agent has no live acts-for credential. */
 export const actsForMissing = () =>
 	new AgentServiceError(

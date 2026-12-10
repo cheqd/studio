@@ -4,7 +4,12 @@
 	// (tsconfig.build.json) checks src.
 	"extends": "./tsconfig.json",
 	"compilerOptions": {
-		"noEmit": true
+		"noEmit": true,
+		// `moduleResolution: node` does not read a package's `exports`, so its subpaths need naming
+		"paths": {
+			"@kya-os/mcp/cheqd": ["./node_modules/@kya-os/mcp/dist/integrations/cheqd/index.d.ts"],
+			"@kya-os/mcp/*": ["./node_modules/@kya-os/mcp/dist/*/index.d.ts"]
+		}
 	},
 	"include": ["src", "tests/unit"],
 	"exclude": ["node_modules", "dist"]

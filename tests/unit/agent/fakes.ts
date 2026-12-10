@@ -1,9 +1,25 @@
 import { ECDH, createPublicKey, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
+import { agentKeyReplaced, keyInUse, noOwnKey, ownKeyExists } from '../../../src/services/agent/agent-errors.js';
+import type {
+	AgentOwnKeyStore,
+	KeyChallengeRecord,
+	NewOwnKey,
+	OwnKeyRecord,
+} from '../../../src/services/agent/agent-own-key-store.js';
+import type { OwnKeyPurpose, OwnKeyType } from '../../../src/services/agent/agent-own-keys.js';
 import type { KeyObject } from 'node:crypto';
 import { v4 as uuidv4 } from 'uuid';
 import type { CustomerEntity } from '../../../src/database/entities/customer.entity.js';
 import type { IdentityEngine } from '../../../src/services/identity/engine/identity-engine.js';
+import { ed25519AssertionKeyIds } from '../../../src/services/identity/engine/assertion-key.js';
+import {
+	buildRevocationList,
+	isSignedByCurrentKey,
+	revocationListUri,
+	signRevocationList,
+} from '../../../src/services/identity/engine/credo/bitstring-revocation-list.js';
 import type {
+	EngineBitstringRevocationList,
 	EngineDidDocument,
 	EngineSignRequest,
 	EngineTokenStatusList,
@@ -15,12 +31,13 @@ import type {
 	AgentCardRecord,
 	AgentEventRecord,
 	AgentRecord,
+	AgentStatusListFormat,
+	AgentStatusListRecord,
 	AuthorityGrantRecord,
 	AuthorityGrantWithStatus,
 	IssuedCredentialValue,
 	PaymentAddressBindingRecord,
 	PaymentAddressBindingWithStatus,
-	TokenStatusListRecord,
 } from '../../../src/types/agent.js';
 import type {
 	AgentPatch,
@@ -38,10 +55,12 @@ import type {
 } from '../../../src/services/agent/agent-store.js';
 import { defaultCapabilities } from '../../../src/types/agent.js';
 import { actsForExists, conflict, notFound } from '../../../src/services/agent/agent-errors.js';
-import { ed25519MultibaseFromPublicKeyHex } from '../../../src/services/agent/agent-keys.js';
+import { ed25519MultibaseFromPublicKeyHex, keysFromDidDocument } from '../../../src/services/agent/agent-keys.js';
 
 export const customerA = { customerId: '11111111-1111-4111-8111-111111111111' } as CustomerEntity;
 export const customerB = { customerId: '22222222-2222-4222-8222-222222222222' } as CustomerEntity;
+
+export const RESOLVER_URL = 'https://resolver.example/1.0/identifiers/';
 
 interface StoredKey {
 	type: string;
@@ -67,6 +86,8 @@ export class World {
 		}
 	>();
 	lists = new Map<string, { entries: number[]; did: string; owner: string }>();
+	/** Bitstring revocation lists by URL: the bits, and the signed credential a verifier would fetch. */
+	bitstringLists = new Map<string, { bits: Uint8Array; did: string; owner: string; published: unknown }>();
 	signCalls: EngineSignRequest[] = [];
 	/** Every DID document the fake ledger was asked to update, with who asked. */
 	didUpdates: Array<{ did: string; doc: EngineDidDocument; owner: string }> = [];
@@ -80,7 +101,7 @@ export class World {
 	failNextDidUpdate: Error | undefined;
 	/** Set to have `updateDid` report a transaction hash (the real Credo engine does not yet). */
 	reportTxHash: string | undefined;
-	/** Set to make the next `setTokenStatus` fail. */
+	/** Set to make the next `setTokenStatus` or `revokeOnBitstringList` fail. */
 	failNextTokenStatus: Error | undefined;
 	/** Awaited before each `setTokenStatus` is applied, so a test can hold one ledger write while another runs. */
 	beforeTokenStatus: (() => Promise<void>) | undefined;
@@ -299,6 +320,61 @@ export class FakeEngine {
 		for (const update of updates) if (list.entries[update.index] !== 1) list.entries[update.index] = update.status;
 	}
 
+	async ed25519AssertionKey(did: string, customer: CustomerEntity) {
+		const doc = this.world.dids.get(did)?.doc as EngineDidDocument;
+		const held = keysFromDidDocument(doc).filter((key) =>
+			[...this.world.keys.values()].some(
+				(stored) =>
+					stored.owner === customer.customerId &&
+					createPublicKey(stored.privateKey).export({ format: 'jwk' }).x === key.jwk.x
+			)
+		);
+		return ed25519AssertionKeyIds(doc).find((id) => held.some((key) => key.kid === id));
+	}
+
+	async refreshBitstringList(did: string, listUri: string, customer: CustomerEntity) {
+		const list = this.world.bitstringLists.get(listUri);
+		if (!list) throw new Error('status list not found in wallet');
+		if (!isSignedByCurrentKey(list.published as never, this.world.dids.get(did)?.doc as EngineDidDocument))
+			await this.publishBitstringList(did, listUri, list.bits, customer);
+	}
+
+	/** Signed and published as the Credo engine does it, so the real KYA-OS verifier can read the result. */
+	private async publishBitstringList(did: string, uri: string, bits: Uint8Array, customer: CustomerEntity) {
+		const kid = (await this.ed25519AssertionKey(did, customer)) as string;
+		const now = new Date();
+		const published = await signRevocationList(buildRevocationList(uri, did, bits, now), kid, now, (data) =>
+			this.signWithDidKey({ did, kid, alg: 'EdDSA', data }, customer)
+		);
+		this.world.bitstringLists.set(uri, { bits, did, owner: customer.customerId, published });
+	}
+
+	async createBitstringRevocationList(
+		did: string,
+		options: { name: string; size?: number },
+		customer: CustomerEntity
+	): Promise<EngineBitstringRevocationList> {
+		const size = options.size ?? 131072;
+		const uri = revocationListUri(RESOLVER_URL, did, options.name);
+		await this.publishBitstringList(did, uri, new Uint8Array(size / 8), customer);
+		return { uri, name: options.name, size };
+	}
+
+	async revokeOnBitstringList(did: string, listUri: string, indexes: number[], customer: CustomerEntity) {
+		await this.world.beforeTokenStatus?.();
+		if (this.world.failNextTokenStatus) {
+			const failure = this.world.failNextTokenStatus;
+			this.world.failNextTokenStatus = undefined;
+			throw failure;
+		}
+		const list = this.world.bitstringLists.get(listUri);
+		if (!list || list.owner !== customer.customerId || list.did !== did)
+			throw new Error('status list not found in wallet');
+		const bits = Uint8Array.from(list.bits);
+		for (const index of indexes) bits[index >> 3] = (bits[index >> 3] as number) | (0x80 >> (index % 8));
+		await this.publishBitstringList(did, listUri, bits, customer);
+	}
+
 	async getTokenStatus(listUri: string, index: number): Promise<EngineTokenStatusReading> {
 		const list = this.world.lists.get(listUri);
 		if (!list || this.world.unverifiableLists.has(listUri))
@@ -331,7 +407,77 @@ export async function seedOrganisationDid(world: World, customer: CustomerEntity
 	return did;
 }
 
+/** The in-memory twin of `TypeormAgentOwnKeyStore`. */
+export class FakeOwnKeyStore implements AgentOwnKeyStore {
+	/** The agent's grants, for the list of what names a replaced key. Set by `FakeStore`. */
+	grants: () => AuthorityGrantWithStatus[] = () => [];
+
+	challenges = new Map<string, KeyChallengeRecord & { customerId: string; agentId: string; usedAt?: Date }>();
+	keys: (OwnKeyRecord & { customerId: string })[] = [];
+
+	async createChallenge(
+		customerId: string,
+		agentId: string,
+		challenge: { keyType: OwnKeyType; purpose: OwnKeyPurpose; expiresAt: Date }
+	) {
+		const record = {
+			id: uuidv4(),
+			keyType: challenge.keyType,
+			purpose: challenge.purpose,
+			expiresAt: challenge.expiresAt,
+		};
+		this.challenges.set(record.id, { ...record, customerId, agentId });
+		return record;
+	}
+
+	async useChallenge(customerId: string, agentId: string, id: string, now: Date) {
+		const found = this.challenges.get(id);
+		if (!found || found.customerId !== customerId || found.agentId !== agentId || found.usedAt) return null;
+		if (found.expiresAt <= now) return null;
+		found.usedAt = now;
+		return { id, keyType: found.keyType, purpose: found.purpose, expiresAt: found.expiresAt };
+	}
+
+	async currentKeys(customerId: string, agentId: string) {
+		return this.keys.filter((key) => key.customerId === customerId && key.agentId === agentId && !key.replacedAt);
+	}
+
+	async addKey(key: NewOwnKey, purpose: OwnKeyPurpose) {
+		const current = (await this.currentKeys(key.customerId, key.agentId)).find((k) => k.type === key.type);
+		if (purpose === 'register' && current) throw ownKeyExists(key.type);
+		if (purpose === 'replace' && !current) throw noOwnKey(key.type);
+		if (this.keys.some((k) => k.thumbprint === key.thumbprint)) throw keyInUse();
+		const record = { ...key, id: uuidv4() };
+		if (!current) {
+			this.keys.push(record);
+			return { key: record };
+		}
+		current.replacedAt = key.provedAt;
+		this.keys.push(record);
+		const old = current.didKey as string;
+		const liveGrants = this.grants()
+			.filter(
+				(grant) =>
+					grant.agentId === key.agentId &&
+					!grant.revokedAt &&
+					(!grant.expiresAt || grant.expiresAt > key.provedAt) &&
+					((grant.claims as Record<string, unknown> | null)?.subjectDid === old ||
+						(grant.claims as Record<string, unknown> | null)?.holderKey === old)
+			)
+			.map((grant) => ({ grantId: grant.id, grantType: grant.grantType as 'delegation' | 'mandate' }));
+		return { key: record, replaced: { didKey: old, liveGrants } };
+	}
+}
+
 export class FakeStore implements AgentStore {
+	readonly ownKeys = new FakeOwnKeyStore();
+	/** As the TypeORM store: the key a credential names must still be the agent's when the row is written. */
+	private async assertHolderKey(customerId: string, agentId: string, holderKey?: { type: string; didKey: string }) {
+		if (!holderKey) return;
+		const current = await this.ownKeys.currentKeys(customerId, agentId);
+		if (!current.some((key) => key.type === holderKey.type && key.didKey === holderKey.didKey))
+			throw agentKeyReplaced();
+	}
 	agents = new Map<string, AgentRecord>();
 	cards: AgentCardRecord[] = [];
 	grants = new Map<string, AuthorityGrantWithStatus>();
@@ -352,11 +498,13 @@ export class FakeStore implements AgentStore {
 	audit: NewAuditEntry[] = [];
 	/** Set to make event writes fail, to prove the main operation does not depend on them. */
 	failEvents = false;
-	lists = new Map<string, TokenStatusListRecord & { customerId: string }>();
+	lists = new Map<string, AgentStatusListRecord & { customerId: string; format: AgentStatusListFormat }>();
 	/** Every customerId a tenant-scoped method was called with, to prove nothing runs unscoped. */
 	calls: Array<{ method: string; customerId: string | undefined }> = [];
 
-	constructor(private readonly world: World) {}
+	constructor(private readonly world: World) {
+		this.ownKeys.grants = () => [...this.grants.values()];
+	}
 
 	private note(method: string, customerId: string | undefined) {
 		this.calls.push({ method, customerId });
@@ -529,6 +677,7 @@ export class FakeStore implements AgentStore {
 	async createGrant(input: NewGrant): Promise<AuthorityGrantRecord> {
 		this.note('createGrant', input.customerId);
 		if (!this.ownAgent(input.customerId, input.agentId)) throw notFound();
+		await this.assertHolderKey(input.customerId, input.agentId, input.holderKey);
 		// Same rule as the TypeORM store, which enforces it under a row lock: one live acts-for grant per agent.
 		if (
 			input.grantType === 'acts-for' &&
@@ -572,6 +721,7 @@ export class FakeStore implements AgentStore {
 	}
 	async replaceGrantCredential(customerId: string, agentId: string, grantId: string, replacement: GrantReplacement) {
 		this.note('replaceGrantCredential', customerId);
+		await this.assertHolderKey(customerId, agentId, replacement.holderKey);
 		const grant = this.grantAt(customerId, agentId, grantId, replacement.replaces);
 		if (!grant) return null;
 		grant.issuedCredentialId = uuidv4();
@@ -579,6 +729,7 @@ export class FakeStore implements AgentStore {
 		grant.statusIndex = replacement.statusIndex;
 		grant.statusListUri = replacement.statusUri;
 		grant.expiresAt = replacement.expiresAt;
+		if (replacement.claims) grant.claims = replacement.claims;
 		const current = this.storedCredentials.find((c) => c.grantId === grantId && !c.supersededAt);
 		if (current) current.supersededAt = new Date();
 		if (replacement.credential) {
@@ -718,11 +869,15 @@ export class FakeStore implements AgentStore {
 			bindingIds: current.flatMap((c) => (c.bindingId ? [c.bindingId] : [])),
 		};
 	}
-	async findOpenStatusList(customerId: string, issuerDid: string) {
+	async findOpenStatusList(customerId: string, issuerDid: string, format: AgentStatusListFormat) {
 		this.note('findOpenStatusList', customerId);
 		return (
 			[...this.lists.values()].find(
-				(l) => l.customerId === customerId && l.issuerDid === issuerDid && l.writeCursor < l.size
+				(l) =>
+					l.customerId === customerId &&
+					l.issuerDid === issuerDid &&
+					l.format === format &&
+					l.writeCursor < l.size
 			) ?? null
 		);
 	}
@@ -735,6 +890,7 @@ export class FakeStore implements AgentStore {
 			name: list.name,
 			size: list.size,
 			writeCursor: 0,
+			format: list.format,
 			customerId: list.customerId,
 		};
 		this.lists.set(record.registryId, record);

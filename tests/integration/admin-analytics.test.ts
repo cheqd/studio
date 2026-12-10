@@ -556,6 +556,7 @@ describe('staff analytics on Postgres', { skip }, () => {
 			uri: 'https://example.invalid/list',
 			name: 'list',
 			size: 16,
+			format: 'TokenStatusList',
 		});
 		const [row] = await query<Record<string, Date | null>>(
 			`SELECT * FROM "customerActivation" WHERE "customerId" = $1`,

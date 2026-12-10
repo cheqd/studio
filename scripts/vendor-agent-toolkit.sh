@@ -12,7 +12,7 @@
 # Afterwards, record the full commit and the new sha256 of each tarball in vendor/manifest.json, which CI checks.
 #
 # Usage: scripts/vendor-agent-toolkit.sh <path-to-agent-toolkit-checkout> <commit>
-# Example: scripts/vendor-agent-toolkit.sh ../agent-toolkit a831d48
+# Example: scripts/vendor-agent-toolkit.sh ../agent-toolkit 1f59549
 set -euo pipefail
 
 TOOLKIT_REPO="${1:?path to the agent-toolkit checkout}"

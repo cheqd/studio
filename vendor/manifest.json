@@ -43,17 +43,17 @@
 		},
 		{
 			"repository": "https://github.com/cheqd/agent-toolkit",
-			"commit": "a831d484fad3ff62c97b4f85e008f804081743d1",
+			"commit": "1f595498283acde37a137a486cb0b762f387f2fe",
 			"tarballs": [
 				{
-					"file": "agent-toolkit/cheqd-agent-identity-0.0.0-a831d48.tgz",
+					"file": "agent-toolkit/cheqd-agent-identity-0.0.0-1f59549.tgz",
 					"package": "@cheqd/agent-identity",
-					"sha256": "e45bf5c2fd39e5cd35108b584bf3cbfa6a6f50b8f200eceb9cd325f18a35e342"
+					"sha256": "1a9526113eaf56845e7c710e40baf1b0e1d096204e49729f5d815f903debbacd"
 				},
 				{
-					"file": "agent-toolkit/cheqd-agent-identity-ap2-0.0.0-a831d48.tgz",
+					"file": "agent-toolkit/cheqd-agent-identity-ap2-0.0.0-1f59549.tgz",
 					"package": "@cheqd/agent-identity-ap2",
-					"sha256": "f60861dd26dc47365e25497abf50187ea5a4c61eac57e7eef8d241f25d0ad900"
+					"sha256": "37ed51fc2b42f7161e7512813b02b4824ae7bf3a5a52afb4bc27d499b86eb089"
 				}
 			]
 		}

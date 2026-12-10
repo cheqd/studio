@@ -13,7 +13,8 @@ const ALLOWED: Record<AgentEventType, readonly string[]> = {
 	'authority-revoked': ['grantId', 'grantType'],
 	'authority-expiry-changed': ['grantId', 'grantType', 'from', 'to'],
 	// `statusListsUnfinished`: the key changed, and the caller was asked to send the request again for the status lists
-	'key-added': ['keyId', 'keyType', 'statusListsUnfinished'],
+	// `heldBy`: `agent` for a key the agent holds itself and proved
+	'key-added': ['keyId', 'keyType', 'heldBy', 'statusListsUnfinished'],
 	'key-rotated': ['oldKeyId', 'newKeyId', 'keyType', 'statusListsUnfinished'],
 	'card-published': ['version', 'published'],
 	'card-updated': ['version', 'published'],

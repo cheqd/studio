@@ -47,6 +47,19 @@ agent cannot be granted to or changed, and a revoked grant is `revoked` whatever
 appears only on `GET /agents/{id}/authority`. `GET .../authority` rows carry `status` and `summary` and omit the
 credential-handle fields, as before.
 
+`GET .../authority` rows also carry `boundKey`, the key the grant's credential is bound to, as
+`{ didKey: string | null, heldBy: 'agent' | 'studio' } | null`. Public identifiers only; it is read from what Studio
+kept at grant time (`authorityGrant.claims`), so listing makes no ledger call.
+
+| Grant | `boundKey` |
+|---|---|
+| `delegation` | `{ didKey: <subject>, heldBy: 'agent' }`, the Ed25519 key the agent holds itself. `null` for a delegation made before Studio kept its subject. |
+| `mandate` | `{ didKey: <cnf key>, heldBy: 'agent' }` when bound to the agent's own P-256 key, otherwise `{ didKey: null, heldBy: 'studio' }`: the P-256 key in the agent's DID, listed by `GET /agents/{id}/keys` with `usedBy` `ap2`. |
+| `acts-for`, `tool-scope` | `null` |
+
+After the agent replaces a key, a grant keeps naming the old key (compare `didKey` with `GET .../own-keys`) until it is
+granted again or, for a mandate, its expiry is changed.
+
 ## Granting authority: limits
 
 - One `acts-for` grant per agent. `POST /agents/{id}/authority` with `grantType: 'acts-for'` answers
@@ -131,14 +144,14 @@ Key events and expiry changes before the migration were never recorded and canno
 
 `PATCH /agents/{id}/authority/{grantId}` takes `{ expiresAt }` (ISO 8601) and answers
 `{ grant, credential }`. The grant keeps its `id`. Studio signs a replacement credential with the new expiry and a
-new status list entry, revokes the old entry on the Token Status List, then switches its record over. The
+new status list entry, revokes the old entry on its status list, then switches its record over. The
 replacement credential is returned once, like a new grant.
 
 - 400: not a date, in the past, or later than the platform maximum (365 days from now; set
   `AGENT_GRANT_MAX_LIFETIME_DAYS` to change it).
-- 409: the grant is revoked or expired; the agent is not active; a change to this grant is already in progress; the
-  grant is a KYA-OS delegation (it has no status list entry, so the old credential cannot be superseded); or a
+- 409: the grant is revoked or expired; the agent is not active; a change to this grant is already in progress; or a
   tool-scope or mandate grant made before Studio kept its claims (revoke it and grant again).
+- 403: the grant is a KYA-OS delegation and `ENABLE_KYA_OS_DELEGATIONS` is not `true`. Revoking one always works.
 - 409 also when the grant is revoked or changed by another request while this one waits on the ledger. The replacement
   is then dropped. Revoking a grant, or deleting its agent, during an expiry change revokes the replacement as well.
 - Order of operations is chosen to fail closed: if the ledger revocation of the old entry fails nothing changes in
@@ -147,6 +160,79 @@ replacement credential is returned once, like a new grant.
 
 Studio now keeps each new grant's non-secret claims (tool names, scopes, mandate constraints; never `cnf` or the
 signed credential) in `authorityGrant.claims` so the replacement can be built.
+
+## KYA-OS delegations
+
+Off unless `ENABLE_KYA_OS_DELEGATIONS=true`: until then a new delegation, or a new expiry for one, is a 403
+`feature_disabled`. A `delegation` grant is a KYA-OS `DelegationCredential` as a compact
+VC-JWT, signed with an Ed25519 key the organisation DID lists under `assertionMethod` (409 `issuer_key_unsupported`
+without one). Its `credentialStatus` is a `BitstringStatusListEntry` on a list of at least 131,072 one-bit entries,
+which Studio publishes under the organisation DID as a plain `BitstringStatusListCredential` with an `eddsa-jcs-2022`
+proof, and signs again on every revocation. These lists are separate from the ones `/credential-status` writes, and no
+other route can write to them (409 `status_list_managed`).
+
+The delegation's subject (`sub`, `credentialSubject.id`, `delegation.subjectDid`) is the agent's own Ed25519 key as a
+did:key, registered as below; without one the grant is a 409 `agent_key_required`. `delegation.metadata.agentDid` names
+the agent's did:cheqd, so a relying party can find its card; KYA-OS does not check it. Studio keeps the delegation with
+the agent it registered, so revoking the grant or deleting the agent revokes it. An expiry change names the same key;
+once the agent has replaced it, the change is a 409 `agent_key_replaced`: revoke the delegation and grant again.
+
+`expiresAt` is required, and no later than the maximum for every grant (365 days from now, or
+`AGENT_GRANT_MAX_LIFETIME_DAYS`). Give a delegation the shortest life that works: a server that does not enforce
+holder binding accepts it from anyone who has a copy.
+
+When the organisation changes its keys in Studio, its delegation lists are signed again like its other lists. The
+delegations are not: KYA-OS refuses one signed by a key that is no longer under `assertionMethod`, so grant again after
+replacing that key, or keep the old key listed until they expire. An organisation left with no Ed25519 key cannot
+publish a revocation (409 `issuer_key_unsupported`); KYA-OS refuses all its delegations meanwhile.
+
+What a relying party using `@kya-os/mcp` (checked with 1.23.0) has to configure:
+
+- its did:cheqd resolver (`cheqdResolver` from `@kya-os/mcp/cheqd`) and the organisation DID in `trustedRootIssuers`;
+- a `statusListResolver` built from `createRevocationChecker` and `createStatusListProofVerifier`
+  (`@kya-os/mcp/card`). The library's `CheqdStatusListResolver` reads StatusList2021 lists only and refuses these;
+- `holderBinding: 'enforce'`. The library's default is `off`, which accepts the delegation from anyone who has it. With
+  `enforce` each call needs a request proof (`_kyaos_proof`) signed by the key the delegation names, for that call and
+  that server; `tests/unit/agent/kya-os-delegation.test.ts` shows it.
+
+The toolkit's ledger-anchored check (`createLedgerAnchoredStatusListResolver`) does not read these lists: it expects the
+envelope `/credential-status` writes. At 1f59549 it also refuses any list that has been updated once, so it cannot stand
+in for the proof-checked path.
+
+Studio never issues a re-delegation. Whether the agent may re-delegate is the relying party's decision
+(`maxChainLength`).
+
+## Keys the agent holds itself
+
+An agent can register public keys it holds itself: one Ed25519 key, which its KYA-OS delegations name, and one P-256
+key, which its AP2 mandates are bound to (`cnf`). Studio never holds or receives their private keys. There is no ledger
+write: the keys are not in the agent's DID.
+
+1. `POST /agents/{agentId}/own-keys/challenge` with `{ type: 'Ed25519' | 'P-256', purpose: 'register' | 'replace' }`
+   answers `{ type, typ, alg, claims, expiresAt }`. The challenge is single-use and lasts 5 minutes. `claims` names
+   Studio's address (`aud`), the account (`acct`), the agent (`sub`), the purpose and the challenge (`nonce`).
+2. The agent signs a compact JWS: header `{ alg, typ: 'studio-agent-key-proof+jwt', jwk }` with the public key only, and
+   `claims` as given. Ed25519 signs with EdDSA, P-256 with ES256.
+3. `POST /agents/{agentId}/own-keys` with `{ proof }` registers the key (201). `GET /agents/{agentId}/own-keys` lists the
+   keys in use, each with its did:key.
+
+Refused: a private key, a key that is not Ed25519 or P-256, a proof that is not signed by its key or names another
+service, account, agent, purpose or type, and a challenge that is unknown, used or expired (400 `key_proof_invalid`); a
+key registered before, by this agent or any other (409 `key_in_use`); `register` when the agent has a key of that type,
+or `replace` when it has none (409). Registering is recorded as `key-added` with `heldBy: 'agent'`, and in the audit
+log. The scopes are those of the agent's other keys: `read:agent` to list, `update:agent` to register, so an API key can
+replace an agent's key.
+
+Replacing a key moves nothing that names the old one. The answer to a `replace` lists what still names it:
+`replaced: { didKey, liveGrants: [{ grantId, grantType: 'delegation' | 'mandate' }] }`, the grants not revoked or expired
+whose delegation subject or mandate `cnf` is the old key. Nothing is revoked for you: revoke those delegations and grant
+again. A grant or expiry change that would name a key replaced meanwhile is refused (409 `agent_key_replaced`).
+
+Keys are read strictly: `x` and `y` are unpadded base64url of exactly 32 bytes, so one key has one spelling and is
+registered once. Weak Ed25519 keys (the small-order points, the identity among them) and non-canonical encodings are
+refused, as are P-256 points off the curve. A mandate is
+bound to the agent's P-256 key when it is issued, and to the current one when its expiry changes; until the agent has a
+P-256 key of its own, mandates are bound to the P-256 key in its DID, as before.
 
 ## A missing Credo tenant
 
@@ -164,8 +250,10 @@ raised before anything is written, so an `Idempotency-Key` used for the failed r
 | `1791701700000` | `agent.capabilities` (jsonb, not null, default all false) and `agent.useCase` (varchar 64) |
 | `1791701800000` | `agentEvent` table and backfill |
 | `1791701900000` | `authorityGrant.claims` (jsonb, nullable) |
+| `1791702800000` | `agentOwnKey` and `agentKeyChallenge` tables (keys the agent holds itself) |
 
-All are expand-only with a `down` that reverses them (the second drops the table, and the backfill with it).
+All are expand-only with a `down` that reverses them (the second drops the table, and the backfill with it; the last
+drops both tables).
 
 ## Known limits
 

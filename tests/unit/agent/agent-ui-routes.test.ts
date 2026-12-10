@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { Request, Response } from 'express';
 import { AgentController } from '../../../src/controllers/api/agent.js';
 import { AgentService } from '../../../src/services/agent/agent-service.js';
+import { giveAgentOwnKey } from '../../helpers/agent-own-key.js';
 import { LedgerUnavailableError } from '../../../src/services/identity/ledger-lock.js';
 import { StatusListsNotSignedError } from '../../../src/services/identity/engine/errors.js';
 import { AGENT_EVENT_TYPES } from '../../../src/types/agent.js';
@@ -84,8 +85,15 @@ async function newAgent(customer = customerA, extra: Record<string, unknown> = {
 	return { agent, organisation, params: { agentId: agent.agentId } };
 }
 
-const grant = async (agentId: string, input: Record<string, unknown>, customer = customerA) =>
-	agents.grantAuthority(customer, agentId, input as never);
+const grant = async (agentId: string, input: Record<string, unknown>, customer = customerA) => {
+	// A delegation names a key the agent holds itself
+	if (
+		input.grantType === 'delegation' &&
+		(await store.ownKeys.currentKeys(customer.customerId, agentId)).length === 0
+	)
+		await giveAgentOwnKey(agents, customer, agentId);
+	return agents.grantAuthority(customer, agentId, input as never);
+};
 
 const NOT_FOUND_BODY = { error: 'Agent not found', code: 'not_found' };
 
@@ -138,7 +146,7 @@ describe('GET /agents with q, authoritySummary and capabilities', () => {
 		const revoked = await grant(agent.agentId, { grantType: 'tool-scope', tools: ['b'] });
 		await agents.revokeAuthority(customerA, agent.agentId, revoked.grant.id);
 		await grant(agent.agentId, { grantType: 'tool-scope', tools: ['c'], expiresAt: '2026-11-21T10:00:00Z' });
-		await grant(agent.agentId, { grantType: 'delegation', scopes: ['x'] });
+		await grant(agent.agentId, { grantType: 'delegation', scopes: ['x'], expiresAt: '2027-03-01T00:00:00Z' });
 		now = new Date('2026-11-22T10:00:00Z'); // the third tool-scope grant has now expired
 		void params;
 
@@ -339,7 +347,7 @@ describe('GET /agents/{id}/authority: summary, expiry and status', () => {
 				],
 			},
 		});
-		await grant(agent.agentId, { grantType: 'delegation', scopes: ['x'] });
+		await grant(agent.agentId, { grantType: 'delegation', scopes: ['x'], expiresAt: '2027-03-01T00:00:00Z' });
 		const listed = await call({ handler: 'listAuthority', validators: V.idValidator, params, customer: customerA });
 		const summaries = Object.fromEntries(listed.body.grants.map((g: any) => [g.grantType, g.summary]));
 		expect(summaries).toEqual({
@@ -990,14 +998,19 @@ describe('PATCH /agents/{id}/authority/{grantId}', () => {
 		expect(result.body.grant.summary).toBe(`Acts for ${organisation}`);
 	});
 
-	it('answers 409 for a KYA-OS delegation (no status list entry) and for older grants whose claims were not kept', async () => {
+	it('reissues a KYA-OS delegation, and answers 409 for older grants whose claims were not kept', async () => {
 		const { agent } = await newAgent();
-		const delegation = await grant(agent.agentId, { grantType: 'delegation', scopes: ['x'] });
+		const delegation = await grant(agent.agentId, {
+			grantType: 'delegation',
+			scopes: ['x'],
+			expiresAt: NEW_EXPIRY,
+		});
 		const legacy = await grant(agent.agentId, { grantType: 'tool-scope', tools: ['a'] });
 		store.grants.get(legacy.grant.id)!.claims = null;
 		const a = await patch({ agentId: agent.agentId, grantId: delegation.grant.id }, { expiresAt: NEW_EXPIRY });
 		const b = await patch({ agentId: agent.agentId, grantId: legacy.grant.id }, { expiresAt: NEW_EXPIRY });
-		expect([a.status, b.status]).toEqual([409, 409]);
+		expect([a.status, b.status]).toEqual([200, 409]);
+		expect(a.body.credential).toMatchObject({ format: 'jwt', value: expect.stringMatching(/^ey.*\..*\./) });
 		expect(b.body.error).toMatch(/grant again/);
 	});
 

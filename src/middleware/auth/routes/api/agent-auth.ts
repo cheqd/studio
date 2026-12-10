@@ -36,6 +36,10 @@ export class AgentAuthRuleProvider extends AuthRuleProvider {
 		this.registerRule('^/agents/[^/]+/keys$', 'GET', 'read:agent', { skipNamespace: true });
 		this.registerRule('^/agents/[^/]+/keys$', 'POST', 'update:agent', { skipNamespace: true });
 		this.registerRule('^/agents/[^/]+/keys/rotate$', 'POST', 'update:agent', { skipNamespace: true });
+		// Keys the agent holds itself: the same scopes as the keys in its DID
+		this.registerRule('^/agents/[^/]+/own-keys$', 'GET', 'read:agent', { skipNamespace: true });
+		this.registerRule('^/agents/[^/]+/own-keys$', 'POST', 'update:agent', { skipNamespace: true });
+		this.registerRule('^/agents/[^/]+/own-keys/challenge$', 'POST', 'update:agent', { skipNamespace: true });
 		this.registerRule('^/agents/[^/]+/activity$', 'GET', 'read:agent', { skipNamespace: true });
 		// x402, Proposed. Reading uses read:agent (no new Logto scope); binding and revoking need their own.
 		this.registerRule('^/agents/[^/]+/payment-addresses$', 'GET', 'read:agent', { skipNamespace: true });

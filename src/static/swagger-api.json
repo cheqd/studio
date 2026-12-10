@@ -268,6 +268,34 @@
           }
         }
       },
+      "AgentOwnKey": {
+        "type": "object",
+        "description": "A public key the agent holds itself and proved. Studio never holds its private key.",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "Ed25519",
+              "P-256"
+            ]
+          },
+          "didKey": {
+            "type": "string",
+            "description": "The key as a did:key. An Ed25519 one is the subject of the agent's KYA-OS delegations."
+          },
+          "publicKeyJwk": {
+            "type": "object"
+          },
+          "thumbprint": {
+            "type": "string",
+            "description": "RFC 7638 SHA-256 thumbprint."
+          },
+          "provedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "AgentEvent": {
         "type": "object",
         "properties": {
@@ -635,7 +663,7 @@
                 ]
               },
               "value": {
-                "description": "The compact SD-JWT VC or JWT (a string), or the credential object for a delegation, exactly as returned when it was issued."
+                "description": "The compact SD-JWT VC or VC-JWT (a string), exactly as returned when it was issued."
               }
             }
           },
@@ -6057,7 +6085,7 @@
           "Agents"
         ],
         "summary": "List the authority grants of an agent.",
-        "description": "Returns every grant of the agent, live and revoked, newest first. A grant is `active`, `revoked` or `expired`. The credential itself is not returned here. `hasCredential` says whether Studio holds a copy that the owner can download from `GET /agents/{agentId}/authority/{grantId}/credential`; grants made before Studio kept credentials have none. An agent that is not yours, or does not exist, is a 404.",
+        "description": "Returns every grant of the agent, live and revoked, newest first. A grant is `active`, `revoked` or `expired`. The credential itself is not returned here. `hasCredential` says whether Studio holds a copy that the owner can download from `GET /agents/{agentId}/authority/{grantId}/credential`; grants made before Studio kept credentials have none. `boundKey` says which key each delegation or mandate is bound to and who holds it. An agent that is not yours, or does not exist, is a 404.",
         "parameters": [
           {
             "name": "agentId",
@@ -6127,6 +6155,25 @@
                           "hasCredential": {
                             "type": "boolean",
                             "description": "True when Studio holds a copy of the grant's current credential (after an expiry change, the replacement)."
+                          },
+                          "boundKey": {
+                            "type": "object",
+                            "nullable": true,
+                            "description": "The key the grant's credential is bound to. Public identifiers only. A delegation names its subject, a key the agent holds itself (`heldBy` `agent`); a delegation made before Studio kept its subject has null. A mandate names the agent's own P-256 key when it was bound to one (`heldBy` `agent`), otherwise the P-256 key in the agent's DID, which Studio holds (`heldBy` `studio`, `didKey` null; that key is listed by `GET /agents/{agentId}/keys` with `usedBy` `ap2`). Null for `acts-for` and `tool-scope`. After the agent replaces a key, a grant still names the old key until it is granted again or, for a mandate, its expiry is changed.",
+                            "properties": {
+                              "didKey": {
+                                "type": "string",
+                                "nullable": true,
+                                "example": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK"
+                              },
+                              "heldBy": {
+                                "type": "string",
+                                "enum": [
+                                  "agent",
+                                  "studio"
+                                ]
+                              }
+                            }
                           }
                         }
                       }
@@ -6155,7 +6202,7 @@
           "Agents"
         ],
         "summary": "Grant authority to an agent.",
-        "description": "Issues an authority credential to the agent, signed by one of your DIDs, with an entry in a Token Status List so it can be revoked. The credential is returned once, in this response.\n\n- `acts-for`: an SD-JWT VC saying the agent acts for the issuer. An agent has at most one active or suspended `acts-for` grant: a second is refused with 409 `acts_for_exists` until the first is revoked or has expired.\n- `tool-scope`: an SD-JWT VC listing the tools the agent may call (`tools`).\n- `mandate`: an AP2 open mandate as an SD-JWT VC, bound to the agent's P-256 key (`mandate`). **Single hop only**: re-delegation to sub-agents is not supported and any such field is refused.\n- `delegation`: a KYA-OS delegation (`scopes`). **Untested** (gate T9) and switched off unless the server sets `ENABLE_KYA_OS_DELEGATIONS`; it has no status list entry, so revoking it does not reach verifiers.\n",
+        "description": "Issues an authority credential to the agent, signed by one of your DIDs, with an entry in a status list so it can be revoked (a Token Status List, or a Bitstring Status List for `delegation`). The credential is returned once, in this response.\n\n- `acts-for`: an SD-JWT VC saying the agent acts for the issuer. An agent has at most one active or suspended `acts-for` grant: a second is refused with 409 `acts_for_exists` until the first is revoked or has expired.\n- `tool-scope`: an SD-JWT VC listing the tools the agent may call (`tools`).\n- `mandate`: an AP2 open mandate as an SD-JWT VC, bound to the agent's P-256 key (`mandate`). **Single hop only**: re-delegation to sub-agents is not supported and any such field is refused.\n- `delegation`: a KYA-OS delegation (`scopes`, matched exactly) as a VC-JWT, signed with an Ed25519 key the issuer lists under `assertionMethod`. Switched off unless the server sets `ENABLE_KYA_OS_DELEGATIONS`, and labelled `untested`. It names the agent's own Ed25519 key (`POST /agents/{agentId}/own-keys`) as its subject, and the agent's DID in `delegation.metadata.agentDid`, so a KYA-OS server with `holderBinding: \"enforce\"` accepts it only from the holder of that key (409 `agent_key_required` without one). `expiresAt` is required. KYA-OS refuses it once the key that signed it is no longer under the issuer's `assertionMethod`; if the agent replaces its key, grant again.\n",
         "parameters": [
           {
             "name": "agentId",
@@ -6193,7 +6240,7 @@
                   "expiresAt": {
                     "type": "string",
                     "format": "date-time",
-                    "description": "Must be in the future and no later than the platform maximum (365 days from now unless the server sets `AGENT_GRANT_MAX_LIFETIME_DAYS`); otherwise 400."
+                    "description": "Required for `delegation`, optional otherwise. Must be in the future and no later than the platform maximum (365 days from now unless the server sets `AGENT_GRANT_MAX_LIFETIME_DAYS`); otherwise 400."
                   },
                   "tools": {
                     "type": "array",
@@ -6223,7 +6270,7 @@
                       },
                       "constraints": {
                         "type": "array",
-                        "description": "AP2 constraints, at least one. Each is an object with `type` and only the fields below; any other field is refused with 400.\nPayment mandates (`type: payment`):\n- `payment.amount_range`: `currency` (ISO 4217, for example `USD`), `max` and optional `min`, whole numbers in MINOR units (cents): `max: 5000` is 50.00 USD. Limits each payment.\n- `payment.budget`: `currency` and `max` in MAJOR units (`max: 200` is 200.00 USD). The total across payments.\n- `payment.allowed_payees`: `allowed`, a list of merchants, each `{ \"name\": \"Example Shop\" }`.\n- `payment.agent_recurrence`: `frequency`, one of ON_DEMAND, DAILY, WEEKLY, BIWEEKLY, MONTHLY, QUARTERLY, ANNUALLY, and optional `max_occurrences` (a whole number). The merchant, not Studio, tracks spend per period.\n- `payment.execution_date`: `not_before` and/or `not_after`, ISO 8601 dates.\n- `payment.allowed_payment_instruments`: `allowed`, a list of `{ \"id\", \"type\" }`.\n- `payment.allowed_pisps`: `allowed`, a list of `{ \"legal_name\", \"brand_name\", \"domain_name\" }`.\n- `payment.reference`: `conditional_transaction_id`.\nCheckout mandates (`type: checkout`):\n- `checkout.allowed_merchants`: `allowed`, a list of `{ \"name\" }`.\n- `checkout.line_items`: `items`, a list of `{ \"id\", \"quantity\", \"acceptable_items\": [{ \"id\", \"title\" }] }`.\n",
+                        "description": "AP2 constraints, at least one. Each is an object with `type` and only the fields below; any other field is refused with 400.\nPayment mandates (`type: payment`):\n- `payment.amount_range`: `currency` (ISO 4217, for example `USD`), `max` and optional `min`, whole numbers in MINOR units (cents): `max: 5000` is 50.00 USD. Limits each payment.\n- `payment.budget`: `currency` and `max` in MAJOR units (`max: 200` is 200.00 USD). The total across payments.\n- `payment.allowed_payees`: `allowed`, a list of merchants, each with a `name` and either `id` or `website`. AP2 matches a payee by `id`, or by `name` and `website` together: one with a `name` alone is accepted here but matches no payee, so every payment is refused.\n- `payment.agent_recurrence`: `frequency`, one of ON_DEMAND, DAILY, WEEKLY, BIWEEKLY, MONTHLY, QUARTERLY, ANNUALLY, and optional `max_occurrences` (a whole number). AP2 verifiers refuse it unless the mandate also has `payment.amount_range` and `payment.budget`. The merchant, not Studio, tracks spend per period.\n- `payment.execution_date`: `not_before` and/or `not_after`, ISO 8601 dates.\n- `payment.allowed_payment_instruments`: `allowed`, a list of `{ \"id\", \"type\" }`.\n- `payment.allowed_pisps`: `allowed`, a list of `{ \"legal_name\", \"brand_name\", \"domain_name\" }`.\n- `payment.reference`: `conditional_transaction_id`.\nCheckout mandates (`type: checkout`):\n- `checkout.allowed_merchants`: `allowed`, a list of merchants, matched as for `payment.allowed_payees`.\n- `checkout.line_items`: `items`, a list of `{ \"id\", \"quantity\", \"acceptable_items\": [{ \"id\", \"title\" }] }`.\n",
                         "items": {
                           "type": "object",
                           "required": [
@@ -6258,9 +6305,15 @@
                             "type": "payment.allowed_payees",
                             "allowed": [
                               {
-                                "name": "Example Shop"
+                                "name": "Example Shop",
+                                "website": "https://shop.example"
                               }
                             ]
+                          },
+                          {
+                            "type": "payment.budget",
+                            "currency": "USD",
+                            "max": 200
                           },
                           {
                             "type": "payment.agent_recurrence",
@@ -6297,7 +6350,7 @@
                           ]
                         },
                         "value": {
-                          "description": "The compact SD-JWT VC (a string), or the credential for a delegation."
+                          "description": "The compact SD-JWT VC, or the compact VC-JWT for a delegation (a string)."
                         }
                       }
                     },
@@ -6325,7 +6378,7 @@
             "description": "No such agent in your account, or issuerDid is not a DID in your account."
           },
           "409": {
-            "description": "The agent is not active, the issuer DID is deactivated, or the issuer DID was created before Studio moved to Credo and cannot sign agent credentials (code `issuer_engine_unsupported`)."
+            "description": "The agent is not active, the issuer DID is deactivated, or the issuer DID was created before Studio moved to Credo and cannot sign agent credentials (code `issuer_engine_unsupported`). For `delegation`, also when the issuer DID has no Ed25519 key under `assertionMethod` (code `issuer_key_unsupported`)."
           },
           "501": {
             "description": "The identity engine for this account cannot serve the agent endpoints yet. They need the Credo engine."
@@ -6392,7 +6445,7 @@
           "Agents"
         ],
         "summary": "Revoke an authority grant.",
-        "description": "Sets the grant's entry in its Token Status List to revoked, then records the revocation. Revoking a grant that is already revoked changes nothing and is refused with 409 `already_revoked`, as for credentials. The response is the grant itself, in the same shape as `grant` on the grant and expiry-change responses (with `status` and `summary`).",
+        "description": "Sets the grant's entry in its status list to revoked, then records the revocation. Revoking a grant that is already revoked changes nothing and is refused with 409 `already_revoked`, as for credentials. The response is the grant itself, in the same shape as `grant` on the grant and expiry-change responses (with `status` and `summary`).",
         "parameters": [
           {
             "name": "agentId",
@@ -6446,7 +6499,7 @@
           "Agents"
         ],
         "summary": "Change the expiry of an authority grant.",
-        "description": "Changes a grant's expiry without revoking it. Grants are signed credentials, so Studio issues a replacement credential with the new expiry and, in the same operation, revokes the old one on its Token Status List. The grant keeps its `id`. The replacement credential is returned once, in this response. Honours `Idempotency-Key`.\n\nRefused with 409 for a grant that is revoked or expired, for a KYA-OS delegation (no status list entry, so the old credential cannot be superseded), and for a tool-scope or mandate grant made before Studio kept its claims. 400 when the new expiry is in the past or later than the platform maximum (365 days from now unless the server sets `AGENT_GRANT_MAX_LIFETIME_DAYS`). Ownership: a grant or agent that is not yours is a 404.\n",
+        "description": "Changes a grant's expiry without revoking it. Grants are signed credentials, so Studio issues a replacement credential with the new expiry and, in the same operation, revokes the old one on its status list. The grant keeps its `id`. The replacement credential is returned once, in this response. Honours `Idempotency-Key`.\n\nRefused with 409 for a grant that is revoked or expired, and for a tool-scope or mandate grant made before Studio kept its claims. A KYA-OS delegation is refused with 403 while delegations are switched off. 400 when the new expiry is in the past or later than the platform maximum (365 days from now unless the server sets `AGENT_GRANT_MAX_LIFETIME_DAYS`). Ownership: a grant or agent that is not yours is a 404.\n",
         "parameters": [
           {
             "name": "agentId",
@@ -6652,6 +6705,238 @@
           },
           "503": {
             "description": "The payer's write queue is busy. Retry after the time in Retry-After."
+          }
+        }
+      }
+    },
+    "/agents/{agentId}/own-keys": {
+      "get": {
+        "tags": [
+          "Agents"
+        ],
+        "summary": "List the keys the agent holds itself.",
+        "description": "Public keys the agent proved it holds, at most one Ed25519 and one P-256. Studio never holds their private keys. KYA-OS delegations name the Ed25519 key's `didKey` as their subject; mandates are bound to the P-256 key.",
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The keys.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "keys": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AgentOwnKey"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/schemas/UnauthorizedError"
+          },
+          "404": {
+            "$ref": "#/components/schemas/NotFoundError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Agents"
+        ],
+        "summary": "Register a key the agent holds itself.",
+        "description": "Registers the public key in a proof the agent signed for a challenge from `POST /agents/{agentId}/own-keys/challenge`. The proof is a compact JWS: header `{ \"alg\", \"typ\": \"studio-agent-key-proof+jwt\", \"jwk\" }` with the public key only, payload the challenge's `claims` exactly, signed with the key. Ed25519 signs with EdDSA, P-256 with ES256. No ledger write.\n\nReplacing a key does not move what names the old one. A KYA-OS delegation names the old Ed25519 key, so revoke it and grant again; its expiry cannot be changed (409 `agent_key_replaced`). A mandate bound to the old P-256 key is revoked and granted again, or has its expiry changed, which binds the replacement to the new key.\n",
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "proof"
+                ],
+                "properties": {
+                  "proof": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The key is registered. After a `replace`, `replaced` names the key the agent no longer uses and the grants in force that name it (KYA-OS delegations by their subject, mandates by `cnf`), ids only. Nothing is revoked for you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/AgentOwnKey"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "replaced": {
+                          "type": "object",
+                          "properties": {
+                            "didKey": {
+                              "type": "string"
+                            },
+                            "liveGrants": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "grantId": {
+                                    "type": "string",
+                                    "format": "uuid"
+                                  },
+                                  "grantType": {
+                                    "type": "string",
+                                    "enum": [
+                                      "delegation",
+                                      "mandate"
+                                    ]
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`key_proof_invalid`: the proof is malformed (each part strict unpadded base64url), a weak or non-canonical Ed25519 point, not signed by its key, made for another service, account or agent, or its challenge is unknown, used or expired. Also a private key, or a key that is not Ed25519 or P-256."
+          },
+          "401": {
+            "$ref": "#/components/schemas/UnauthorizedError"
+          },
+          "404": {
+            "$ref": "#/components/schemas/NotFoundError"
+          },
+          "409": {
+            "description": "`key_in_use`: the key was registered before, for this agent or another. `conflict`: a `register` when the agent has a key of that type, or a `replace` when it has none."
+          }
+        }
+      }
+    },
+    "/agents/{agentId}/own-keys/challenge": {
+      "post": {
+        "tags": [
+          "Agents"
+        ],
+        "summary": "Get a challenge for the agent to prove it holds a key.",
+        "description": "A single-use challenge, valid for 5 minutes, bound to Studio's address, your account, the agent, the key type and the purpose (`register` a first key of the type, or `replace` the current one). The agent signs `claims` as given.",
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "type",
+                  "purpose"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "Ed25519",
+                      "P-256"
+                    ]
+                  },
+                  "purpose": {
+                    "type": "string",
+                    "enum": [
+                      "register",
+                      "replace"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The challenge.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "typ": {
+                      "type": "string"
+                    },
+                    "alg": {
+                      "type": "string"
+                    },
+                    "claims": {
+                      "type": "object",
+                      "description": "`aud` (Studio's address), `acct`, `sub` (the agent id), `purpose`, `nonce` and `iat`."
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/schemas/AgentInvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/schemas/UnauthorizedError"
+          },
+          "404": {
+            "$ref": "#/components/schemas/NotFoundError"
           }
         }
       }
