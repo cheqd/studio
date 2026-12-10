@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.22.0-develop.3](https://github.com/cheqd/studio/compare/3.22.0-develop.2...3.22.0-develop.3) (2026-12-10)
+
+### Features
+
+* **agents:** list replaced own keys, and say null boundKey is unbound ([5abf1e8](https://github.com/cheqd/studio/commit/5abf1e871195afb6efc3dd0de0a21bf7eb63560c))
+* **agents:** list replaced own keys, and say null boundKey is unbound ([#974](https://github.com/cheqd/studio/issues/974)) ([f00c234](https://github.com/cheqd/studio/commit/f00c234a62bef5738e01632ce24431edddcfde0d)), closes [#349](https://github.com/cheqd/studio/issues/349)
+
 ## [3.22.0-develop.2](https://github.com/cheqd/studio/compare/3.22.0-develop.1...3.22.0-develop.2) (2026-12-10)
 
 ### Features
