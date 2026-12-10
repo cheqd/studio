@@ -64,7 +64,7 @@
 		"@cheqd/did-provider-cheqd": "^4.8.0",
 		"@cheqd/sdk": "^5.5.0",
 		"@cheqd/ts-proto": "^4.2.0",
-		"@cosmjs/amino": "^0.36.2",
+		"@cosmjs/amino": "^0.39.0",
 		"@cosmjs/encoding": "^0.36.2",
 		"@credo-ts/anoncreds": "file:vendor/credo/credo-ts-anoncreds-0.7.1-cheqd.09ad0fb.tgz",
 		"@credo-ts/askar": "file:vendor/credo/credo-ts-askar-0.7.1-cheqd.09ad0fb.tgz",
