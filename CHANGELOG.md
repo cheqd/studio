@@ -1,5 +1,7 @@
 # Changelog
 
+## [3.22.1-develop.1](https://github.com/cheqd/studio/compare/3.22.0...3.22.1-develop.1) (2026-12-11)
+
 ## [3.22.0](https://github.com/cheqd/studio/compare/3.21.4...3.22.0) (2026-12-10)
 
 ### Features
