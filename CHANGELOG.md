@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.22.1-develop.2](https://github.com/cheqd/studio/compare/3.22.1-develop.1...3.22.1-develop.2) (2026-12-11)
+
+### Bug Fixes
+
+* answer caller-fixable failures with 4xx and 503, not 500 ([56347b5](https://github.com/cheqd/studio/commit/56347b588a2d587eb738c4bc02428d85e6164472))
+* answer caller-fixable failures with 4xx and 503, not 500 ([#987](https://github.com/cheqd/studio/issues/987)) ([6e9e484](https://github.com/cheqd/studio/commit/6e9e4842b6cf98821a42c3ebe080cdc749f2187b)), closes [cheqd/studio-portal#362](https://github.com/cheqd/studio-portal/issues/362)
+
+## [3.22.1-develop.1](https://github.com/cheqd/studio/compare/3.22.0...3.22.1-develop.1) (2026-12-11)
+
 ## [3.22.0](https://github.com/cheqd/studio/compare/3.21.4...3.22.0) (2026-12-10)
 
 ### Features

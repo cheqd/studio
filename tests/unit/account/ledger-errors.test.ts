@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 import { StatusCodes } from 'http-status-codes';
-import { unfundedPayerFailure } from '../../../src/helpers/ledger-errors.js';
+import { ledgerFailureAnswer, unfundedPayerFailure } from '../../../src/helpers/ledger-errors.js';
+import { ledgerErrorCategory } from '../../../src/helpers/ledger-write-failure.js';
 
 describe('unfundedPayerFailure', () => {
 	it('returns 402 with the address when the payer account does not exist on chain', () => {
@@ -22,5 +23,33 @@ describe('unfundedPayerFailure', () => {
 	it('leaves other errors to the caller', () => {
 		expect(unfundedPayerFailure(new Error('DID document is invalid'))).toBeUndefined();
 		expect(unfundedPayerFailure('something else')).toBeUndefined();
+	});
+});
+
+describe('ledgerFailureAnswer', () => {
+	const stale = new Error(
+		'Broadcasting transaction failed with code 32 (codespace: sdk). Log: account sequence mismatch, expected 45, got 44: incorrect account sequence'
+	);
+
+	it('answers an out-of-date sequence with 503 and a retry, and counts it as the ledger being busy', () => {
+		expect(ledgerFailureAnswer(stale)).toMatchObject({
+			status: StatusCodes.SERVICE_UNAVAILABLE,
+			code: 'ledger_unavailable',
+			retryAfterSeconds: 3,
+		});
+		expect(ledgerErrorCategory(stale)).toBe('ledger_unavailable');
+	});
+
+	it('keeps the 402 for a payer without enough CHEQ', () => {
+		expect(
+			ledgerFailureAnswer(new Error('spendable balance 1ncheq is smaller than 2ncheq: insufficient funds'))
+		).toMatchObject({
+			status: StatusCodes.PAYMENT_REQUIRED,
+			code: 'insufficient_funds',
+		});
+	});
+
+	it('leaves other errors to the caller', () => {
+		expect(ledgerFailureAnswer(new Error('DID document is invalid'))).toBeUndefined();
 	});
 });

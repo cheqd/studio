@@ -28,7 +28,7 @@ describe('ledgerErrorCategory (U-30)', () => {
 		['Request failed with status code 503', 'ledger_unavailable'],
 		['Transaction with ID ABC was submitted but was not yet found on the chain', 'ledger_unavailable'],
 		['Broadcasting transaction failed with code 4 (codespace: sdk)', 'rejected'],
-		['account sequence mismatch, expected 5, got 4', 'rejected'],
+		['account sequence mismatch, expected 5, got 4', 'ledger_unavailable'],
 		['signature verification failed', 'rejected'],
 		['DID document is invalid', 'other'],
 		['boom', 'other'],

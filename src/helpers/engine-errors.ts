@@ -1,6 +1,11 @@
 import type { Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
-import { StatusListIndexError, UnusableStatusListError } from './issuance-status.js';
+import {
+	StatusListIndexError,
+	StatusListNotFoundError,
+	StatusListNotIssuableError,
+	UnusableStatusListError,
+} from './issuance-status.js';
 import { LedgerUnavailableError } from '../services/identity/ledger-lock.js';
 import { EngineNotImplementedError } from '../services/identity/engine/credo-engine.js';
 import {
@@ -62,6 +67,8 @@ export interface MappedEngineError {
  *   ManagedStatusList                             -> 409 (the name of a list kept for delegations)
  *   DelegationKeyMissing                          -> 409 (no key to sign the list of delegations with)
  *   StatusListIndex                               -> 400 (a position other than the next one)
+ *   StatusListNotFound                            -> 404 (no list of that name, type and purpose for the issuer)
+ *   StatusListNotIssuable                         -> 409 (the list is full or not active)
  *   JSON-LD context that cannot be loaded         -> 400, naming it when the library does
  *   CredoConfigurationError                       -> 503, without the variable names (they are logged)
  *   CredoTenantMissing                            -> 500, as before
@@ -112,6 +119,12 @@ export function mapEngineError(error: unknown, options: { log?: boolean } = {}):
 	}
 	if (error instanceof UnusableStatusListError || error instanceof StatusListIndexError) {
 		return { status: StatusCodes.BAD_REQUEST, code: error.code, error: error.message };
+	}
+	if (error instanceof StatusListNotFoundError) {
+		return { status: StatusCodes.NOT_FOUND, code: error.code, error: error.message };
+	}
+	if (error instanceof StatusListNotIssuableError) {
+		return { status: StatusCodes.CONFLICT, code: error.code, error: error.message };
 	}
 	if (error instanceof ManagedStatusListError || error instanceof DelegationKeyMissingError) {
 		return { status: StatusCodes.CONFLICT, code: error.code, error: error.message };
