@@ -7,6 +7,7 @@ import type { Request, Response } from 'express';
 import { issuanceStatus, unsupportedIssuanceStatus } from '../../helpers/issuance-status.js';
 import { NOT_FOUND_MESSAGE, OwnershipError } from '../../services/identity/ownership-error.js';
 import { StatusCodes } from 'http-status-codes';
+import { ledgerFailureResponse } from '../../helpers/ledger-errors.js';
 
 import { check, query } from '../validator/index.js';
 
@@ -586,6 +587,8 @@ export class CredentialController {
 			if (error instanceof OwnershipError) {
 				return response.status(StatusCodes.NOT_FOUND).json({ error: NOT_FOUND_MESSAGE });
 			}
+			const ledgerAnswer = ledgerFailureResponse(response, error);
+			if (ledgerAnswer) return ledgerAnswer;
 			return response.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
 				error: `Internal error: ${(error as Error)?.message || error}`,
 			} satisfies UnsuccesfulRevokeCredentialResponseBody);
@@ -752,6 +755,8 @@ export class CredentialController {
 			if (error instanceof OwnershipError) {
 				return response.status(StatusCodes.NOT_FOUND).json({ error: NOT_FOUND_MESSAGE });
 			}
+			const ledgerAnswer = ledgerFailureResponse(response, error);
+			if (ledgerAnswer) return ledgerAnswer;
 			return response.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
 				error: `Internal error: ${(error as Error)?.message || error}`,
 			} satisfies UnsuccesfulSuspendCredentialResponseBody);
@@ -917,6 +922,8 @@ export class CredentialController {
 			if (error instanceof OwnershipError) {
 				return response.status(StatusCodes.NOT_FOUND).json({ error: NOT_FOUND_MESSAGE });
 			}
+			const ledgerAnswer = ledgerFailureResponse(response, error);
+			if (ledgerAnswer) return ledgerAnswer;
 			return response.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
 				error: `Internal error: ${(error as Error)?.message || error}`,
 			} satisfies UnsuccesfulUnsuspendCredentialResponseBody);

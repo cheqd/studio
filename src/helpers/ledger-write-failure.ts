@@ -47,6 +47,8 @@ export const LEDGER_ERROR_CODES: Record<LedgerErrorCategory, string | undefined>
 
 const INSUFFICIENT_FUNDS = /does not exist on chain|insufficient funds|insufficient fee/i;
 const OUT_OF_GAS = /out of gas/i;
+// Refused before it ran: retrying with a fresh sequence is safe, so it counts as the ledger being busy
+const STALE_SEQUENCE = /account sequence mismatch|incorrect account sequence/i;
 const UNAVAILABLE =
 	/ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|fetch failed|network error|timed? ?out|was submitted but was not yet found on the chain|\b50[234]\b|bad gateway|service unavailable/i;
 const REJECTED =
@@ -60,7 +62,7 @@ export function ledgerErrorCategory(error: unknown): LedgerErrorCategory {
 	const message = (error as Error)?.message || String(error);
 	if (INSUFFICIENT_FUNDS.test(message)) return 'insufficient_funds';
 	if (OUT_OF_GAS.test(message)) return 'out_of_gas';
-	if (UNAVAILABLE.test(message)) return 'ledger_unavailable';
+	if (UNAVAILABLE.test(message) || STALE_SEQUENCE.test(message)) return 'ledger_unavailable';
 	if (REJECTED.test(message)) return 'rejected';
 	return 'other';
 }
