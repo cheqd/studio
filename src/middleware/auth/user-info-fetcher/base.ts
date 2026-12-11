@@ -18,11 +18,14 @@ export interface IUserInfoFetcher {
 }
 
 /**
- * The code of the answer to a signed-in person who has no Studio account: sign-up has not finished, or was refused. The
- * status stays 500 because released clients wait on it, and the text of a 500 is hidden, so the code is what tells it
- * apart from a fault.
+ * The code of the answer to a signed-in person who has no Studio account: sign-up has not finished, or was refused.
+ * Answered with 503 and `Retry-After`, because in the usual case the account appears within seconds. Portal 1.20.1 and
+ * later read the code with either 500 or 503; earlier portals look for 500.
  */
 export const ACCOUNT_NOT_READY = 'account_not_ready';
+
+/** Seconds a client should wait before asking again while a new account is being set up. */
+export const ACCOUNT_NOT_READY_RETRY_SECONDS = 2;
 
 export class UserInfoHelper {
 	setScopes(scopes: string[], response: Response) {
@@ -57,8 +60,9 @@ export class UserInfoHelper {
 	async setUserEntity(logToId: string, response: Response): Promise<Response | undefined> {
 		const entity = await UserService.instance.get(logToId, { customer: true });
 		if (!entity || !entity.customer) {
-			return response.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
-				error: `Unexpected error: User entity for handling such request is not found in internal storage`,
+			response.setHeader?.('Retry-After', String(ACCOUNT_NOT_READY_RETRY_SECONDS));
+			return response.status(StatusCodes.SERVICE_UNAVAILABLE).json({
+				error: 'Your Studio account is not ready yet. If you have just signed up, try again in a few seconds; if this lasts, contact support.',
 				code: ACCOUNT_NOT_READY,
 			});
 		}

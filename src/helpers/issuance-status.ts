@@ -108,6 +108,31 @@ export class UnusableStatusListError extends Error {
 	}
 }
 
+/** A credential was asked for against a status list the issuer DID does not have. The caller's to fix: 404. */
+export class StatusListNotFoundError extends Error {
+	readonly code = 'status_list_not_found';
+	constructor(listName: string, listType: string, issuerDid: string) {
+		super(
+			`No ${listType} status list named '${listName}' exists for ${issuerDid}. Nothing was issued. Create it with POST /credential-status/create/unencrypted, or check statusListName, statusListType and statusPurpose`
+		);
+		this.name = 'StatusListNotFoundError';
+	}
+}
+
+/** The status list exists but cannot take another credential: full, or not active. Nothing was issued: 409. */
+export class StatusListNotIssuableError extends Error {
+	readonly code: 'status_list_full' | 'status_list_not_active';
+	constructor(listName: string, reason: 'full' | 'not_active', state?: string) {
+		super(
+			reason === 'full'
+				? `Status list '${listName}' has no free positions. Nothing was issued. Create a new list and issue against it`
+				: `Status list '${listName}' is not active (state: ${state}). Nothing was issued`
+		);
+		this.code = reason === 'full' ? 'status_list_full' : 'status_list_not_active';
+		this.name = 'StatusListNotIssuableError';
+	}
+}
+
 /** Studio gives out status list positions in order, so a caller can name only the next one. The caller's to fix: 400. */
 export class StatusListIndexError extends Error {
 	readonly code = 'status_list_index_not_available';

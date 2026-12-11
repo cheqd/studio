@@ -30,22 +30,33 @@ async function answerFor(user: unknown) {
 		const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
 	});
 	const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`);
-	return { status: response.status, body: await response.json() };
+	return { status: response.status, retryAfter: response.headers.get('retry-after'), body: await response.json() };
 }
 
 describe('a signed-in person with no Studio account', () => {
 	it.each([
 		['no user record', null],
 		['a user record with no customer', { logToId: 'logto-user' }],
-	])('%s: answers 500 with the code account_not_ready and no detail', async (_label, user) => {
-		expect(await answerFor(user)).toEqual({
-			status: 500,
-			body: { error: INTERNAL_ERROR_MESSAGE, errorId: expect.any(String), code: 'account_not_ready' },
-		});
-	});
+	])(
+		'%s: answers 503 with Retry-After and the code account_not_ready, not an internal error',
+		async (_label, user) => {
+			const answer = await answerFor(user);
+			expect(answer).toEqual({
+				status: 503,
+				retryAfter: '2',
+				body: { error: expect.stringMatching(/not ready yet/), code: 'account_not_ready' },
+			});
+			expect(answer.body).not.toHaveProperty('errorId');
+			expect(answer.body.error).not.toBe(INTERNAL_ERROR_MESSAGE);
+		}
+	);
 
 	it('goes through once the account exists', async () => {
 		const customer = { customerId: 'c-1' };
-		expect(await answerFor({ logToId: 'logto-user', customer })).toEqual({ status: 200, body: { customer } });
+		expect(await answerFor({ logToId: 'logto-user', customer })).toEqual({
+			status: 200,
+			retryAfter: null,
+			body: { customer },
+		});
 	});
 });
