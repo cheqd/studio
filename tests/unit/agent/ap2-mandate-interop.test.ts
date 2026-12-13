@@ -3,14 +3,14 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import { FileNonceCacheProvider } from '@cheqd/agent-identity';
+import { FileNonceCacheProvider } from '@cheqd/agent-toolkit';
 import {
 	PaymentMandateChain,
 	createMandateConsumptionStore,
 	sha256Base64Url,
 	verifyOpenPaymentMandatePresentation,
-} from '@cheqd/agent-identity-ap2';
-import type { MandateConsumptionStore } from '@cheqd/agent-identity-ap2';
+} from '@cheqd/agent-toolkit-ap2';
+import type { MandateConsumptionStore } from '@cheqd/agent-toolkit-ap2';
 import { AgentService } from '../../../src/services/agent/agent-service.js';
 import { didSigner, resolveDidKeys } from '../../../src/services/agent/agent-engine.js';
 import { validateOpenMandateRequest, verifyOpenMandate } from '../../../src/services/agent/ap2-mandate.js';
@@ -23,7 +23,7 @@ import { customerA, newWorld, seedOrganisationDid } from './fakes.js';
 import type { World } from './fakes.js';
 
 /**
- * Gate T10: an open mandate issued by Studio, presented by the agent and judged with `@cheqd/agent-identity-ap2`. The
+ * Gate T10: an open mandate issued by Studio, presented by the agent and judged with `@cheqd/agent-toolkit-ap2`. The
  * signatures are real; only the ledger is a fake. The nonce cache and the consumption store are the toolkit's own.
  */
 let world: World;

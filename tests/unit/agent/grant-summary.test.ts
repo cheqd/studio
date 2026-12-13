@@ -116,7 +116,7 @@ describe('boundKeyOf', () => {
 	const ed = 'did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK';
 	const p256 = 'did:key:zDnaerDaTF5BXEavCrfRZEk316dpbLsfPDZ3WJ5hRTPFU2169';
 
-	it('names the key the agent holds for a delegation, and nothing for one made before the subject was kept', () => {
+	it('names the key the agent holds for a delegation, and none for one whose subject is the agent’s DID', () => {
 		expect(boundKeyOf({ grantType: 'delegation', claims: { scopes: ['r'], subjectDid: ed } })).toEqual({
 			didKey: ed,
 			heldBy: 'agent',

@@ -53,12 +53,15 @@ kept at grant time (`authorityGrant.claims`), so listing makes no ledger call.
 
 | Grant | `boundKey` |
 |---|---|
-| `delegation` | `{ didKey: <subject>, heldBy: 'agent' }`, the Ed25519 key the agent holds itself. `null` for a delegation made before Studio kept its subject. |
+| `delegation` | `{ didKey: <subject>, heldBy: 'agent' }`, the Ed25519 key the agent holds itself. `null` for a delegation made before agents had keys of their own: its subject is the agent's DID, and KYA-OS holds a delegation to whoever presents it only when its subject is a did:key, so it is bound to no key. |
 | `mandate` | `{ didKey: <cnf key>, heldBy: 'agent' }` when bound to the agent's own P-256 key, otherwise `{ didKey: null, heldBy: 'studio' }`: the P-256 key in the agent's DID, listed by `GET /agents/{id}/keys` with `usedBy` `ap2`. |
 | `acts-for`, `tool-scope` | `null` |
 
+`null` always means the credential is bound to no key, never that Studio does not know.
+
 After the agent replaces a key, a grant keeps naming the old key (compare `didKey` with `GET .../own-keys`) until it is
-granted again or, for a mandate, its expiry is changed.
+granted again or, for a mandate, its expiry is changed. `GET .../own-keys?include=replaced` lists the replaced keys too,
+so an old `didKey` can be matched to the key it was.
 
 ## Granting authority: limits
 
@@ -186,18 +189,26 @@ delegations are not: KYA-OS refuses one signed by a key that is no longer under 
 replacing that key, or keep the old key listed until they expire. An organisation left with no Ed25519 key cannot
 publish a revocation (409 `issuer_key_unsupported`); KYA-OS refuses all its delegations meanwhile.
 
-What a relying party using `@kya-os/mcp` (checked with 1.23.0) has to configure:
+What a relying party using `@kya-os/mcp` (checked with 1.23.0 and 1.28.0) has to configure:
 
 - its did:cheqd resolver (`cheqdResolver` from `@kya-os/mcp/cheqd`) and the organisation DID in `trustedRootIssuers`;
 - a `statusListResolver` built from `createRevocationChecker` and `createStatusListProofVerifier`
-  (`@kya-os/mcp/card`). The library's `CheqdStatusListResolver` reads StatusList2021 lists only and refuses these;
+  (`@kya-os/mcp/card`). The library's `CheqdStatusListResolver` reads StatusList2021 lists only and refuses these
+  (still so at 1.28.0; decentralized-identity/kya-os-mcp#385 asks for Bitstring Status List support);
 - `holderBinding: 'enforce'`. The library's default is `off`, which accepts the delegation from anyone who has it. With
   `enforce` each call needs a request proof (`_kyaos_proof`) signed by the key the delegation names, for that call and
   that server; `tests/unit/agent/kya-os-delegation.test.ts` shows it.
 
-The toolkit's ledger-anchored check (`createLedgerAnchoredStatusListResolver`) does not read these lists: it expects the
-envelope `/credential-status` writes. At 1f59549 it also refuses any list that has been updated once, so it cannot stand
-in for the proof-checked path.
+With agent-toolkit's core package (`@cheqd/agent-toolkit`) there are two ways to check these lists:
+
+- `createCheqdStatusChecker`, the proof-checked path above wired to the toolkit's did:cheqd resolver. It checks the
+  list's `eddsa-jcs-2022` proof against the organisation's key before reading a bit. Use this one.
+- `createLedgerAnchoredStatusListResolver`, which reads the latest version of the list from cheqd resolvers the relying
+  party chooses and checks it against the ledger's checksum, without checking the list's own proof. It reads these lists
+  from cheqd/agent-toolkit#69 on. Before that it read only the envelope `/credential-status` writes, and refused any list
+  that had been updated once, so revoking a single delegation made every delegation on the list fail. Studio vendors
+  f36862e, which has the fix. Use it as a second check beside the proof-checked path, with `minAgreement` of two or
+  more so that one resolver is not trusted alone.
 
 Studio never issues a re-delegation. Whether the agent may re-delegate is the relying party's decision
 (`maxChainLength`).
@@ -214,7 +225,8 @@ write: the keys are not in the agent's DID.
 2. The agent signs a compact JWS: header `{ alg, typ: 'studio-agent-key-proof+jwt', jwk }` with the public key only, and
    `claims` as given. Ed25519 signs with EdDSA, P-256 with ES256.
 3. `POST /agents/{agentId}/own-keys` with `{ proof }` registers the key (201). `GET /agents/{agentId}/own-keys` lists the
-   keys in use, each with its did:key.
+   keys in use, each with its did:key. With `?include=replaced` it lists every key the agent has registered, oldest
+   first, a replaced one with `replacedAt`: the agent's key history.
 
 Refused: a private key, a key that is not Ed25519 or P-256, a proof that is not signed by its key or names another
 service, account, agent, purpose or type, and a challenge that is unknown, used or expired (400 `key_proof_invalid`); a

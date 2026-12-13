@@ -1,7 +1,7 @@
 import { canonicalizeAgentCard, verifyAgentCardSignature } from '@a2a-js/sdk';
 import type { AgentCard } from '@a2a-js/sdk';
-import { createRetrievePublicKey } from '@cheqd/agent-identity';
-import type { MinimalDidDocument } from '@cheqd/agent-identity';
+import { createRetrievePublicKey } from '@cheqd/agent-toolkit';
+import type { MinimalDidDocument } from '@cheqd/agent-toolkit';
 import { fromString, toString } from 'uint8arrays';
 import type { EngineDidDocument, EngineSigningAlg } from '../identity/engine/types.js';
 

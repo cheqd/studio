@@ -406,7 +406,7 @@ class App {
 		app.get('/agents/:agentId/keys', AgentController.idValidator, agents.listKeys);
 		app.post('/agents/:agentId/keys', AgentController.addKeyValidator, agents.addKey);
 		app.post('/agents/:agentId/keys/rotate', AgentController.rotateKeyValidator, agents.rotateKey);
-		app.get('/agents/:agentId/own-keys', AgentController.idValidator, agents.listOwnKeys);
+		app.get('/agents/:agentId/own-keys', AgentController.listOwnKeysValidator, agents.listOwnKeys);
 		app.post(
 			'/agents/:agentId/own-keys/challenge',
 			AgentController.ownKeyChallengeValidator,

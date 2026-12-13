@@ -109,7 +109,8 @@ export function summariseGrant(input: GrantSummaryInput): string {
  *  - `agent`: a key the agent holds itself, as its did:key (a delegation's subject, a mandate's `cnf`).
  *  - `studio`: the P-256 key in the agent's DID, which Studio holds. `didKey` is null: that key is a verification
  *    method of the agent's DID, listed by the keys route with `usedBy` `ap2`, not a did:key.
- * Null for grants not bound to a key (acts-for, tool-scope) and for delegations made before Studio kept their subject.
+ * Null for grants not bound to a key: acts-for, tool-scope, and delegations made before agents had keys of their own,
+ * whose subject is the agent's DID (KYA-OS holds a delegation to its presenter only when the subject is a did:key).
  */
 export interface BoundKey {
 	didKey: string | null;

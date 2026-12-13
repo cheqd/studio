@@ -2503,8 +2503,7 @@
  *           description: Quote this when contacting support.
  *         code:
  *           type: string
- *           description: A machine-readable reason, when there is one. `account_not_ready` means that the signed-in person has no Studio account, because sign-up has not finished or was refused.
- *           example: account_not_ready
+ *           description: A machine-readable reason, when there is one.
  *     UnauthorizedError:
  *       description: Access token is missing or invalid
  *       type: object
