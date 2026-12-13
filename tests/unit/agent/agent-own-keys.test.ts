@@ -3,8 +3,8 @@ import { createPublicKey, generateKeyPairSync, verify as cryptoVerify } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import { FileNonceCacheProvider } from '@cheqd/agent-identity';
-import { createMandateConsumptionStore } from '@cheqd/agent-identity-ap2';
+import { FileNonceCacheProvider } from '@cheqd/agent-toolkit';
+import { createMandateConsumptionStore } from '@cheqd/agent-toolkit-ap2';
 import { AgentService } from '../../../src/services/agent/agent-service.js';
 import { resolveDidKeys } from '../../../src/services/agent/agent-engine.js';
 import { isStrongEd25519Point, KEY_PROOF_TYPE, signKeyProof } from '../../../src/services/agent/agent-own-keys.js';
@@ -449,6 +449,35 @@ describe('replacing a key', () => {
 
 		// Another account sees neither the grants nor their keys
 		expect(await codeOf(service.listAuthority(customerB, agent.agentId))).toBe('404 not_found');
+	});
+
+	it('lists the keys it replaced, with when, only when asked, and only to the agent’s owner', async () => {
+		const agent = await newAgent();
+		const first = await giveAgentOwnKey(service, customerA, agent.agentId, 'Ed25519');
+		const p256 = await giveAgentOwnKey(service, customerA, agent.agentId, 'P-256');
+		now = new Date(now.getTime() + 60_000);
+		const second = makeAgentKey('Ed25519');
+		const replacedAt = now;
+		const answer = await service.registerOwnKey(customerA, agent.agentId, {
+			proof: await signKeyProof(second.jwk, await challenge(agent.agentId, 'Ed25519', 'replace'), second.sign),
+		});
+
+		const current = await service.listOwnKeys(customerA, agent.agentId);
+		expect(current.map((key) => key.didKey)).toEqual([p256.didKey, answer.didKey]);
+		expect(current.every((key) => !('replacedAt' in key))).toBe(true);
+
+		const history = await service.listOwnKeys(customerA, agent.agentId, { includeReplaced: true });
+		expect(history.map((key) => [key.type, key.didKey, key.replacedAt ?? null])).toEqual([
+			['Ed25519', first.didKey, replacedAt],
+			['P-256', p256.didKey, null],
+			['Ed25519', answer.didKey, null],
+		]);
+		// The grant still on the old key can be matched to it
+		expect(history.find((key) => key.didKey === answer.replaced?.didKey)?.replacedAt).toEqual(replacedAt);
+
+		expect(await codeOf(service.listOwnKeys(customerB, agent.agentId, { includeReplaced: true }))).toBe(
+			'404 not_found'
+		);
 	});
 
 	it('refuses an expiry change, leaving the old delegation in force, when the key is replaced while it is signed', async () => {

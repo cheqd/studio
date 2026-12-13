@@ -23,7 +23,7 @@ import { arePublicKeyHexsInWallet } from '../../services/helpers.js';
 import { validate } from '../validator/decorator.js';
 import { UnsuccessfulGetDidResponseBody } from '../../types/did.js';
 import { CheqdNetwork } from '@cheqd/sdk';
-import { unfundedPayerFailure } from '../../helpers/ledger-errors.js';
+import { ledgerFailureResponse } from '../../helpers/ledger-errors.js';
 import { sendResolverContent } from '../../helpers/resolver-content.js';
 import { ledgerErrorCode, recordFailedLedgerWrite } from '../../helpers/ledger-write-failure.js';
 import { engineErrorResponse } from '../../helpers/engine-errors.js';
@@ -297,13 +297,8 @@ export class ResourceController {
 			if (error instanceof OwnershipError) {
 				return response.status(StatusCodes.NOT_FOUND).json({ error: NOT_FOUND_MESSAGE });
 			}
-			const unfunded = unfundedPayerFailure(error);
-			if (unfunded) {
-				return response.status(unfunded.status).json({
-					error: unfunded.error,
-					code: unfunded.code,
-				} satisfies UnsuccessfulCreateResourceResponseBody);
-			}
+			const ledgerAnswer = ledgerFailureResponse(response, error);
+			if (ledgerAnswer) return ledgerAnswer;
 
 			return response.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
 				error: `${error}`,

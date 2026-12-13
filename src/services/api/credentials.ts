@@ -12,7 +12,12 @@ import {
 import { IdentityServiceStrategySetup } from '../identity/index.js';
 import type { RoutedService } from '../identity/index.js';
 import { credentialArtifact, credentialIssuerDid, didArtifact } from '../identity/engine/artifact-refs.js';
-import { StatusListIndexError, assertIssuableList } from '../../helpers/issuance-status.js';
+import {
+	StatusListIndexError,
+	StatusListNotFoundError,
+	StatusListNotIssuableError,
+	assertIssuableList,
+} from '../../helpers/issuance-status.js';
 import { issuedStatusFromBitstring, statusFilterValues } from '../../helpers/issued-credential-status.js';
 import { credentialFromJwt } from '../../helpers/credential-jwt.js';
 import { DbArtifactEngineLookup } from '../identity/engine/db-lookups.js';
@@ -504,23 +509,27 @@ export class Credentials {
 			}
 
 			if (!statusRegistry) {
-				throw new Error('Status Registry Not Found');
+				throw new StatusListNotFoundError(
+					String(statusOptions.statusListName),
+					String(statusOptions.statusListType),
+					issuerDid
+				);
 			}
 			// Before an index is taken: a list made for revocation or suspension only cannot be issued against (#945)
 			assertIssuableList(statusRegistry.registryName, statusRegistry.metadata?.statusPurpose, statusOptions);
 
 			// Validation checks
 			if (statusRegistry.state === StatusRegistryState.Full) {
-				throw new Error('Status Registry is Full');
+				throw new StatusListNotIssuableError(statusRegistry.registryName, 'full');
 			}
 
 			if (statusRegistry.state !== StatusRegistryState.Active) {
-				throw new Error(`Status Registry is not Active. Current state: ${statusRegistry.state}`);
+				throw new StatusListNotIssuableError(statusRegistry.registryName, 'not_active', statusRegistry.state);
 			}
 
 			// Check capacity
 			if (statusRegistry.writeCursor >= statusRegistry.registrySize) {
-				throw new Error('Status Registry has reached capacity');
+				throw new StatusListNotIssuableError(statusRegistry.registryName, 'full');
 			}
 
 			// Calculate next index
@@ -532,7 +541,7 @@ export class Credentials {
 				nextIndex++;
 				// Safety check: ensure we don't exceed registry size
 				if (nextIndex >= statusRegistry.registrySize) {
-					throw new Error('Status Registry has reached capacity (including additional used indexes)');
+					throw new StatusListNotIssuableError(statusRegistry.registryName, 'full');
 				}
 			}
 

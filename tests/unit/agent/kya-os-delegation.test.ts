@@ -382,7 +382,8 @@ describe('expiry changes', () => {
 			expiresAt: inDays(30),
 		});
 		const replacement = changed.credential.value as string;
-		expect(changed).toMatchObject({ credential: { format: 'jwt' }, label: 'untested' });
+		expect(changed).toMatchObject({ credential: { format: 'jwt' } });
+		expect(changed).not.toHaveProperty('label');
 		expect(await party.verifier.verifyDelegationJwt(replacement)).toMatchObject({ valid: true });
 		expect(await party.verifier.verifyDelegationJwt(jwt)).toMatchObject({ code: 'delegation_revoked' });
 		expect(jwtPart(replacement, 1).vc.credentialSubject.delegation.constraints).toMatchObject({

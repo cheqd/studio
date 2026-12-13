@@ -191,6 +191,32 @@ describe.each(families)('%s: typed engine errors', (_family, call) => {
 	});
 });
 
+describe.each(families.filter(([family]) => family !== 'presentations'))(
+	'%s: ledger failures the caller can act on',
+	(_family, call) => {
+		it('a payer without enough CHEQ answers 402 insufficient_funds, not 500', async () => {
+			failure = new Error(
+				'Failed to publish the status list on did:cheqd:testnet:abc: unknownError: Broadcasting transaction failed with code 1 (codespace: undefined). Log: failed to deduct fees from cheqd1abc: spendable balance 300ncheq is smaller than 653192125089ncheq: insufficient funds: insufficient funds'
+			);
+			const response = respond();
+			await call(response);
+			expect(response.statusCode).toBe(402);
+			expect(response.body).toMatchObject({ code: 'insufficient_funds' });
+		});
+
+		it('an out-of-date account sequence answers 503 ledger_unavailable with Retry-After, not 500', async () => {
+			failure = new Error(
+				'Failed to deactivate did:cheqd:testnet:abc: unknownError: Broadcasting transaction failed with code 32 (codespace: sdk). Log: account sequence mismatch, expected 45, got 44: incorrect account sequence'
+			);
+			const response = respond();
+			await call(response);
+			expect(response.statusCode).toBe(503);
+			expect(response.body).toMatchObject({ code: 'ledger_unavailable' });
+			expect(response.headers['Retry-After']).toBe('3');
+		});
+	}
+);
+
 describe('status lists: typed engine errors', () => {
 	const create = () =>
 		new CredentialStatusService().createUnencryptedStatusList(
@@ -263,6 +289,27 @@ describe('errors a caller can fix when issuing', () => {
 			status: 400,
 			code: 'status_list_index_not_available',
 			error: expect.stringContaining('the next position in this list is 1'),
+		});
+	});
+
+	it('answers 404 status_list_not_found for a list the issuer does not have, naming it', async () => {
+		const { StatusListNotFoundError } = await import('../../../../src/helpers/issuance-status.js');
+		const mapped = mapEngineError(
+			new StatusListNotFoundError('missing', 'StatusList2021', 'did:cheqd:testnet:abc')
+		);
+		expect(mapped).toMatchObject({ status: 404, code: 'status_list_not_found' });
+		expect(mapped?.error).toContain("'missing'");
+	});
+
+	it('answers 409 for a list that is full or not active', async () => {
+		const { StatusListNotIssuableError } = await import('../../../../src/helpers/issuance-status.js');
+		expect(mapEngineError(new StatusListNotIssuableError('l', 'full'))).toMatchObject({
+			status: 409,
+			code: 'status_list_full',
+		});
+		expect(mapEngineError(new StatusListNotIssuableError('l', 'not_active', 'deprecated'))).toMatchObject({
+			status: 409,
+			code: 'status_list_not_active',
 		});
 	});
 

@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { DelegationCredentialVerifier, generateRequestProof } from '@kya-os/mcp';
 import { NodeCryptoProvider } from '@kya-os/mcp/providers';
-import { FileNonceCacheProvider, createLedgerAnchoredStatusListResolver } from '@cheqd/agent-identity';
-import { createMandateConsumptionStore } from '@cheqd/agent-identity-ap2';
+import { FileNonceCacheProvider, createLedgerAnchoredStatusListResolver } from '@cheqd/agent-toolkit';
+import { createMandateConsumptionStore } from '@cheqd/agent-toolkit-ap2';
 import { AUDIENCE, presentMandate } from '../helpers/ap2-presentation.js';
 import { jwtPart, kyaOsRelyingParty, kyaOsTool, tamperJwt } from '../helpers/kya-os-verifier.js';
 import { giveAgentOwnKey, makeAgentKey, type AgentHeldKey } from '../helpers/agent-own-key.js';
@@ -17,7 +17,7 @@ import { createTestDatabase, type TestDatabase } from './helpers/credo-database.
 
 /**
  * OPT-IN live test for gates T9 (KYA-OS) and T10 (AP2): Studio's agent service, its Postgres store and the Credo engine
- * write to the cheqd TESTNET, and relying parties built from `@kya-os/mcp` and `@cheqd/agent-identity-ap2` judge the
+ * write to the cheqd TESTNET, and relying parties built from `@kya-os/mcp` and `@cheqd/agent-toolkit-ap2` judge the
  * result from what the public resolver serves. It spends testnet CHEQ. Skipped unless both are set; the key is never
  * printed:
  *

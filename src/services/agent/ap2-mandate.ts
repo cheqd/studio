@@ -6,7 +6,7 @@ import {
 	verifyOpenPaymentMandatePresentation,
 	verifySameKeyContinuity,
 	verifyTransactionDataBinding,
-} from '@cheqd/agent-identity-ap2';
+} from '@cheqd/agent-toolkit-ap2';
 import type {
 	CheckoutMandate,
 	MandateConsumptionStore,
@@ -15,7 +15,7 @@ import type {
 	OpenPaymentMandate,
 	PaymentMandate,
 	VerifiedOpenMandatePresentation,
-} from '@cheqd/agent-identity-ap2';
+} from '@cheqd/agent-toolkit-ap2';
 import { VCT } from '../../types/agent.js';
 import type { EngineTokenStatusReading } from '../identity/engine/types.js';
 import type { PublicJwk } from './agent-keys.js';

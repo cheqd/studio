@@ -51,6 +51,8 @@ export interface AgentOwnKeyStore {
 	useChallenge(customerId: string, agentId: string, id: string, now: Date): Promise<KeyChallengeRecord | null>;
 	/** The agent's keys in use, at most one of each type. */
 	currentKeys(customerId: string, agentId: string): Promise<OwnKeyRecord[]>;
+	/** Every key the agent has registered, replaced ones included (with `replacedAt`), oldest first. */
+	allKeys(customerId: string, agentId: string): Promise<OwnKeyRecord[]>;
 	/**
 	 * Registers a key, retiring the agent's key of the same type when `purpose` is `replace`. Refuses (409) a `register`
 	 * when the agent has such a key, a `replace` when it has none, and a key registered before, by any agent. With a
@@ -122,6 +124,14 @@ export class TypeormAgentOwnKeyStore implements AgentOwnKeyStore {
 		const rows = await this.db.getRepository(AgentOwnKeyEntity).find({
 			where: { customer: { customerId }, agent: { agentId }, replacedAt: IsNull() },
 			order: { createdAt: 'ASC' },
+		});
+		return rows.map((row) => toRecord(row, agentId));
+	}
+
+	async allKeys(customerId: string, agentId: string): Promise<OwnKeyRecord[]> {
+		const rows = await this.db.getRepository(AgentOwnKeyEntity).find({
+			where: { customer: { customerId }, agent: { agentId } },
+			order: { provedAt: 'ASC', createdAt: 'ASC' },
 		});
 		return rows.map((row) => toRecord(row, agentId));
 	}

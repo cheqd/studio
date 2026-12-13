@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { canonicalizeAgentCard, verifyAgentCardSignature } from '@a2a-js/sdk';
 import type { AgentCard } from '@a2a-js/sdk';
-import { createRetrievePublicKey } from '@cheqd/agent-identity';
+import { createRetrievePublicKey } from '@cheqd/agent-toolkit';
 import { AgentService } from '../../../src/services/agent/agent-service.js';
 import {
 	CHEQD_TRUST_EXTENSION_URI,
