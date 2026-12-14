@@ -75,7 +75,7 @@
 		"@credo-ts/tenants": "file:vendor/credo/credo-ts-tenants-0.7.1-cheqd.09ad0fb.tgz",
 		"@docknetwork/universal-wallet": "^3.3.4",
 		"@hyperledger/anoncreds-nodejs": "0.4.1",
-		"@hyperledger/anoncreds-shared": "0.4.1",
+		"@hyperledger/anoncreds-shared": "0.6.0",
 		"@logto/express": "^3.0.11",
 		"@mailchimp/mailchimp_marketing": "^3.0.80",
 		"@openwallet-foundation/askar-nodejs": "0.6.1",
